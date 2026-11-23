@@ -230,6 +230,19 @@ mod tests {
     }
 
     #[test]
+    fn web_app_windows_stay_apart_from_their_browser_pin() {
+        let mut seen = vec![];
+        let browser = "C:\\Program Files\\Mozilla Firefox\\firefox.exe";
+        let app = "shell:AppsFolder\\00000000-0000-4000-8000-000000000001";
+        let pins = [pin(browser), Pin { path: app.into(), name: "Web App".into() }];
+        let items = merge(&pins, &[win(1, browser), win(2, app)], &|_| 0, &mut seen);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].hwnds, vec![1]);
+        assert_eq!(items[1].hwnds, vec![2]);
+        assert_eq!(key_of(app), app.to_lowercase());
+    }
+
+    #[test]
     fn friendly_name_from_metadata_wins_over_file_stem() {
         let mut seen = vec![];
         let w = Win { hwnd: 1, path: "C:\\Office\\WINWORD.EXE".into(), title: "Doc1 - Word".into(), name: "Microsoft Word".into() };

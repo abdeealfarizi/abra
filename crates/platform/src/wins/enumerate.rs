@@ -135,6 +135,8 @@ unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
             Some(id) => super::identity::shell_path(&id),
             None => format!("{path}?{title}"),
         };
+    } else if let Some(id) = super::identity::aumid(hwnd.0 as isize).filter(|id| super::identity::is_edge_app(id, file) || super::identity::is_web_app(id)) {
+        path = super::identity::shell_path(&id);
     }
     let name = super::names::friendly(&path);
     ctx.out.push(Win { hwnd: hwnd.0 as isize, path, title, name });
