@@ -483,6 +483,10 @@ impl Menu {
             self.popup.show();
             self.popup.fade_in(comp, !above);
         }
+        // Menu disembunyikan di antara pemakaian, jadi raise_all tidak pernah menaikkannya
+        // dan SW_SHOWNOACTIVATE tidak mengubah urutan z. Naikkan setiap kali dibuka agar
+        // tidak tertutup jendela yang dimaksimalkan.
+        self.raise();
         nacre_platform::input::begin_dismiss((px, py, px + wi, py + hi), self.target.0 as isize, MENU_CLOSE);
         Ok(())
     }
