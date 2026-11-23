@@ -1,5 +1,5 @@
 use crate::popup::Popup;
-use nacre_platform::text::{measure, render, Style};
+use nacre_platform::text::{measure, render, snap, Style};
 use nacre_ui::gfx::Gfx;
 use nacre_ui::glass::{GlassParams, Tier};
 use std::cell::RefCell;
@@ -397,14 +397,14 @@ impl Menu {
             }
             if let Some((s, _, th)) = tex(&it.label, &style_of(it))? {
                 let dy = if it.heading { 3.0 * d } else { 0.0 };
-                s.SetOffset(Vector3 { X: label_x(it), Y: ry + (rh - th) / 2.0 + dy, Z: 0.0 })?;
+                s.SetOffset(Vector3 { X: snap(label_x(it)), Y: snap(ry + (rh - th) / 2.0 + dy), Z: 0.0 })?;
                 s.SetOpacity(if it.heading { 0.5 } else if it.enabled { 1.0 } else { 0.38 })?;
                 rb.Children()?.InsertAtTop(&s)?;
             }
             if let Some(sym) = it.sym {
                 let n = (15.0 * d).round() as u32;
                 let s = symbol(sym, n, ink)?;
-                s.SetOffset(Vector3 { X: pad + 12.0 * d, Y: ry + (rh - n as f32) / 2.0, Z: 0.0 })?;
+                s.SetOffset(Vector3 { X: snap(pad + 12.0 * d), Y: snap(ry + (rh - n as f32) / 2.0), Z: 0.0 })?;
                 s.SetOpacity(if it.enabled { 0.9 } else { 0.38 })?;
                 rb.Children()?.InsertAtTop(&s)?;
             }
@@ -440,7 +440,7 @@ impl Menu {
             }
             if !it.accel.is_empty() {
                 if let Some((s, aw, ah)) = tex(&it.accel, &style)? {
-                    s.SetOffset(Vector3 { X: w - pad - 12.0 * d - aw, Y: ry + (rh - ah) / 2.0, Z: 0.0 })?;
+                    s.SetOffset(Vector3 { X: snap(w - pad - 12.0 * d - aw), Y: snap(ry + (rh - ah) / 2.0), Z: 0.0 })?;
                     s.SetOpacity(if it.enabled { 0.55 } else { 0.3 })?;
                     rb.Children()?.InsertAtTop(&s)?;
                 }
