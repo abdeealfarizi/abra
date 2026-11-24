@@ -86,6 +86,22 @@ unsafe extern "system" fn callback(
     }
 }
 
+pub fn note_foreground(hwnd: isize) {
+    let mut pid = 0u32;
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(HWND(hwnd as *mut _), Some(&mut pid));
+    }
+    if hwnd == 0 || pid == 0 || pid == std::process::id() {
+        return;
+    }
+    focus_map().get_or_insert_with(HashMap::new).insert(hwnd, now_ms());
+    EXTERNAL_FG.store(hwnd, Ordering::Relaxed);
+    let list: Vec<fn()> = CALLBACKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for f in list {
+        f();
+    }
+}
+
 pub fn install_fx(cb: fn(u32, isize)) {
     FX_CALLBACKS.lock().unwrap_or_else(|e| e.into_inner()).push(cb);
 }
@@ -127,5 +143,19 @@ pub fn install(on_change: fn()) {
         unsafe {
             let _ = SetWinEventHook(ev, ev, None, Some(callback), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn noting_a_window_that_is_not_external_changes_nothing() {
+        let before = external_foreground();
+        note_foreground(0);
+        note_foreground(0x7fff_fff0);
+        assert_eq!(external_foreground(), before);
+        assert_eq!(recent(0x7fff_fff0), 0);
     }
 }
