@@ -245,7 +245,7 @@ fn on_windows_changed() {
         return;
     }
     let fg = tracker::external_foreground();
-    let switched = LAST_FG.swap(fg, Ordering::Relaxed) != fg;
+    let switched = LAST_FG.swap(fg, Ordering::Relaxed) != fg || tracker::zoom_changed_recently();
     let mut g = PENDING_AT.lock().unwrap_or_else(|e| e.into_inner());
     let since = *g.get_or_insert_with(std::time::Instant::now);
     drop(g);

@@ -1,12 +1,12 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicIsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED,
     EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND,
-    GetForegroundWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    GetForegroundWindow, IsZoomed, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
 static FOCUS: Mutex<Option<HashMap<isize, i64>>> = Mutex::new(None);
@@ -14,6 +14,29 @@ static CALLBACKS: Mutex<Vec<fn()>> = Mutex::new(Vec::new());
 static FX_CALLBACKS: Mutex<Vec<fn(u32, isize)>> = Mutex::new(Vec::new());
 static HOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static EXTERNAL_FG: AtomicIsize = AtomicIsize::new(0);
+static FG_ZOOM: Mutex<(isize, bool)> = Mutex::new((0, false));
+static ZOOM_AT: AtomicI64 = AtomicI64::new(0);
+
+pub fn zoom_flipped(before: (isize, bool), now: (isize, bool)) -> bool {
+    before.0 == now.0 && before.1 != now.1
+}
+
+pub fn zoom_changed_recently() -> bool {
+    now_ms() - ZOOM_AT.load(Ordering::Relaxed) < 80
+}
+
+#[cfg(test)]
+mod zoom_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_change_of_maximized_state_on_the_same_window_counts() {
+        assert!(zoom_flipped((7, false), (7, true)));
+        assert!(zoom_flipped((7, true), (7, false)));
+        assert!(!zoom_flipped((7, true), (7, true)));
+        assert!(!zoom_flipped((7, false), (8, true)));
+    }
+}
 
 pub fn external_foreground() -> isize {
     EXTERNAL_FG.load(Ordering::Relaxed)
@@ -60,6 +83,14 @@ unsafe extern "system" fn callback(
 ) {
     if hwnd.0.is_null() || id_object != 0 || id_child != 0 {
         return;
+    }
+    if event == EVENT_SYSTEM_FOREGROUND || (event == EVENT_OBJECT_LOCATIONCHANGE && hwnd == GetForegroundWindow()) {
+        let now = (hwnd.0 as isize, IsZoomed(hwnd).as_bool());
+        let mut g = FG_ZOOM.lock().unwrap_or_else(|e| e.into_inner());
+        if zoom_flipped(*g, now) {
+            ZOOM_AT.store(now_ms(), Ordering::Relaxed);
+        }
+        *g = now;
     }
     if matches!(
         event,
