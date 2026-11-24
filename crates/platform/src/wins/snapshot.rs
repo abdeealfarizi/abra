@@ -19,6 +19,12 @@ pub fn set_transitions_disabled(hwnd: isize, disabled: bool) -> bool {
     }
 }
 
+pub fn dwm_flush() {
+    unsafe {
+        let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+    }
+}
+
 pub struct Shot {
     pub rect: (i32, i32, i32, i32),
     pub bmp: Bitmap,

@@ -127,10 +127,44 @@ pub fn note_foreground(hwnd: isize) {
     }
     focus_map().get_or_insert_with(HashMap::new).insert(hwnd, now_ms());
     EXTERNAL_FG.store(hwnd, Ordering::Relaxed);
+    INCOMING.lock().unwrap_or_else(|e| e.into_inner()).take();
+    notify();
+}
+
+fn notify() {
     let list: Vec<fn()> = CALLBACKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     for f in list {
         f();
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Incoming {
+    pub hwnd: isize,
+    pub rect: (i32, i32, i32, i32),
+    pub zoomed: bool,
+    until: i64,
+}
+
+static INCOMING: Mutex<Option<Incoming>> = Mutex::new(None);
+
+pub fn expect_foreground(hwnd: isize, rect: (i32, i32, i32, i32), zoomed: bool, ms: u32) {
+    *INCOMING.lock().unwrap_or_else(|e| e.into_inner()) = Some(Incoming { hwnd, rect, zoomed, until: now_ms() + ms as i64 });
+    notify();
+}
+
+pub fn clear_expected() {
+    if INCOMING.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() {
+        notify();
+    }
+}
+
+pub fn incoming() -> Option<Incoming> {
+    let mut g = INCOMING.lock().unwrap_or_else(|e| e.into_inner());
+    if g.is_some_and(|i| now_ms() >= i.until) {
+        *g = None;
+    }
+    *g
 }
 
 pub fn install_fx(cb: fn(u32, isize)) {
@@ -188,5 +222,13 @@ mod tests {
         note_foreground(0x7fff_fff0);
         assert_eq!(external_foreground(), before);
         assert_eq!(recent(0x7fff_fff0), 0);
+    }
+
+    #[test]
+    fn an_expected_window_counts_until_it_expires() {
+        expect_foreground(42, (0, 0, 800, 600), true, 60_000);
+        assert_eq!(incoming().map(|i| (i.hwnd, i.zoomed)), Some((42, true)));
+        expect_foreground(42, (0, 0, 800, 600), true, 0);
+        assert_eq!(incoming(), None);
     }
 }
