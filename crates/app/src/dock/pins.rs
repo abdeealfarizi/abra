@@ -1,4 +1,4 @@
-use nacre_core::dock::items::{name_from_path, Pin};
+use nacre_core::dock::items::{name_from_path, stale_name, Pin};
 use std::io::Write;
 use std::path::Path;
 
@@ -9,6 +9,23 @@ pub fn name_for(path: &str) -> String {
     } else {
         n
     }
+}
+
+pub fn refresh_packaged_names(pins: &mut [Pin]) -> bool {
+    let mut changed = false;
+    for p in pins.iter_mut() {
+        if nacre_platform::wins::identity::packaged_shell_path(&p.path).is_none() {
+            continue;
+        }
+        let fresh = nacre_platform::wins::names::friendly(&p.path);
+        let stem = Path::new(&p.path).file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+        let old = [nacre_platform::wins::names::read(&p.path), name_from_path(&p.path), stem];
+        if stale_name(&p.name, &old, &fresh) {
+            p.name = fresh;
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn default_pins() -> Vec<Pin> {

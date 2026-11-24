@@ -340,13 +340,24 @@ impl Dock {
             custom_icons::install();
             nacre_platform::iconpack::configure(&paths::config_dir().join("iconpack"), crate::prefs::get().icon_pack);
             let pins_path = paths::config_dir().join("pins.txt");
-            let pins = pins::load(&pins_path);
+            let mut pins = pins::load(&pins_path);
+            if pins::refresh_packaged_names(&mut pins) {
+                log::line("pins", "nama app paket diperbarui");
+                if let Err(e) = pins::save(&pins_path, &pins) {
+                    log::line("pins", &format!("simpan gagal: {e}"));
+                }
+            }
             let recents_path = paths::config_dir().join("recents.txt");
-            let recents: Vec<Pin> = pins::load(&recents_path)
+            let mut recents: Vec<Pin> = pins::load(&recents_path)
                 .into_iter()
                 .filter(|r| r.path.to_ascii_lowercase().starts_with("shell:") || std::path::Path::new(&r.path).exists())
                 .take(RECENTS_KEEP)
                 .collect();
+            if pins::refresh_packaged_names(&mut recents) {
+                if let Err(e) = pins::save(&recents_path, &recents) {
+                    log::line("recents", &format!("simpan gagal: {e}"));
+                }
+            }
             let mode = opts.mode;
 
             let mut dock = Box::new(Dock {

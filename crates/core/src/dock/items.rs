@@ -94,6 +94,11 @@ pub fn name_from_path(path: &str) -> String {
     stem.to_string()
 }
 
+pub fn stale_name(stored: &str, old: &[String], fresh: &str) -> bool {
+    let (stored, fresh) = (stored.trim(), fresh.trim());
+    !fresh.is_empty() && stored != fresh && old.iter().any(|o| !o.trim().is_empty() && o.trim() == stored)
+}
+
 pub fn merge(pins: &[Pin], wins: &[Win], recent: &dyn Fn(isize) -> i64, seen: &mut Vec<String>) -> Vec<Item> {
     let mut items: Vec<Item> = pins
         .iter()
@@ -236,5 +241,15 @@ mod tests {
     fn names_come_from_file_stem() {
         assert_eq!(name_from_path("C:\\Program Files\\App\\my.app.exe"), "my.app");
         assert_eq!(name_from_path("noext"), "noext");
+    }
+
+    #[test]
+    fn stale_name_only_replaces_untouched_names() {
+        let old = vec!["WhatsApp.Root".to_string(), "WhatsApp".to_string(), String::new()];
+        assert!(stale_name("WhatsApp.Root", &old, "WhatsApp"));
+        assert!(!stale_name("WhatsApp", &old, "WhatsApp"));
+        assert!(!stale_name("Chat", &old, "WhatsApp"));
+        assert!(!stale_name("WhatsApp.Root", &old, ""));
+        assert!(!stale_name("", &old, "WhatsApp"));
     }
 }

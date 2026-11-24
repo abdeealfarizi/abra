@@ -5,7 +5,7 @@ use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersio
 
 static CACHE: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
-fn read(path: &str) -> String {
+pub fn read(path: &str) -> String {
     unsafe {
         let wide = HSTRING::from(path);
         let size = GetFileVersionInfoSizeW(&wide, None);
@@ -77,7 +77,10 @@ pub fn friendly(path: &str) -> String {
         return v.clone();
     }
     drop(g);
-    let v = read(path);
+    let v = match super::identity::packaged_shell_path(path).map(|sp| shell_name(&sp)) {
+        Some(n) if !n.is_empty() => n,
+        _ => read(path),
+    };
     CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(path.to_string(), v.clone());
     v
 }
