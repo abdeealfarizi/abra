@@ -550,6 +550,8 @@ impl Notch {
                         (false, nacre_core::i18n::Lang::Es) => "Desconectado",
                         (true, nacre_core::i18n::Lang::Id) => "Tersambung",
                         (false, nacre_core::i18n::Lang::Id) => "Terputus",
+                        (true, nacre_core::i18n::Lang::Vi) => "Đã kết nối",
+                        (false, nacre_core::i18n::Lang::Vi) => "Đã ngắt kết nối",
                     };
                     push_pill(PillKind::Device, &format!("bt:{name}"), &name, sub, Some(nacre_core::notch::pills::DEVICE_MS));
                 }));
@@ -866,7 +868,7 @@ impl Notch {
             glance::Item::Date => {
                 let wd = calendar::weekday(now.year, now.month, now.day) as usize;
                 let days = nacre_core::i18n::weekday_labels(lang, false, calendar::weekday_labels(nacre_core::i18n::Lang::Id, false));
-                let month: String = nacre_core::i18n::month_name(lang, now.month, calendar::month_name(now.month)).chars().take(3).collect();
+                let month = calendar::month_short(now.month, lang);
                 format!("{}, {} {}", days[wd], now.day, month)
             }
             glance::Item::Battery => self.battery.map_or(String::new(), |(p, _)| format!("{p}%")),
@@ -1663,7 +1665,7 @@ impl Notch {
                     id: t.id,
                     text: t.text.clone(),
                     done: t.done,
-                    due: t.due.map(|d| nacre_core::todo::due_label_lang(d, now, lang)).unwrap_or_default(),
+                    due: t.schedule_label_lang(now, lang),
                     late: !t.done && t.due.is_some_and(|d| d <= now_m),
                 })
                 .collect()
@@ -2753,6 +2755,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                             nacre_core::i18n::Lang::Id => "Flashdisk".to_string(),
                             nacre_core::i18n::Lang::En => "USB drive".to_string(),
                             nacre_core::i18n::Lang::Es => "Unidad USB".to_string(),
+                            nacre_core::i18n::Lang::Vi => "Ổ USB".to_string(),
                         }
                     } else { label };
                     let state = match (ev == 0x8000, lang) {
@@ -2762,6 +2765,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         (false, nacre_core::i18n::Lang::Es) => "retirado",
                         (true, nacre_core::i18n::Lang::Id) => "tersambung",
                         (false, nacre_core::i18n::Lang::Id) => "dilepas",
+                        (true, nacre_core::i18n::Lang::Vi) => "đã kết nối",
+                        (false, nacre_core::i18n::Lang::Vi) => "đã tháo",
                     };
                     push_pill(PillKind::Device, &format!("drive:{l}:\\"), &title, &format!("({l}:) {state}"), Some(nacre_core::notch::pills::DEVICE_MS));
                 }

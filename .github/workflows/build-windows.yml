@@ -1,0 +1,60 @@
+name: Build ABRA Windows Installer
+
+on:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Installer version label'
+        required: false
+        default: '0.6.1-shin'
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Windows x64 (ABRA-Setup.exe & ZIP)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust MSVC toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run core tests
+        shell: pwsh
+        run: cargo test --workspace
+
+      - name: Ensure Inno Setup 6 is installed
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
+          if (-not $iscc -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install -y innosetup --no-progress
+          }
+
+      - name: Build release binaries, installer, and portable ZIP
+        shell: pwsh
+        run: |
+          $ver = "${{ github.event.inputs.version }}"
+          if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "0.6.1-shin" }
+          powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Version $ver
+
+      - name: Upload Windows installer & portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: ABRA-Windows-x64-Shin-VN
+          path: |
+            dist/ABRA-Setup-*.exe
+            dist/ABRA-*-win-x64.zip
+          retention-days: 30

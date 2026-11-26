@@ -4,6 +4,8 @@ pub enum Kind {
     WorldClock,
     Calendar,
     Month,
+    Schedule,
+    ScheduleLarge,
     Digital,
     Battery,
     System,
@@ -31,7 +33,17 @@ impl Category {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 7] = [Kind::Clock, Kind::WorldClock, Kind::Digital, Kind::Calendar, Kind::Month, Kind::Battery, Kind::System];
+    pub const ALL: [Kind; 9] = [
+        Kind::Clock,
+        Kind::WorldClock,
+        Kind::Digital,
+        Kind::Calendar,
+        Kind::Month,
+        Kind::Schedule,
+        Kind::ScheduleLarge,
+        Kind::Battery,
+        Kind::System,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -39,6 +51,8 @@ impl Kind {
             Kind::WorldClock => "world",
             Kind::Calendar => "calendar",
             Kind::Month => "month",
+            Kind::Schedule => "schedule",
+            Kind::ScheduleLarge => "schedule_large",
             Kind::Digital => "digital",
             Kind::Battery => "battery",
             Kind::System => "system",
@@ -51,7 +65,8 @@ impl Kind {
 
     pub fn cells(self) -> (u32, u32) {
         match self {
-            Kind::WorldClock => (2, 1),
+            Kind::WorldClock | Kind::Schedule => (2, 1),
+            Kind::ScheduleLarge => (2, 2),
             _ => (1, 1),
         }
     }
@@ -59,7 +74,7 @@ impl Kind {
     pub fn category(self) -> Category {
         match self {
             Kind::Clock | Kind::WorldClock | Kind::Digital => Category::Clock,
-            Kind::Calendar | Kind::Month => Category::Calendar,
+            Kind::Calendar | Kind::Month | Kind::Schedule | Kind::ScheduleLarge => Category::Calendar,
             Kind::Battery => Category::Battery,
             Kind::System => Category::System,
         }
@@ -71,6 +86,8 @@ impl Kind {
             Kind::WorldClock => "Jam Dunia",
             Kind::Calendar => "Hari Ini",
             Kind::Month => "Bulan",
+            Kind::Schedule => "Jadwal",
+            Kind::ScheduleLarge => "Jadwal Besar",
             Kind::Digital => "Jam Digital",
             Kind::Battery => "Status",
             Kind::System => "Monitor Sistem",
@@ -83,6 +100,8 @@ impl Kind {
             Kind::WorldClock => "Lihat waktu di kota-kota lain.",
             Kind::Calendar => "Lihat hari dan tanggal hari ini.",
             Kind::Month => "Lihat kalender bulan ini.",
+            Kind::Schedule => "Kalender dan jadwal interaktif.",
+            Kind::ScheduleLarge => "Kalender penuh dan agenda interaktif.",
             Kind::Digital => "Lihat jam dan tanggal dalam angka.",
             Kind::Battery => "Lihat status baterai perangkat.",
             Kind::System => "Lihat pemakaian CPU dan memori.",
@@ -95,6 +114,10 @@ impl Kind {
 
     pub fn frosted_card(self) -> bool {
         matches!(self, Kind::Battery)
+    }
+
+    pub fn interactive(self) -> bool {
+        matches!(self, Kind::Schedule | Kind::ScheduleLarge)
     }
 }
 
@@ -377,5 +400,21 @@ mod tests {
         assert!(at(36, 20)[1] > 200, "kanan (jam 3) masuk progres");
         assert!(at(4, 20)[1] < 120, "kiri (jam 9) belum");
         assert_eq!(at(20, 20)[3], 0, "tengah kosong");
+    }
+
+    #[test]
+    fn schedule_kinds_round_trip_and_size() {
+        let list = vec![
+            Placed { kind: Kind::Schedule, x: 0, y: 0 },
+            Placed { kind: Kind::ScheduleLarge, x: 360, y: 0 },
+        ];
+        assert_eq!(from_text(&to_text(&list)), list);
+        assert_eq!(Kind::Schedule.cells(), (2, 1));
+        assert_eq!(Kind::ScheduleLarge.cells(), (2, 2));
+        assert!(Kind::Schedule.interactive());
+        assert!(Kind::ScheduleLarge.interactive());
+        assert!(!Kind::Month.interactive());
+        assert_eq!(size_of(Kind::Schedule, 1.0), (344.0, 164.0));
+        assert_eq!(size_of(Kind::ScheduleLarge, 1.0), (344.0, 344.0));
     }
 }

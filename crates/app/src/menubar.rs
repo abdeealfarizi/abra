@@ -720,8 +720,7 @@ impl Bar {
         let lang = prefs::get().lang;
         let wd = nacre_core::island::calendar::weekday(n.year, n.month, n.day) as usize;
         let days = nacre_core::i18n::weekday_labels(lang, false, nacre_core::island::calendar::weekday_labels(nacre_core::i18n::Lang::Id, false));
-        let mon: String = nacre_core::i18n::month_name(lang, n.month, nacre_core::island::calendar::month_name(n.month))
-            .chars().take(3).collect();
+        let mon = nacre_core::island::calendar::month_short(n.month, lang);
         let time = if prefs::get().clock_24h {
             let sep = if lang == nacre_core::i18n::Lang::Id { '.' } else { ':' };
             format!("{:02}{sep}{:02}", n.hour, n.minute)
@@ -731,7 +730,9 @@ impl Bar {
         };
         match lang {
             nacre_core::i18n::Lang::En => format!("{} {} {}  {}", days[wd % 7], mon, n.day, time),
-            nacre_core::i18n::Lang::Id | nacre_core::i18n::Lang::Es => format!("{} {} {}  {}", days[wd % 7], n.day, mon, time),
+            nacre_core::i18n::Lang::Id | nacre_core::i18n::Lang::Es | nacre_core::i18n::Lang::Vi => {
+                format!("{} {} {}  {}", days[wd % 7], n.day, mon, time)
+            }
         }
     }
 

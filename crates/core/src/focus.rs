@@ -159,10 +159,12 @@ pub fn duration_label(minutes: u32, en: bool) -> String {
 pub fn duration_label_lang(minutes: u32, lang: crate::i18n::Lang) -> String {
     let (h, m) = (minutes / 60, minutes % 60);
     match (h, lang) {
+        (0, crate::i18n::Lang::Vi) => format!("{m}p"),
         (0, _) => format!("{m}m"),
         (_, crate::i18n::Lang::Id) => format!("{h}j {m}m"),
         (_, crate::i18n::Lang::En) => format!("{h}h {m}m"),
         (_, crate::i18n::Lang::Es) => format!("{h} h {m} min"),
+        (_, crate::i18n::Lang::Vi) => format!("{h}g {m}p"),
     }
 }
 

@@ -1,0 +1,758 @@
+use crate::i18n::Lang;
+use crate::island::calendar::{add_days, days_in_month, shift_month, weekday};
+use crate::mascot::Mood;
+use crate::todo::{self, days_from_civil};
+
+pub type Date = (i32, u32, u32);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ViewMode {
+    Day,
+    Week,
+    #[default]
+    Month,
+    Year,
+}
+
+impl ViewMode {
+    pub const ALL: [ViewMode; 4] = [ViewMode::Day, ViewMode::Week, ViewMode::Month, ViewMode::Year];
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        match (self, lang) {
+            (Self::Day, Lang::Id) => "Hari",
+            (Self::Day, Lang::En) => "Day",
+            (Self::Day, Lang::Es) => "Día",
+            (Self::Day, Lang::Vi) => "Ngày",
+            (Self::Week, Lang::Id) => "Pekan",
+            (Self::Week, Lang::En) => "Week",
+            (Self::Week, Lang::Es) => "Semana",
+            (Self::Week, Lang::Vi) => "Tuần",
+            (Self::Month, Lang::Id) => "Bulan",
+            (Self::Month, Lang::En) => "Month",
+            (Self::Month, Lang::Es) => "Mes",
+            (Self::Month, Lang::Vi) => "Tháng",
+            (Self::Year, Lang::Id) => "Tahun",
+            (Self::Year, Lang::En) => "Year",
+            (Self::Year, Lang::Es) => "Año",
+            (Self::Year, Lang::Vi) => "Năm",
+        }
+    }
+
+    pub fn short_label(self, lang: Lang) -> &'static str {
+        match (self, lang) {
+            (Self::Day, Lang::Id) => "Hr",
+            (Self::Day, Lang::En) => "D",
+            (Self::Day, Lang::Es) => "D",
+            (Self::Day, Lang::Vi) => "Ng",
+            (Self::Week, Lang::Id) => "Pk",
+            (Self::Week, Lang::En) => "W",
+            (Self::Week, Lang::Es) => "S",
+            (Self::Week, Lang::Vi) => "Tu",
+            (Self::Month, Lang::Id) => "Bl",
+            (Self::Month, Lang::En) => "M",
+            (Self::Month, Lang::Es) => "M",
+            (Self::Month, Lang::Vi) => "Th",
+            (Self::Year, Lang::Id) => "Th",
+            (Self::Year, Lang::En) => "Y",
+            (Self::Year, Lang::Es) => "A",
+            (Self::Year, Lang::Vi) => "Nm",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WidgetTheme {
+    #[default]
+    ShinPink,
+    Classic,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveStatus {
+    Now,
+    Soon,
+    Upcoming,
+    Past,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalItem {
+    pub title: String,
+    pub minute: Option<u32>,
+    pub minutes: u32,
+    pub link: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    Event {
+        minutes: u32,
+        link: Option<String>,
+        live: LiveStatus,
+        color_idx: u8,
+    },
+    Task {
+        id: u32,
+        done: bool,
+        late: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub title: String,
+    pub minute: Option<u32>,
+    pub all_day: bool,
+    pub kind: EntryKind,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DayDots {
+    pub has_event: bool,
+    pub has_open_task: bool,
+    pub has_done_task: bool,
+}
+
+impl DayDots {
+    pub fn any(self) -> bool {
+        self.has_event || self.has_open_task || self.has_done_task
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScheduleView {
+    pub view_year: i32,
+    pub view_month: u32,
+    pub selected: Date,
+    pub mode: ViewMode,
+    pub theme: WidgetTheme,
+    pub scroll: usize,
+    pub adding: Option<String>,
+    pub caret: bool,
+    pub surrogate: Option<u16>,
+    pub last_today: Date,
+}
+
+impl ScheduleView {
+    pub fn new(today: Date) -> Self {
+        Self {
+            view_year: today.0,
+            view_month: today.1,
+            selected: today,
+            mode: ViewMode::Month,
+            theme: WidgetTheme::ShinPink,
+            scroll: 0,
+            adding: None,
+            caret: false,
+            surrogate: None,
+            last_today: today,
+        }
+    }
+
+    pub fn set_mode(&mut self, mode: ViewMode) {
+        if self.mode != mode {
+            self.mode = mode;
+            self.view_year = self.selected.0;
+            self.view_month = self.selected.1;
+            self.scroll = 0;
+        }
+    }
+
+    pub fn toggle_theme(&mut self) {
+        self.theme = match self.theme {
+            WidgetTheme::ShinPink => WidgetTheme::Classic,
+            WidgetTheme::Classic => WidgetTheme::ShinPink,
+        };
+    }
+
+    pub fn sync_rollover(&mut self, today: Date) -> bool {
+        if self.last_today == today {
+            return false;
+        }
+        let was_following_today = self.selected == self.last_today && self.view_year == self.last_today.0 && self.view_month == self.last_today.1;
+        self.last_today = today;
+        if was_following_today {
+            self.view_year = today.0;
+            self.view_month = today.1;
+            self.selected = today;
+            self.scroll = 0;
+            return true;
+        }
+        false
+    }
+
+    pub fn shift_month(&mut self, delta: i32, today: Date) {
+        let (y, m) = shift_month(self.view_year, self.view_month, delta);
+        self.view_year = y;
+        self.view_month = m;
+        if y == today.0 && m == today.1 {
+            self.selected = today;
+        } else {
+            let max_d = days_in_month(y, m);
+            let d = if self.selected.0 == y && self.selected.1 == m {
+                self.selected.2.min(max_d)
+            } else {
+                1
+            };
+            self.selected = (y, m, d);
+        }
+        self.scroll = 0;
+    }
+
+    pub fn step(&mut self, delta: i32, today: Date) {
+        match self.mode {
+            ViewMode::Day => {
+                let d = add_days(self.selected.0, self.selected.1, self.selected.2, delta);
+                self.select_day(d.0, d.1, d.2);
+            }
+            ViewMode::Week => {
+                let d = add_days(self.selected.0, self.selected.1, self.selected.2, delta * 7);
+                self.select_day(d.0, d.1, d.2);
+            }
+            ViewMode::Month => self.shift_month(delta, today),
+            ViewMode::Year => {
+                let y = (self.view_year + delta).clamp(1970, 2999);
+                self.view_year = y;
+                if y == today.0 {
+                    self.view_month = today.1;
+                    self.selected = today;
+                } else {
+                    let max_d = days_in_month(y, self.view_month);
+                    self.selected = (y, self.view_month, self.selected.2.min(max_d));
+                }
+                self.scroll = 0;
+            }
+        }
+    }
+
+    pub fn open_month(&mut self, year: i32, month: u32, today: Date) {
+        let m = month.clamp(1, 12);
+        self.view_year = year;
+        self.view_month = m;
+        self.mode = ViewMode::Month;
+        if year == today.0 && m == today.1 {
+            self.selected = today;
+        } else {
+            self.selected = (year, m, 1);
+        }
+        self.scroll = 0;
+    }
+
+    pub fn week_days(&self, monday_first: bool) -> [Date; 7] {
+        let wd = weekday(self.selected.0, self.selected.1, self.selected.2) as i32;
+        let offset = if monday_first { (wd + 6) % 7 } else { wd };
+        let start = add_days(self.selected.0, self.selected.1, self.selected.2, -offset);
+        std::array::from_fn(|i| add_days(start.0, start.1, start.2, i as i32))
+    }
+
+    pub fn select_day(&mut self, y: i32, m: u32, d: u32) {
+        let d = d.clamp(1, days_in_month(y, m));
+        self.view_year = y;
+        self.view_month = m;
+        self.selected = (y, m, d);
+        self.scroll = 0;
+    }
+
+    pub fn jump_today(&mut self, today: Date) {
+        self.view_year = today.0;
+        self.view_month = today.1;
+        self.selected = today;
+        self.scroll = 0;
+    }
+
+    pub fn clamp_scroll(&mut self, total: usize, visible: usize) {
+        let max = total.saturating_sub(visible);
+        if self.scroll > max {
+            self.scroll = max;
+        }
+    }
+
+    pub fn scroll_by(&mut self, delta: i32, total: usize, visible: usize) -> bool {
+        let max = total.saturating_sub(visible);
+        let next = if delta < 0 {
+            self.scroll.saturating_sub(delta.unsigned_abs() as usize)
+        } else {
+            (self.scroll + delta as usize).min(max)
+        };
+        if next == self.scroll {
+            return false;
+        }
+        self.scroll = next;
+        true
+    }
+
+    pub fn is_today(&self, today: Date) -> bool {
+        self.selected == today
+    }
+
+    pub fn is_current_month(&self, today: Date) -> bool {
+        self.view_year == today.0 && self.view_month == today.1
+    }
+
+    pub fn push_utf16_unit(&mut self, unit: u16) -> bool {
+        let Some(text) = self.adding.as_mut() else { return false };
+        match unit {
+            8 => {
+                text.pop();
+                true
+            }
+            0xD800..=0xDBFF => {
+                self.surrogate = Some(unit);
+                false
+            }
+            0xDC00..=0xDFFF => {
+                if let Some(hi) = self.surrogate.take() {
+                    if let Ok(s) = String::from_utf16(&[hi, unit]) {
+                        if text.chars().count() < 120 {
+                            text.push_str(&s);
+                            return true;
+                        }
+                    }
+                }
+                false
+            }
+            c if c >= 32 => {
+                self.surrogate = None;
+                if let Some(ch) = char::from_u32(c as u32) {
+                    if text.chars().count() < 120 {
+                        text.push(ch);
+                        return true;
+                    }
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+}
+
+fn civil_year_from_days(z: i64) -> i32 {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (y + i64::from(m <= 2)) as i32
+}
+
+pub fn iso_week_number(date: Date) -> u32 {
+    let d = days_from_civil(date.0, date.1, date.2);
+    let dow = ((weekday(date.0, date.1, date.2) + 6) % 7) as i64;
+    let thu = d + (3 - dow);
+    let thu_year = civil_year_from_days(thu);
+    let jan1 = days_from_civil(thu_year, 1, 1);
+    ((thu - jan1) / 7 + 1) as u32
+}
+
+pub fn year_month_masks(year: i32, today: Date, tasks: &todo::List) -> [(u32, u32); 13] {
+    let mut out = [(0u32, 0u32); 13];
+    for m in 1..=12u32 {
+        out[m as usize] = tasks.month_day_flags(year, m, today);
+    }
+    out
+}
+
+pub fn year_month_counts(year: i32, today: Date, tasks: &todo::List) -> [u16; 13] {
+    let masks = year_month_masks(year, today, tasks);
+    let mut counts = [0u16; 13];
+    for m in 1..=12usize {
+        counts[m] = (masks[m].0 | masks[m].1).count_ones() as u16;
+    }
+    counts
+}
+
+pub fn shin_mood(entries: &[Entry]) -> Mood {
+    let urgent = entries.iter().any(|e| match &e.kind {
+        EntryKind::Event { live: LiveStatus::Now | LiveStatus::Soon, .. } => true,
+        EntryKind::Task { done: false, late: true, .. } => true,
+        _ => false,
+    });
+    if urgent {
+        return Mood::Busy;
+    }
+    let active = entries.iter().any(|e| match &e.kind {
+        EntryKind::Event { live: LiveStatus::Upcoming, .. } => true,
+        EntryKind::Task { done: false, .. } => true,
+        _ => false,
+    });
+    if active {
+        Mood::Cheerful
+    } else {
+        Mood::Chill
+    }
+}
+
+pub fn shin_quote(entries: &[Entry], is_today: bool, lang: Lang) -> &'static str {
+    let mood = shin_mood(entries);
+    let has_done = entries.iter().any(|e| matches!(e.kind, EntryKind::Task { done: true, .. }));
+    let has_late = entries.iter().any(|e| matches!(e.kind, EntryKind::Task { done: false, late: true, .. }));
+    match (mood, lang) {
+        (Mood::Busy, Lang::Vi) if has_late => "Ối, có việc trễ rồi kìa! Làm ngay thôi!",
+        (Mood::Busy, Lang::Vi) => "Sắp tới giờ rồi nè! Cố lên nào!",
+        (Mood::Busy, Lang::En) if has_late => "Whoa, overdue task! Let's knock it out!",
+        (Mood::Busy, Lang::En) => "Action time! Shin's cheering for you!",
+        (Mood::Busy, Lang::Id) => "Waktunya mulai! Shin dukung kamu!",
+        (Mood::Busy, Lang::Es) => "¡Ya es hora! ¡Shin te anima!",
+        (Mood::Cheerful, Lang::Vi) if is_today => "Xong việc sớm đi ăn bánh gấu nha!",
+        (Mood::Cheerful, Lang::Vi) => "Lịch ngày này gọn gàng quá trời luôn!",
+        (Mood::Cheerful, Lang::En) if is_today => "Finish early for chocobi snacks!",
+        (Mood::Cheerful, Lang::En) => "Super tidy plan ahead!",
+        (Mood::Cheerful, Lang::Id) if is_today => "Beres cepat biar bisa ngemil!",
+        (Mood::Cheerful, Lang::Id) => "Jadwal hari ini rapi banget!",
+        (Mood::Cheerful, Lang::Es) if is_today => "¡Termina pronto y por galletas!",
+        (Mood::Cheerful, Lang::Es) => "¡Qué plan tan ordenado!",
+        (Mood::Chill, Lang::Vi) if has_done => "Giỏi quá ta! Xong hết việc rồi nè!",
+        (Mood::Chill, Lang::Vi) => "Trống lịch rồi! Đi chơi với Bạch Tuyết thôi!",
+        (Mood::Chill, Lang::En) if has_done => "All done! Shin is super proud!",
+        (Mood::Chill, Lang::En) => "All clear! Time to chill with Shiro!",
+        (Mood::Chill, Lang::Id) if has_done => "Keren! Semua tugas selesai!",
+        (Mood::Chill, Lang::Id) => "Hari kosong! Saatnya santai!",
+        (Mood::Chill, Lang::Es) if has_done => "¡Genial! ¡Todo completado!",
+        (Mood::Chill, Lang::Es) => "¡Día libre! ¡A relajarse!",
+    }
+}
+
+pub fn live_status(date: Date, today: Date, now_min: u32, start_min: u32, duration: u32) -> LiveStatus {
+    let d_target = days_from_civil(date.0, date.1, date.2);
+    let d_today = days_from_civil(today.0, today.1, today.2);
+    if d_target < d_today {
+        return LiveStatus::Past;
+    }
+    if d_target > d_today {
+        return LiveStatus::Upcoming;
+    }
+    let end = start_min.saturating_add(duration.max(15));
+    if now_min >= start_min && now_min < end {
+        LiveStatus::Now
+    } else if start_min > now_min && start_min - now_min <= 15 {
+        LiveStatus::Soon
+    } else if now_min >= end {
+        LiveStatus::Past
+    } else {
+        LiveStatus::Upcoming
+    }
+}
+
+pub fn merge_day(date: Date, today: Date, now_min: u32, events: &[CalItem], tasks: &todo::List) -> Vec<Entry> {
+    let now_epoch = days_from_civil(today.0, today.1, today.2) * 1440 + now_min as i64;
+    let mut items: Vec<(u8, u32, u32, Entry)> = Vec::new();
+
+    for (idx, ev) in events.iter().enumerate() {
+        let all_day = ev.minute.is_none();
+        let live = match ev.minute {
+            Some(m) => live_status(date, today, now_min, m, ev.minutes),
+            None => {
+                let d_target = days_from_civil(date.0, date.1, date.2);
+                let d_today = days_from_civil(today.0, today.1, today.2);
+                if d_target < d_today { LiveStatus::Past } else { LiveStatus::Upcoming }
+            }
+        };
+        let sort_min = ev.minute.map_or(0, |m| m + 2);
+        items.push((
+            0,
+            sort_min,
+            idx as u32,
+            Entry {
+                title: ev.title.clone(),
+                minute: ev.minute,
+                all_day,
+                kind: EntryKind::Event {
+                    minutes: ev.minutes,
+                    link: ev.link.clone(),
+                    live,
+                    color_idx: (idx % 4) as u8,
+                },
+            },
+        ));
+    }
+
+    for t in tasks.for_day(date, today) {
+        let minute = t.due.map(|m| m.rem_euclid(1440) as u32);
+        let all_day = minute.is_none() && t.day.is_some();
+        let late = !t.done && t.due.is_some_and(|d| d <= now_epoch);
+        let group = u8::from(t.done);
+        let sort_min = match minute {
+            Some(m) => m + 2,
+            None if all_day => 1,
+            None => 2000,
+        };
+        items.push((
+            group,
+            sort_min,
+            10_000 + t.id,
+            Entry {
+                title: t.text.clone(),
+                minute,
+                all_day,
+                kind: EntryKind::Task { id: t.id, done: t.done, late },
+            },
+        ));
+    }
+
+    items.sort_by_key(|(g, sm, tie, _)| (*g, *sm, *tie));
+    items.into_iter().map(|(_, _, _, e)| e).collect()
+}
+
+pub fn month_dots(year: i32, month: u32, today: Date, event_days_mask: u32, tasks: &todo::List) -> [DayDots; 32] {
+    let (open_mask, done_mask) = tasks.month_day_flags(year, month, today);
+    let mut out = [DayDots::default(); 32];
+    let days = days_in_month(year, month).min(31);
+    for d in 1..=days {
+        let bit = 1u32 << d;
+        out[d as usize] = DayDots {
+            has_event: (event_days_mask & bit) != 0,
+            has_open_task: (open_mask & bit) != 0,
+            has_done_task: (done_mask & bit) != 0,
+        };
+    }
+    out
+}
+
+pub fn format_time(minute: u32, clock_24h: bool, lang: Lang) -> String {
+    let m = minute % 1440;
+    let (h, mm) = (m / 60, m % 60);
+    if clock_24h {
+        let sep = if lang == Lang::Id { '.' } else { ':' };
+        format!("{h:02}{sep}{mm:02}")
+    } else {
+        let h12 = if h % 12 == 0 { 12 } else { h % 12 };
+        let p = crate::i18n::day_period(lang, h);
+        format!("{h12}:{mm:02} {p}")
+    }
+}
+
+pub fn format_range(minute: u32, duration: u32, clock_24h: bool, lang: Lang) -> String {
+    let start = format_time(minute, clock_24h, lang);
+    if duration == 0 {
+        return start;
+    }
+    let end = format_time(minute + duration, clock_24h, lang);
+    format!("{start} – {end}")
+}
+
+pub fn format_duration(minutes: u32, lang: Lang) -> String {
+    if minutes == 0 {
+        return String::new();
+    }
+    let (h, m) = (minutes / 60, minutes % 60);
+    let (hu, mu) = match lang {
+        Lang::Id => ("j", "mnt"),
+        Lang::En => ("h", "m"),
+        Lang::Es => ("h", "min"),
+        Lang::Vi => ("g", "p"),
+    };
+    match (h, m) {
+        (0, m) => format!("{m}{mu}"),
+        (h, 0) => format!("{h}{hu}"),
+        (h, m) => format!("{h}{hu} {m}{mu}"),
+    }
+}
+
+pub fn sample_entries(lang: Lang) -> Vec<Entry> {
+    let (a, b, c) = match lang {
+        Lang::Id => ("Standup tim", "Ulasan desain", "Kirim laporan"),
+        Lang::En => ("Team standup", "Design review", "Send report"),
+        Lang::Es => ("Reunión diaria", "Revisión de diseño", "Enviar informe"),
+        Lang::Vi => ("Họp nhóm thiết kế", "Chỉnh giao diện Hồng Shin", "Gửi báo cáo tuần"),
+    };
+    vec![
+        Entry {
+            title: a.into(),
+            minute: Some(9 * 60 + 30),
+            all_day: false,
+            kind: EntryKind::Event {
+                minutes: 30,
+                link: Some("https://meet.example.com".into()),
+                live: LiveStatus::Now,
+                color_idx: 0,
+            },
+        },
+        Entry {
+            title: b.into(),
+            minute: Some(14 * 60),
+            all_day: false,
+            kind: EntryKind::Task { id: 1, done: false, late: false },
+        },
+        Entry {
+            title: c.into(),
+            minute: Some(16 * 60 + 30),
+            all_day: false,
+            kind: EntryKind::Task { id: 2, done: true, late: false },
+        },
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::todo::Civil;
+
+    #[test]
+    fn navigation_handles_month_year_and_today_rollover() {
+        let today = (2026, 11, 26);
+        let mut v = ScheduleView::new(today);
+        assert!(v.is_today(today));
+        assert!(v.is_current_month(today));
+        assert_eq!(v.mode, ViewMode::Month);
+        assert_eq!(v.theme, WidgetTheme::ShinPink);
+
+        v.shift_month(1, today);
+        assert_eq!((v.view_year, v.view_month, v.selected), (2026, 12, (2026, 12, 1)));
+        assert!(!v.is_today(today));
+
+        v.shift_month(1, today);
+        assert_eq!((v.view_year, v.view_month, v.selected), (2027, 1, (2027, 1, 1)));
+
+        v.jump_today(today);
+        assert_eq!((v.view_year, v.view_month, v.selected), (2026, 11, today));
+
+        assert!(v.sync_rollover((2026, 11, 27)));
+        assert_eq!(v.selected, (2026, 11, 27));
+
+        v.select_day(2026, 12, 5);
+        assert!(!v.sync_rollover((2026, 11, 28)));
+        assert_eq!(v.selected, (2026, 12, 5));
+    }
+
+    #[test]
+    fn view_modes_step_week_and_year_drilldown() {
+        let today = (2026, 11, 26); // Thursday
+        let mut v = ScheduleView::new(today);
+
+        v.set_mode(ViewMode::Day);
+        v.step(1, today);
+        assert_eq!(v.selected, (2026, 11, 27));
+        v.step(-2, today);
+        assert_eq!(v.selected, (2026, 11, 25));
+
+        v.set_mode(ViewMode::Week);
+        let wk_mon = v.week_days(true);
+        assert_eq!(wk_mon[0], (2026, 11, 23));
+        assert_eq!(wk_mon[6], (2026, 11, 29));
+        let wk_sun = v.week_days(false);
+        assert_eq!(wk_sun[0], (2026, 11, 22));
+        assert_eq!(wk_sun[6], (2026, 11, 28));
+        v.step(1, today);
+        assert_eq!(v.selected, (2026, 12, 2));
+        assert_eq!((v.view_year, v.view_month), (2026, 12));
+
+        v.set_mode(ViewMode::Year);
+        v.step(1, today);
+        assert_eq!(v.view_year, 2027);
+        v.open_month(2027, 4, today);
+        assert_eq!(v.mode, ViewMode::Month);
+        assert_eq!(v.selected, (2027, 4, 1));
+
+        v.toggle_theme();
+        assert_eq!(v.theme, WidgetTheme::Classic);
+        v.toggle_theme();
+        assert_eq!(v.theme, WidgetTheme::ShinPink);
+    }
+
+    #[test]
+    fn iso_weeks_and_year_counts_and_shin_mood() {
+        assert_eq!(iso_week_number((2026, 1, 1)), 1);
+        assert_eq!(iso_week_number((2026, 11, 26)), 48);
+        assert_eq!(iso_week_number((2023, 1, 1)), 52);
+        assert_eq!(iso_week_number((2020, 12, 31)), 53);
+
+        let today = (2026, 11, 26);
+        let now = Civil { year: 2026, month: 11, day: 26, hour: 10, minute: 0 };
+        let mut list = todo::List::default();
+        list.add_on_date("09:00 Họp sáng", (2026, 3, 15), now);
+        list.add_on_date("14:00 Review", (2026, 11, 26), now);
+        list.add_on_date("16:00 Deploy", (2026, 11, 28), now);
+        let counts = year_month_counts(2026, today, &list);
+        assert_eq!(counts[3], 1);
+        assert_eq!(counts[11], 2);
+        assert_eq!(counts[1], 0);
+
+        let vi_samples = sample_entries(Lang::Vi);
+        assert_eq!(shin_mood(&vi_samples), Mood::Busy);
+        assert!(shin_quote(&vi_samples, true, Lang::Vi).contains("Sắp tới giờ"));
+        assert_eq!(shin_mood(&[]), Mood::Chill);
+        assert!(shin_quote(&[], true, Lang::Vi).contains("Bạch Tuyết"));
+    }
+
+    #[test]
+    fn merges_calendar_events_and_tasks_chronologically() {
+        let today = (2026, 11, 26);
+        let now = Civil { year: 2026, month: 11, day: 26, hour: 10, minute: 0 };
+        let mut list = todo::List::default();
+        let t_late = list.add_on_date("09:00 Morning standup prep", today, now).unwrap();
+        let t_mid = list.add_on_date("13:00 Lunch with Alex", today, now).unwrap();
+        let t_done = list.add_on_date("11:00 Done task", today, now).unwrap();
+        list.toggle(t_done);
+
+        let events = vec![
+            CalItem { title: "Company holiday".into(), minute: None, minutes: 0, link: None },
+            CalItem { title: "Design sync".into(), minute: Some(10 * 60), minutes: 45, link: Some("https://meet.example.com".into()) },
+            CalItem { title: "Quick check-in".into(), minute: Some(10 * 60 + 10), minutes: 15, link: None },
+        ];
+
+        let merged = merge_day(today, today, 10 * 60, &events, &list);
+        let titles: Vec<&str> = merged.iter().map(|e| e.title.as_str()).collect();
+        assert_eq!(titles, vec!["Company holiday", "Morning standup prep", "Design sync", "Quick check-in", "Lunch with Alex", "Done task"]);
+
+        assert!(matches!(merged[1].kind, EntryKind::Task { id, done: false, late: true } if id == t_late));
+        assert!(matches!(merged[2].kind, EntryKind::Event { live: LiveStatus::Now, .. }));
+        assert!(matches!(merged[3].kind, EntryKind::Event { live: LiveStatus::Soon, .. }));
+        assert!(matches!(merged[4].kind, EntryKind::Task { id, done: false, late: false } if id == t_mid));
+        assert!(matches!(merged[5].kind, EntryKind::Task { id, done: true, .. } if id == t_done));
+    }
+
+    #[test]
+    fn month_dots_combines_events_and_tasks() {
+        let today = (2026, 11, 26);
+        let now = Civil { year: 2026, month: 11, day: 26, hour: 10, minute: 0 };
+        let mut list = todo::List::default();
+        list.add_on_date("15:00 Demo", (2026, 11, 26), now);
+        let d2 = list.add_on_date("Archive notes", (2026, 11, 28), now).unwrap();
+        list.toggle(d2);
+
+        let event_mask = (1u32 << 26) | (1u32 << 30);
+        let dots = month_dots(2026, 11, today, event_mask, &list);
+        assert!(dots[26].has_event && dots[26].has_open_task && !dots[26].has_done_task);
+        assert!(!dots[28].has_event && !dots[28].has_open_task && dots[28].has_done_task);
+        assert!(dots[30].has_event && !dots[30].has_open_task);
+        assert!(!dots[1].any());
+    }
+
+    #[test]
+    fn scroll_clamps_and_utf16_handles_surrogates() {
+        let mut v = ScheduleView::new((2026, 11, 26));
+        assert!(!v.scroll_by(-1, 5, 3));
+        assert!(v.scroll_by(1, 5, 3));
+        assert_eq!(v.scroll, 1);
+        assert!(v.scroll_by(10, 5, 3));
+        assert_eq!(v.scroll, 2);
+        v.clamp_scroll(2, 3);
+        assert_eq!(v.scroll, 0);
+
+        v.adding = Some(String::new());
+        assert!(v.push_utf16_unit('A' as u16));
+        // Calendar emoji U+1F4C5 -> surrogate pair 0xD83D, 0xDCC5
+        assert!(!v.push_utf16_unit(0xD83D));
+        assert!(v.push_utf16_unit(0xDCC5));
+        assert_eq!(v.adding.as_deref(), Some("A\u{1F4C5}"));
+        assert!(v.push_utf16_unit(8));
+        assert_eq!(v.adding.as_deref(), Some("A"));
+    }
+
+    #[test]
+    fn formats_times_ranges_and_durations() {
+        assert_eq!(format_time(14 * 60 + 30, true, Lang::En), "14:30");
+        assert_eq!(format_time(14 * 60 + 30, true, Lang::Id), "14.30");
+        assert_eq!(format_time(14 * 60 + 30, true, Lang::Vi), "14:30");
+        assert_eq!(format_time(14 * 60 + 30, false, Lang::En), "2:30 PM");
+        assert_eq!(format_time(14 * 60 + 30, false, Lang::Vi), "2:30 CH");
+        assert_eq!(format_range(9 * 60, 45, true, Lang::En), "09:00 – 09:45");
+        assert_eq!(format_duration(90, Lang::En), "1h 30m");
+        assert_eq!(format_duration(90, Lang::Vi), "1g 30p");
+        assert_eq!(format_duration(30, Lang::Id), "30mnt");
+        assert_eq!(ViewMode::Year.label(Lang::Vi), "Năm");
+    }
+}

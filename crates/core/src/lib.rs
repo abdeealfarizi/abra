@@ -20,6 +20,8 @@ pub mod mission;
 pub mod netlist;
 pub mod notch;
 pub mod marker;
+pub mod mascot;
+pub mod schedule;
 pub mod search;
 pub mod settings;
 pub mod spotlight;

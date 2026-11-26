@@ -56,6 +56,7 @@ pub fn save() {
 pub fn changed() {
     save();
     crate::notch::tasks_changed();
+    crate::widgets::tasks_changed();
 }
 
 pub fn lang() -> nacre_core::i18n::Lang {

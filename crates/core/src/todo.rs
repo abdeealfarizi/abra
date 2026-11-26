@@ -29,7 +29,22 @@ pub struct Task {
     pub text: String,
     pub done: bool,
     pub due: Option<i64>,
+    pub day: Option<i64>,
     pub fired: bool,
+}
+
+impl Task {
+    pub fn date_day(&self) -> Option<i64> {
+        self.due.map(|d| d.div_euclid(1440)).or(self.day)
+    }
+
+    pub fn schedule_label_lang(&self, now: Civil, lang: crate::i18n::Lang) -> String {
+        if let Some(d) = self.due {
+            return due_label_lang(d, now, lang);
+        }
+        let Some(day) = self.day else { return String::new() };
+        day_label_lang(day, now, lang)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -53,22 +68,22 @@ fn span(tok: &str) -> Option<i64> {
     let unit = &lower[digits.len()..];
     let n = digits.parse::<i64>().ok().filter(|n| *n > 0 && *n <= 10_000)?;
     match unit {
-        "m" | "mnt" | "min" | "menit" => Some(n),
-        "j" | "jam" | "h" | "hr" | "hour" | "hours" => Some(n * 60),
+        "m" | "mnt" | "min" | "menit" | "p" | "ph" | "phut" | "phút" => Some(n),
+        "j" | "jam" | "h" | "hr" | "hour" | "hours" | "g" | "gio" | "giờ" => Some(n * 60),
         _ => None,
     }
 }
 
 pub fn parse(input: &str, now: Civil) -> (String, Option<i64>) {
     let mut words: Vec<&str> = input.split_whitespace().collect();
-    if words.first().is_some_and(|w| matches!(w.to_lowercase().as_str(), "ingatkan" | "remind" | "reminder" | "pengingat")) {
+    if words.first().is_some_and(|w| matches!(w.to_lowercase().as_str(), "ingatkan" | "remind" | "reminder" | "pengingat" | "nhắc" | "nhac")) {
         words.remove(0);
     }
     let now_m = now.minutes();
     let mut due = None;
     let first = words.first().map(|w| w.to_lowercase());
     match first.as_deref() {
-        Some("besok") | Some("tomorrow") => {
+        Some("besok") | Some("tomorrow") | Some("mai") => {
             if let Some((h, m)) = words.get(1).and_then(|w| hhmm(w)) {
                 due = Some((days_from_civil(now.year, now.month, now.day) + 1) * 1440 + h as i64 * 60 + m as i64);
                 words.drain(..2);
@@ -99,8 +114,63 @@ pub fn parse(input: &str, now: Civil) -> (String, Option<i64>) {
     (text, due)
 }
 
+pub fn parse_on_date(input: &str, date: (i32, u32, u32), now: Civil) -> (String, Option<i64>, Option<i64>) {
+    let mut words: Vec<&str> = input.split_whitespace().collect();
+    if words.first().is_some_and(|w| matches!(w.to_lowercase().as_str(), "ingatkan" | "remind" | "reminder" | "pengingat" | "nhắc" | "nhac")) {
+        words.remove(0);
+    }
+    let target_day = days_from_civil(date.0, date.1, date.2);
+    let now_m = now.minutes();
+    let mut due = None;
+    let first = words.first().map(|w| w.to_lowercase());
+    match first.as_deref() {
+        Some("besok") | Some("tomorrow") | Some("mai") => {
+            if let Some((h, m)) = words.get(1).and_then(|w| hhmm(w)) {
+                due = Some((days_from_civil(now.year, now.month, now.day) + 1) * 1440 + h as i64 * 60 + m as i64);
+                words.drain(..2);
+            }
+        }
+        Some(w) => {
+            if let Some((h, m)) = hhmm(w) {
+                due = Some(target_day * 1440 + h as i64 * 60 + m as i64);
+                words.remove(0);
+            } else if let Some(mins) = span(w) {
+                due = Some(now_m + mins);
+                words.remove(0);
+            }
+        }
+        None => {}
+    }
+    if due.is_some() && words.first().is_some_and(|w| matches!(w.to_lowercase().as_str(), "-" | "–")) {
+        words.remove(0);
+    }
+    let text = clean(&words.join(" "));
+    if text.is_empty() {
+        let fallback = clean(input);
+        if fallback.is_empty() {
+            return (String::new(), None, None);
+        }
+        return (fallback, None, Some(target_day));
+    }
+    let day = if due.is_none() { Some(target_day) } else { None };
+    (text, due, day)
+}
+
 pub fn due_label(due: i64, now: Civil, english: bool) -> String {
     due_label_lang(due, now, if english { crate::i18n::Lang::En } else { crate::i18n::Lang::Id })
+}
+
+pub fn day_label_lang(day: i64, now: Civil, lang: crate::i18n::Lang) -> String {
+    let today = days_from_civil(now.year, now.month, now.day);
+    match day - today {
+        0 => String::new(),
+        1 => match lang { crate::i18n::Lang::Id => "Besok", crate::i18n::Lang::En => "Tomorrow", crate::i18n::Lang::Es => "Mañana", crate::i18n::Lang::Vi => "Ngày mai" }.to_string(),
+        -1 => match lang { crate::i18n::Lang::Id => "Kemarin", crate::i18n::Lang::En => "Yesterday", crate::i18n::Lang::Es => "Ayer", crate::i18n::Lang::Vi => "Hôm qua" }.to_string(),
+        _ => {
+            let (_, mo, d) = civil_from_days(day);
+            format!("{d}/{mo}")
+        }
+    }
 }
 
 pub fn due_label_lang(due: i64, now: Civil, lang: crate::i18n::Lang) -> String {
@@ -110,8 +180,8 @@ pub fn due_label_lang(due: i64, now: Civil, lang: crate::i18n::Lang) -> String {
     let t = format!("{h:02}:{m:02}");
     match day - today {
         0 => t,
-        1 => format!("{} {t}", match lang { crate::i18n::Lang::Id => "Besok", crate::i18n::Lang::En => "Tomorrow", crate::i18n::Lang::Es => "Mañana" }),
-        -1 => format!("{} {t}", match lang { crate::i18n::Lang::Id => "Kemarin", crate::i18n::Lang::En => "Yesterday", crate::i18n::Lang::Es => "Ayer" }),
+        1 => format!("{} {t}", match lang { crate::i18n::Lang::Id => "Besok", crate::i18n::Lang::En => "Tomorrow", crate::i18n::Lang::Es => "Mañana", crate::i18n::Lang::Vi => "Ngày mai" }),
+        -1 => format!("{} {t}", match lang { crate::i18n::Lang::Id => "Kemarin", crate::i18n::Lang::En => "Yesterday", crate::i18n::Lang::Es => "Ayer", crate::i18n::Lang::Vi => "Hôm qua" }),
         _ => {
             let (y, mo, d) = civil_from_days(day);
             let _ = y;
@@ -140,8 +210,57 @@ impl List {
             return None;
         }
         let id = self.tasks.iter().map(|t| t.id).max().unwrap_or(0) + 1;
-        self.tasks.push(Task { id, text, done: false, due, fired: false });
+        self.tasks.push(Task { id, text, done: false, due, day: None, fired: false });
         Some(id)
+    }
+
+    pub fn add_on_date(&mut self, input: &str, date: (i32, u32, u32), now: Civil) -> Option<u32> {
+        let (text, due, day) = parse_on_date(input, date, now);
+        if text.is_empty() {
+            return None;
+        }
+        let id = self.tasks.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+        let fired = due.is_some_and(|d| d <= now.minutes());
+        self.tasks.push(Task { id, text, done: false, due, day, fired });
+        Some(id)
+    }
+
+    pub fn for_day(&self, date: (i32, u32, u32), today: (i32, u32, u32)) -> Vec<&Task> {
+        let target = days_from_civil(date.0, date.1, date.2);
+        let is_today = date == today;
+        let mut v: Vec<&Task> = self
+            .tasks
+            .iter()
+            .filter(|t| match t.date_day() {
+                Some(d) => d == target,
+                None => is_today,
+            })
+            .collect();
+        v.sort_by_key(|t| (t.done, t.due.map_or(if t.day.is_some() { 0 } else { i64::MAX }, |m| m.rem_euclid(1440) + 1), t.id));
+        v
+    }
+
+    pub fn month_day_flags(&self, year: i32, month: u32, today: (i32, u32, u32)) -> (u32, u32) {
+        let first = days_from_civil(year, month, 1);
+        let days = crate::island::calendar::days_in_month(year, month) as i64;
+        let today_day = days_from_civil(today.0, today.1, today.2);
+        let (mut open, mut done) = (0u32, 0u32);
+        for t in &self.tasks {
+            let d = match t.date_day() {
+                Some(d) => d,
+                None => today_day,
+            };
+            let off = d - first;
+            if off >= 0 && off < days {
+                let bit = 1u32 << (off as u32 + 1);
+                if t.done {
+                    done |= bit;
+                } else {
+                    open |= bit;
+                }
+            }
+        }
+        (open, done)
     }
 
     pub fn toggle(&mut self, id: u32) -> bool {
@@ -165,6 +284,7 @@ impl List {
     pub fn snooze(&mut self, id: u32, now_m: i64, mins: i64) -> bool {
         let Some(t) = self.tasks.iter_mut().find(|t| t.id == id) else { return false };
         t.due = Some(now_m + mins);
+        t.day = None;
         t.fired = false;
         t.done = false;
         true
@@ -194,14 +314,18 @@ impl List {
 
     pub fn ordered(&self) -> Vec<&Task> {
         let mut v: Vec<&Task> = self.tasks.iter().collect();
-        v.sort_by_key(|t| (t.done, t.due.unwrap_or(i64::MAX), t.id));
+        v.sort_by_key(|t| (t.done, t.due.or_else(|| t.day.map(|d| d * 1440)).unwrap_or(i64::MAX), t.id));
         v
     }
 
     pub fn to_text(&self) -> String {
         let mut out = String::from("# ABRA tasks v1\n");
         for t in &self.tasks {
-            let due = t.due.map_or("-".to_string(), |d| d.to_string());
+            let due = match (t.due, t.day) {
+                (Some(d), _) => d.to_string(),
+                (None, Some(day)) => format!("d{day}"),
+                (None, None) => "-".to_string(),
+            };
             out.push_str(&format!("{}\t{}\t{}\t{}\t{}\n", t.id, t.done as u8, due, t.fired as u8, clean(&t.text)));
         }
         out
@@ -221,7 +345,12 @@ impl List {
             if text.is_empty() || tasks.iter().any(|t: &Task| t.id == id) {
                 continue;
             }
-            tasks.push(Task { id, text, done: f[1] == "1", due: f[2].parse::<i64>().ok(), fired: f[3] == "1" });
+            let (due, day) = if let Some(rest) = f[2].strip_prefix('d') {
+                (None, rest.parse::<i64>().ok())
+            } else {
+                (f[2].parse::<i64>().ok(), None)
+            };
+            tasks.push(Task { id, text, done: f[1] == "1", due, day, fired: f[3] == "1" });
         }
         List { tasks }
     }
@@ -304,5 +433,42 @@ mod tests {
         let junk = List::from_text("\u{feff}# x\nzzz\n1\t0\t-\t0\t\n2\t1\t99\t0\tok\n2\t0\t-\t0\tdup\n");
         assert_eq!(junk.tasks.len(), 1);
         assert_eq!(junk.tasks[0].due, Some(99));
+    }
+
+    #[test]
+    fn date_specific_scheduling_and_round_trip() {
+        let n = now();
+        let today = (2026, 11, 16);
+        let future = (2026, 11, 20);
+        let future_day = days_from_civil(2026, 11, 20);
+        assert_eq!(parse_on_date("09:30 Design review", future, n), ("Design review".into(), Some(future_day * 1440 + 9 * 60 + 30), None));
+        assert_eq!(parse_on_date("Submit report", future, n), ("Submit report".into(), None, Some(future_day)));
+        assert_eq!(parse_on_date("  ", future, n), (String::new(), None, None));
+
+        let mut l = List::default();
+        let id1 = l.add_on_date("09:00 Past note", today, n).unwrap();
+        assert!(l.get(id1).unwrap().fired, "past time added on today should not immediately blast reminder");
+        let id2 = l.add_on_date("Submit report", future, n).unwrap();
+        let id3 = l.add_on_date("14:30 Client call", future, n).unwrap();
+        l.add("floating task", n);
+
+        let on_future = l.for_day(future, today);
+        assert_eq!(on_future.len(), 2);
+        assert_eq!(on_future[0].id, id2);
+        assert_eq!(on_future[1].id, id3);
+
+        let on_today = l.for_day(today, today);
+        assert_eq!(on_today.len(), 2);
+
+        l.toggle(id2);
+        let (open_mask, done_mask) = l.month_day_flags(2026, 11, today);
+        assert_ne!(open_mask & (1u32 << 16), 0);
+        assert_ne!(open_mask & (1u32 << 20), 0);
+        assert_ne!(done_mask & (1u32 << 20), 0);
+        assert_eq!(open_mask & (1u32 << 5), 0);
+
+        let serialized = l.to_text();
+        assert!(serialized.contains(&format!("d{future_day}")));
+        assert_eq!(List::from_text(&serialized), l);
     }
 }

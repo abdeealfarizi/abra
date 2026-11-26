@@ -886,7 +886,7 @@ impl Win {
         };
         match page {
             0 => vec![
-                (None, vec![RowDef::Seg(prefs::tr("Bahasa"), vec![("Indonesia", Action::Lang(Lang::Id)), ("English", Action::Lang(Lang::En)), ("Español", Action::Lang(Lang::Es))], match s.lang { Lang::Id => 0, Lang::En => 1, Lang::Es => 2 })]),
+                (None, vec![RowDef::Seg(prefs::tr("Bahasa"), vec![("Indonesia", Action::Lang(Lang::Id)), ("English", Action::Lang(Lang::En)), ("Español", Action::Lang(Lang::Es)), ("Tiếng Việt", Action::Lang(Lang::Vi))], match s.lang { Lang::Id => 0, Lang::En => 1, Lang::Es => 2, Lang::Vi => 3 })]),
                 (
                     Some(prefs::tr("Sistem")),
                     vec![
@@ -912,6 +912,7 @@ impl Win {
                             Lang::Id => concat!("Versi ", env!("CARGO_PKG_VERSION"), " \u{00B7} Early Access"),
                             Lang::En => concat!("Version ", env!("CARGO_PKG_VERSION"), " \u{00B7} Early Access"),
                             Lang::Es => concat!("Versión ", env!("CARGO_PKG_VERSION"), " \u{00B7} Acceso anticipado"),
+                            Lang::Vi => concat!("Phiên bản ", env!("CARGO_PKG_VERSION"), " \u{00B7} Bản thử nghiệm"),
                         };
                         let button = match crate::updater::phase() {
                             Phase::Idle => prefs::tr("Periksa pembaruan").to_string(),
