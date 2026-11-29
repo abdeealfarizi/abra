@@ -60,6 +60,9 @@ pub fn compact_all_caches() {
     crate::menubar::compact_cache();
     crate::notch::compact_cache();
     crate::fx::compact_cache();
+    nacre_platform::clipboard::compact_cache();
+    nacre_platform::wins::tracker::prune(nacre_platform::wins::focus::is_alive);
+    nacre_platform::wins::names::compact_cache();
     nacre_ui::gfx::Gfx::trim_shared();
     nacre_platform::sys::trim_memory();
 }
@@ -376,6 +379,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_DESTROY => {
+            nacre_platform::shell::tray::close();
             crate::fx::restore_all();
             taskbar::restore();
             remove_tray(hwnd);

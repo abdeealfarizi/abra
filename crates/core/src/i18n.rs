@@ -581,6 +581,11 @@ const EN: &[(&str, &str)] = &[
     ("Tampilkan acara kalender", "Show Windows Calendar events"),
     ("Ganti tema jadwal", "Next calendar theme"),
     ("Kustomisasi jadwal…", "Customize calendar…"),
+    ("Tampilkan ikon baki sistem", "Show hidden tray icons button"),
+    ("Buka ikon tersembunyi", "Show hidden icons"),
+    ("Ganti bahasa ketik", "Switch input language"),
+    ("Keyboard sentuh", "Touch keyboard"),
+    ("Pengaturan baki sistem…", "System tray settings…"),
 ];
 
 const ES: &[(&str, &str)] = &[
@@ -1135,6 +1140,11 @@ const ES: &[(&str, &str)] = &[
 ("Tampilkan acara kalender", "Mostrar eventos del calendario"),
 ("Ganti tema jadwal", "Cambiar tema del calendario"),
 ("Kustomisasi jadwal…", "Personalizar calendario…"),
+("Tampilkan ikon baki sistem", "Mostrar botón de iconos ocultos"),
+("Buka ikon tersembunyi", "Mostrar iconos ocultos"),
+("Ganti bahasa ketik", "Cambiar idioma de entrada"),
+("Keyboard sentuh", "Teclado táctil"),
+("Pengaturan baki sistem…", "Ajustes de la bandeja…"),
 ];
 
 const APP_MENU_ES: &[(&str, &str)] = &[
@@ -1773,6 +1783,11 @@ const VI: &[(&str, &str)] = &[
     ("Tampilkan acara kalender", "Hiện sự kiện Lịch Windows"),
     ("Ganti tema jadwal", "Đổi chủ đề lịch"),
     ("Kustomisasi jadwal…", "Tùy chỉnh lịch…"),
+    ("Tampilkan ikon baki sistem", "Hiện nút khay biểu tượng ẩn"),
+    ("Buka ikon tersembunyi", "Hiện biểu tượng ẩn"),
+    ("Ganti bahasa ketik", "Đổi ngôn ngữ gõ"),
+    ("Keyboard sentuh", "Bàn phím cảm ứng"),
+    ("Pengaturan baki sistem…", "Cài đặt khay hệ thống…"),
 ];
 
 const APP_MENU_VI: &[(&str, &str)] = &[

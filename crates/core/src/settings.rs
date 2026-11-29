@@ -345,6 +345,7 @@ pub struct Settings {
     pub notch_hover_open: bool,
     pub win_shadow: bool,
     pub menubar: bool,
+    pub menubar_tray: bool,
     pub clock_24h: bool,
     pub menubar_glass: bool,
     pub menubar_material: bool,
@@ -451,6 +452,7 @@ impl Default for Settings {
             notch_hover_open: true,
             win_shadow: true,
             menubar: true,
+            menubar_tray: true,
             clock_24h: false,
             menubar_glass: false,
             menubar_material: true,
@@ -698,6 +700,7 @@ impl Settings {
                         s.menubar_glass = b;
                     }
                 }
+                "menubar_tray" => s.menubar_tray = parse_bool(v).unwrap_or(s.menubar_tray),
                 "clock_24h" => {
                     if let Some(b) = parse_bool(v) {
                         s.clock_24h = b;
@@ -789,7 +792,7 @@ impl Settings {
 
     pub fn serialize(&self) -> String {
         format!(
-            "# ABRA settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\nrefraction={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nover_fullscreen={}\nclipboard_history={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nrail={}\nnotch_scale={}\nisland_gap={}\nupdate_check={}\nnotch_glow={}\npill_devices={}\npill_notices={}\npill_reminders={}\ntodo_hotkey={}\ndeck_screen={}\nrail_screen={}\nnotch_screen={}\nwidget_screen={}\npreset={}\nvisualizer={}\nfont={}\nreduce_motion={}\nfocus_cat={}\nfocus_mins={}\nbreak_mins={}\nfocus_name={}\nmeeting_companion={}\ncapsule={}\ncapsule_layout={}\ncapsule_decor={}\naccent_rgb={}\ndock_reveal={}\nrail_reveal={}\nnotch_reveal={}\nsched_theme={}\nsched_accent={}\nsched_default_mode={}\nsched_week_start={}\nsched_round={}\nsched_show_tasks={}\nsched_show_events={}\nsched_title={}\n",
+            "# ABRA settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\nrefraction={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nover_fullscreen={}\nclipboard_history={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nrail={}\nnotch_scale={}\nisland_gap={}\nupdate_check={}\nnotch_glow={}\npill_devices={}\npill_notices={}\npill_reminders={}\ntodo_hotkey={}\ndeck_screen={}\nrail_screen={}\nnotch_screen={}\nwidget_screen={}\npreset={}\nvisualizer={}\nfont={}\nreduce_motion={}\nfocus_cat={}\nfocus_mins={}\nbreak_mins={}\nfocus_name={}\nmeeting_companion={}\ncapsule={}\ncapsule_layout={}\ncapsule_decor={}\naccent_rgb={}\ndock_reveal={}\nrail_reveal={}\nnotch_reveal={}\nsched_theme={}\nsched_accent={}\nsched_default_mode={}\nsched_week_start={}\nsched_round={}\nsched_show_tasks={}\nsched_show_events={}\nsched_title={}\nmenubar_tray={}\n",
             self.takeover,
             self.dock.key(),
             self.notch.key(),
@@ -893,7 +896,8 @@ impl Settings {
             self.sched_round,
             self.sched_show_tasks,
             self.sched_show_events,
-            self.sched_title.as_str()
+            self.sched_title.as_str(),
+            self.menubar_tray
         )
     }
 }
@@ -1279,6 +1283,8 @@ menubar_material=true
         assert_eq!(f.sched_week_start, 1);
         assert_eq!(f.sched_round, 42);
         assert_eq!(f.sched_title.as_str(), "Lich Hoc");
+        assert!(d.menubar_tray);
+        assert!(!Settings::parse(&Settings::parse("menubar_tray=0\n").serialize()).menubar_tray);
         assert_eq!(Settings::parse("sched_theme=shin_pink\nsched_accent=99\nsched_week_start=9\nsched_round=250\n").sched_theme, WidgetTheme::Classic);
         assert_eq!(Settings::parse("sched_accent=99\nsched_week_start=9\nsched_round=250\n").sched_accent, 8);
     }

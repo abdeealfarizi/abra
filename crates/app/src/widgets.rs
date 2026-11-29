@@ -1085,23 +1085,38 @@ impl Mgr {
         go().ok()
     }
 
-    fn shadow(&self, p: &ContainerVisual, w: f32, h: f32, radius: f32, op: f32) {
+    fn shadow(&mut self, p: &ContainerVisual, w: f32, h: f32, radius: f32, op: f32) {
         let d = self.dpi;
-        let s = nacre_core::notch::shade::rounded(radius, 16.0 * d, 5.0 * d);
-        let Some(gfx) = self.gfx.as_ref() else { return };
+        let r = radius.max(1.0).ceil();
+        let m = (16.0 * d).max(1.0).ceil();
+        let dy = (5.0 * d).max(0.0).round();
+        let side = m + r;
+        let insets = (side, side, side, side + dy);
+        let key = format!("sh|{}|{}|{}", r as i32, m as i32, dy as i32);
+        let surf = if let Some((cached, _, _)) = self.cache.get(&key) {
+            cached.clone()
+        } else {
+            let s = nacre_core::notch::shade::rounded(radius, 16.0 * d, 5.0 * d);
+            let Some(gfx) = self.gfx.as_ref() else { return };
+            let Ok(sf) = gfx.surface_from_bgra(s.w, s.h, &s.bgra) else { return };
+            if self.cache.len() > CACHE_CAP {
+                self.cache.clear();
+                self.cache.shrink_to_fit();
+            }
+            self.cache.insert(key, (sf.clone(), s.w as i32, s.h as i32));
+            sf
+        };
         let go = || -> windows_core::Result<()> {
-            let surf = gfx.surface_from_bgra(s.w, s.h, &s.bgra)?;
             let src = self.comp.CreateSurfaceBrushWithSurface(&surf)?;
             src.SetStretch(CompositionStretch::Fill)?;
             let ng = self.comp.CreateNineGridBrush()?;
             ng.SetSource(&src)?;
-            let (l, t, r, b) = s.insets;
+            let (l, t, r, b) = insets;
             ng.SetInsetsWithValues(l, t, r, b)?;
             let v = self.comp.CreateSpriteVisual()?;
             v.SetBrush(&ng)?;
-            let mg = s.margin as f32;
-            v.SetOffset(Vector3 { X: -mg, Y: -mg, Z: 0.0 })?;
-            v.SetSize(Vector2 { X: w + 2.0 * mg, Y: h + 2.0 * mg + s.dy as f32 })?;
+            v.SetOffset(Vector3 { X: -m, Y: -m, Z: 0.0 })?;
+            v.SetSize(Vector2 { X: w + 2.0 * m, Y: h + 2.0 * m + dy })?;
             v.SetOpacity(op)?;
             p.Children()?.InsertAtTop(&v)?;
             Ok(())

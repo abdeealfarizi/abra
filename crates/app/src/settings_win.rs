@@ -123,6 +123,7 @@ enum Action {
     Refraction,
     DockOn,
     MenuBarOn,
+    MenuBarTray,
     Clock24,
     BarStyle(u8),
     HotCycle(usize),
@@ -1083,6 +1084,7 @@ impl Win {
                     None,
                     vec![
                         RowDef::Toggle(prefs::tr("Aktifkan Rail"), s.menubar, Action::MenuBarOn),
+                        RowDef::Toggle(prefs::tr("Tampilkan ikon baki sistem"), s.menubar_tray, Action::MenuBarTray),
                         RowDef::Seg(
                             prefs::tr("Perilaku"),
                             [(prefs::tr("Tetap"), Behavior::Fixed), (prefs::tr("Menimpa"), Behavior::Overlay), (prefs::tr("Pintar"), Behavior::Smart)]
@@ -1971,6 +1973,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::WinShadow) => prefs::update(|s| s.win_shadow = !s.win_shadow),
                 Some(Action::HoverOpen) => prefs::update(|s| s.notch_hover_open = !s.notch_hover_open),
                 Some(Action::MenuBarOn) => prefs::update(|s| s.menubar = !s.menubar),
+                Some(Action::MenuBarTray) => prefs::update(|s| s.menubar_tray = !s.menubar_tray),
                 Some(Action::HotCycle(i)) => prefs::update(|s| s.hot[i] = s.hot[i].next()),
                 Some(Action::StageOn) => prefs::update(|s| s.stage = !s.stage),
                 Some(Action::SwitcherOn) => prefs::update(|s| s.switcher = !s.switcher),

@@ -156,6 +156,8 @@ impl Ctl {
             unsafe {
                 let _ = DestroyWindow(h);
             }
+            Gfx::trim_shared();
+            nacre_platform::sys::trim_later(2000);
         }
     }
 

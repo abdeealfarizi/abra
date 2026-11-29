@@ -30,6 +30,7 @@ pub use nacre_core::clipstack::Pin;
 
 static HISTORY: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 static IMAGES: Mutex<Vec<(u64, Vec<u8>)>> = Mutex::new(Vec::new());
+static DISK_IMAGES: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 static THUMBS: Mutex<Vec<(u64, crate::icons::Bitmap)>> = Mutex::new(Vec::new());
 static PINS: Mutex<Vec<Pin>> = Mutex::new(Vec::new());
 static STORE: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
@@ -70,6 +71,21 @@ fn clip_dir() -> Option<std::path::PathBuf> {
     lock(&STORE).as_ref().map(|d| d.join("clip"))
 }
 
+fn cache_dib_path(id: u64) -> Option<std::path::PathBuf> {
+    clip_dir().map(|d| d.join(format!("cache_{id}.dib")))
+}
+
+fn cleanup_temp_dibs() {
+    let Some(dir) = clip_dir() else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("cache_") && n.ends_with(".dib")) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
 fn pins_file() -> Option<std::path::PathBuf> {
     lock(&STORE).as_ref().map(|d| d.join("clip_pins.txt"))
 }
@@ -85,6 +101,7 @@ fn save_pins() {
 
 pub fn set_store(dir: std::path::PathBuf) {
     *lock(&STORE) = Some(dir);
+    cleanup_temp_dibs();
     let pins = pins_file().and_then(|f| std::fs::read_to_string(f).ok()).map(|t| nacre_core::clipstack::parse_pins(&t)).unwrap_or_default();
     *lock(&PINS) = pins;
 }
@@ -105,7 +122,10 @@ fn dib_bytes(id: u64) -> Option<Vec<u8>> {
     if let Some(b) = lock(&IMAGES).iter().find(|(i, _)| *i == id).map(|(_, b)| b.clone()) {
         return Some(b);
     }
-    std::fs::read(clip_dir()?.join(format!("{id}.dib"))).ok()
+    let dir = clip_dir()?;
+    std::fs::read(dir.join(format!("{id}.dib")))
+        .or_else(|_| std::fs::read(dir.join(format!("cache_{id}.dib"))))
+        .ok()
 }
 
 pub fn toggle_pin(e: &Entry) -> bool {
@@ -120,7 +140,7 @@ pub fn toggle_pin(e: &Entry) -> bool {
                         let _ = std::fs::remove_file(d.join(format!("{id}.dib")));
                     }
                 } else {
-                    let Some(bytes) = lock(&IMAGES).iter().find(|(i, _)| *i == id).map(|(_, b)| b.clone()) else { return false };
+                    let Some(bytes) = dib_bytes(id) else { return false };
                     let Some(d) = clip_dir() else { return false };
                     let _ = std::fs::create_dir_all(&d);
                     if std::fs::write(d.join(format!("{id}.dib")), bytes).is_err() {
@@ -159,7 +179,7 @@ fn remember_thumb(id: u64, b: crate::icons::Bitmap) {
     let mut t = lock(&THUMBS);
     t.retain(|(i, _)| *i != id);
     t.insert(0, (id, b));
-    t.truncate(40);
+    t.truncate(12);
 }
 
 fn store_image(bytes: Vec<u8>, now: i64) {
@@ -167,11 +187,29 @@ fn store_image(bytes: Vec<u8>, now: i64) {
     let Some((w, h, px)) = nacre_core::clipstack::dib_to_bgra(&bytes) else { return };
     let (tw, th, t) = nacre_core::clipstack::thumbnail(&px, w, h, THUMB_PX);
     remember_thumb(id, crate::icons::Bitmap { w: tw, h: th, bgra: t });
-    let dropped: Vec<u64> = {
+    let saved_disk = cache_dib_path(id).is_some_and(|p| {
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        std::fs::write(&p, &bytes).is_ok()
+    });
+    let dropped: Vec<u64> = if saved_disk {
+        let mut ids = lock(&DISK_IMAGES);
+        ids.retain(|i| *i != id);
+        ids.insert(0, id);
+        let keep = MAX_IMAGES.min(ids.len());
+        let old = ids.split_off(keep);
+        for oid in &old {
+            if let Some(p) = cache_dib_path(*oid) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+        old
+    } else {
         let mut imgs = lock(&IMAGES);
         imgs.retain(|(i, _)| *i != id);
         imgs.insert(0, (id, bytes));
-        let keep = MAX_IMAGES.min(imgs.len());
+        let keep = 2.min(imgs.len());
         imgs.split_off(keep).into_iter().map(|(i, _)| i).collect()
     };
     let mut hist = lock(&HISTORY);
@@ -216,9 +254,58 @@ pub fn history() -> Vec<Entry> {
 
 pub fn clear() {
     HISTORY.lock().unwrap().clear();
-    lock(&IMAGES).clear();
+    let mut imgs = lock(&IMAGES);
+    imgs.clear();
+    imgs.shrink_to_fit();
+    lock(&DISK_IMAGES).clear();
+    cleanup_temp_dibs();
     let pinned: Vec<u64> = lock(&PINS).iter().filter_map(|p| if let Pin::Image { id, .. } = p { Some(*id) } else { None }).collect();
-    lock(&THUMBS).retain(|(i, _)| pinned.contains(i));
+    let mut thumbs = lock(&THUMBS);
+    thumbs.retain(|(i, _)| pinned.contains(i));
+    thumbs.shrink_to_fit();
+}
+
+pub fn compact_cache() {
+    let now = now_secs();
+    let live_ids: Vec<u64> = {
+        let mut h = lock(&HISTORY);
+        h.retain(|e| now - e.at <= KEEP_SECS);
+        if h.capacity() > h.len() + 32 {
+            h.shrink_to_fit();
+        }
+        h.iter().filter_map(|e| e.image.map(|(id, _, _)| id)).collect()
+    };
+    let pinned: Vec<u64> = lock(&PINS)
+        .iter()
+        .filter_map(|p| if let Pin::Image { id, .. } = p { Some(*id) } else { None })
+        .collect();
+    {
+        let mut dids = lock(&DISK_IMAGES);
+        let mut keep = Vec::with_capacity(dids.len());
+        for id in dids.drain(..) {
+            if live_ids.contains(&id) {
+                keep.push(id);
+            } else if let Some(p) = cache_dib_path(id) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+        *dids = keep;
+    }
+    {
+        let mut imgs = lock(&IMAGES);
+        imgs.retain(|(id, _)| live_ids.contains(id));
+        if imgs.is_empty() && imgs.capacity() > 0 {
+            imgs.shrink_to_fit();
+        }
+    }
+    {
+        let mut thumbs = lock(&THUMBS);
+        thumbs.retain(|(id, _)| live_ids.contains(id) || pinned.contains(id));
+        thumbs.truncate(12);
+        if thumbs.capacity() > thumbs.len() + 8 {
+            thumbs.shrink_to_fit();
+        }
+    }
 }
 
 pub fn set_enabled(on: bool) {

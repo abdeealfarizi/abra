@@ -35,6 +35,7 @@ const T_FS: usize = 4;
 const T_SIG: usize = 5;
 const T_EDGE: usize = 6;
 const WM_RAIL_EDGE: u32 = WM_APP + 76;
+const WM_TRAY_STATE: u32 = WM_APP + 77;
 static RAIL_SMART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static RAIL_EDGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static RAIL_ZONE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(40);
@@ -55,6 +56,7 @@ const SEARCH: u32 = 12;
 const WIFI: u32 = 13;
 const BATT: u32 = 14;
 const STAGEI: u32 = 15;
+const TRAY: u32 = 16;
 const NATIVE0: u32 = 50;
 const NATIVE_CMD: usize = 100_000;
 
@@ -604,7 +606,7 @@ impl Bar {
         if smart && !self.fullscreen {
             let fg = tracker::external_foreground();
             let ov = nacre_platform::wins::overlap::evaluate(fg, std::process::id(), (self.area.x, self.area.y, self.area.right(), self.area.y + self.h), self.area);
-            let busy = self.open.is_some() || self.tracking || self.edge;
+            let busy = self.open.is_some() || shell::tray::is_open() || self.tracking || self.edge;
             hide_smart = ov.overlapped && !busy;
         }
         let want = !self.fullscreen && !hide_smart;
@@ -702,6 +704,9 @@ impl Bar {
             let extra = if prefs::get().battery_pct == 2 { self.small_w(&format!("{pct}%"), 12.0, BAR_W) + 5.0 * d } else { 0.0 };
             right.push(LItem { id: BATT, width: 40.0 * d + extra });
         }
+        if prefs::get().menubar_tray {
+            right.push(LItem { id: TRAY, width: 24.0 * d });
+        }
         let gap = services::notch_on(self.area).map(|(l, r, _)| Gap { left: l as f32, right: r as f32 });
         let (l, r) = lay::layout(self.screen.0 as f32, 6.0 * d, &left, &right, gap);
         self.left = l;
@@ -786,6 +791,24 @@ impl Bar {
         let y = (self.h as f32 - th as f32) / 2.0;
         let layer = self.layer.clone();
         self.sprite(&layer, &surf, x + (w - tw as f32) / 2.0, y, tw as f32, th as f32, op);
+    }
+
+    fn draw_sym(&mut self, sym: nacre_core::symbols::Sym, cx: f32, size: f32, op: f32) {
+        let rgb = self.fg();
+        let n = (size * 1.25 * self.dpi).round().max(8.0) as u32;
+        let key = format!("sym|{sym:?}|{n}|{rgb:?}");
+        let (surf, w, h) = match self.cache.get(&key).cloned() {
+            Some(v) => v,
+            None => {
+                let data = nacre_core::symbols::render(sym, n, rgb);
+                let Ok(s) = self.gfx.surface_from_bgra(n, n, &data) else { return };
+                let v = (s, n as i32, n as i32);
+                self.cache.insert(key, v.clone());
+                v
+            }
+        };
+        let layer = self.layer.clone();
+        self.sprite(&layer, &surf, (cx - w as f32 / 2.0).round(), ((self.h as f32 - h as f32) / 2.0).round(), w as f32, h as f32, op);
     }
 
     fn draw_glyph(&mut self, glyph: &str, cx: f32, size: f32, op: f32) {
@@ -1005,6 +1028,12 @@ impl Bar {
                 SEARCH => self.draw_glyph("\u{E721}", cx, 13.0, 0.95),
                 STAGEI => self.draw_glyph("\u{E8A0}", cx, 13.0, 0.95),
                 WIFI => self.draw_wifi(cx),
+                TRAY => self.draw_sym(
+                    if shell::tray::is_open() { nacre_core::symbols::Sym::ChevronUp } else { nacre_core::symbols::Sym::ChevronDown },
+                    cx,
+                    10.5,
+                    0.92,
+                ),
                 BATT => {
                     if !self.shadow {
                         self.draw_battery(p.x, p.w)
@@ -1038,7 +1067,8 @@ impl Bar {
         use windows::UI::Composition::{CompositionObject, CompositionEasingFunction};
         use windows_core::{Interface, HSTRING};
         let cc = if crate::controlcenter::is_open() { Some(CTRL) } else { None };
-        let active = self.open.or(cc).or(self.hover).filter(|id| *id != CLOCK || self.open.is_none());
+        let tr = if shell::tray::is_open() { Some(TRAY) } else { None };
+        let active = self.open.or(cc).or(tr).or(self.hover).filter(|id| *id != CLOCK || self.open.is_none());
         let d = self.dpi;
         let ms = |v: u32| TimeSpan { Duration: v as i64 * 10_000 };
         match active.and_then(|id| self.rect_of(id)) {
@@ -1230,6 +1260,13 @@ impl Bar {
                     a(811, &prefs::tr("Pengaturan Sistem…")),
                 ]
             }
+            TRAY => vec![
+                a(820, prefs::tr("Buka ikon tersembunyi")),
+                a(821, prefs::tr("Ganti bahasa ketik")).with_accel("Win+Space"),
+                a(822, prefs::tr("Keyboard sentuh")),
+                Item::separator(),
+                a(823, prefs::tr("Pengaturan baki sistem…")),
+            ],
             LOGO => vec![
                 a(100, &prefs::tr("Tentang PC Ini")),
                 Item::separator(),
@@ -1291,23 +1328,40 @@ impl Bar {
         match id {
             CTRL => {
                 self.close_menu();
+                shell::tray::close();
                 nacre_platform::wins::focus::dismiss_shell_flyout();
                 crate::controlcenter::toggle(self.area.y + self.h);
             }
             STAGEI => prefs::update(|st| st.stage = !st.stage),
             SEARCH => {
+                shell::tray::close();
                 crate::controlcenter::close();
                 crate::spotlight::toggle();
             }
             WIFI => {
+                shell::tray::close();
                 crate::controlcenter::close();
                 nacre_platform::wins::focus::dismiss_shell_flyout();
                 if let Some((x, _)) = self.rect_of(WIFI) {
                     crate::netmenu::show(&self.comp, crate::netmenu::Which::Wifi, crate::netmenu::Anchor::Below(self.area.x + x as i32, self.area.y + self.h), self.dpi);
                 }
             }
+            TRAY => {
+                self.close_menu();
+                crate::controlcenter::close();
+                nacre_platform::wins::focus::dismiss_shell_flyout();
+                if let Some((x, w)) = self.rect_of(TRAY) {
+                    let cx = self.area.x + (x + w / 2.0).round() as i32;
+                    let top = self.area.y + self.h;
+                    let hwnd_raw = self.popup.hwnd.0 as isize;
+                    shell::tray::toggle_below(cx, top, self.area, self.dpi, move || unsafe {
+                        let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), WM_TRAY_STATE, WPARAM(0), LPARAM(0));
+                    });
+                }
+            }
             BATT => launch::open("ms-settings:batterysaver"),
             CLOCK => {
+                shell::tray::close();
                 crate::controlcenter::close();
                 keys::chord(&[keys::WIN, 0x4E]);
             }
@@ -1364,6 +1418,10 @@ impl Bar {
             809 => crate::launchpad::toggle(),
             810 => crate::settings_win::open(&self.comp),
             811 => launch::open("ms-settings:"),
+            820 => self.click(TRAY),
+            821 => shell::tray::switch_input_language(),
+            822 => shell::tray::open_touch_keyboard(),
+            823 => launch::open("ms-settings:taskbar"),
             200 => self.about_app(),
             201 => self.hide_app(false),
             202 => self.hide_app(true),
@@ -1473,6 +1531,20 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     b.click(id);
                 }
             });
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            let (x, _) = xy(lp);
+            with_bar(|b| {
+                if b.id_at(x) == Some(TRAY) {
+                    shell::tray::close();
+                    b.open_menu(TRAY);
+                }
+            });
+            LRESULT(0)
+        }
+        WM_TRAY_STATE => {
+            with_bar(|b| b.render());
             LRESULT(0)
         }
         MENU_PICK => {

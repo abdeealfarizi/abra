@@ -21,6 +21,7 @@ const ABS_AUTOHIDE: i32 = 1;
 const ABS_ALWAYSONTOP: i32 = 2;
 
 static HIDDEN: AtomicBool = AtomicBool::new(false);
+static ALLOW_OFFSCREEN: AtomicBool = AtomicBool::new(false);
 
 struct Active {
     marker: Marker,
@@ -35,6 +36,27 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 pub fn is_hidden() -> bool {
     HIDDEN.load(Ordering::Relaxed)
+}
+
+pub fn allow_offscreen(on: bool) {
+    ALLOW_OFFSCREEN.store(on, Ordering::SeqCst);
+    if !on && is_hidden() {
+        if let Some(p) = primary() {
+            park(p);
+        }
+    }
+}
+
+pub fn show_primary_offscreen() -> Option<HWND> {
+    let p = primary()?;
+    if is_hidden() {
+        ALLOW_OFFSCREEN.store(true, Ordering::SeqCst);
+        unsafe {
+            let _ = SetWindowPos(p, None, PARK_X, PARK_X, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            let _ = ShowWindow(p, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE);
+        }
+    }
+    Some(p)
 }
 
 fn class_of(hwnd: HWND) -> String {
@@ -258,6 +280,7 @@ pub fn hide(marker_path: &Path, guard_exe: &Path) -> Result<(), String> {
 }
 
 pub fn restore() -> bool {
+    ALLOW_OFFSCREEN.store(false, Ordering::SeqCst);
     let active = lock(&ACTIVE).take();
     remove_enforcer();
     let Some(a) = active else {
@@ -301,6 +324,14 @@ unsafe extern "system" fn enforcer(
         return;
     }
     let c = class_of(hwnd);
+    if c == PRIMARY_CLASS && ALLOW_OFFSCREEN.load(Ordering::SeqCst) {
+        if let Some(r) = rect_of(hwnd) {
+            if r.left > -5000 {
+                let _ = SetWindowPos(hwnd, None, PARK_X, PARK_X, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+        return;
+    }
     if (c == PRIMARY_CLASS || c == SECONDARY_CLASS) && !is_parked(hwnd) {
         park(hwnd);
     }

@@ -189,6 +189,8 @@ impl Net {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), T_LIVE);
         }
+        Gfx::trim_shared();
+        sys::trim_later(2000);
     }
 
     fn live_signal(&mut self) {

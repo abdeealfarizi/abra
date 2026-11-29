@@ -53,7 +53,7 @@ pub enum Sym {
 pub fn for_command(id: usize) -> Option<Sym> {
     match id {
         100 | 200 => Some(Sym::Info),
-        101 | 103 | 810 | 811 => Some(Sym::Gear),
+        101 | 103 | 810 | 811 | 823 => Some(Sym::Gear),
         102 => Some(Sym::Bag),
         105 | 809 => Some(Sym::Grid),
         106 | 808 => Some(Sym::Windows),
@@ -63,6 +63,8 @@ pub fn for_command(id: usize) -> Option<Sym> {
         112 => Some(Sym::Power),
         113 => Some(Sym::Lock),
         201 | 202 => Some(Sym::EyeSlash),
+        820 => Some(Sym::ChevronUp),
+        821 | 822 => Some(Sym::Keyboard),
         _ => None,
     }
 }

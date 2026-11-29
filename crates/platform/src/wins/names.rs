@@ -5,6 +5,16 @@ use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersio
 
 static CACHE: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
+pub fn compact_cache() {
+    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(m) = g.as_mut() {
+        if m.len() > 128 {
+            m.clear();
+            m.shrink_to_fit();
+        }
+    }
+}
+
 fn read(path: &str) -> String {
     unsafe {
         let wide = HSTRING::from(path);
