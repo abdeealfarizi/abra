@@ -416,8 +416,6 @@ pub struct Settings {
     pub meeting_companion: bool,
     pub sched_theme: WidgetTheme,
     pub sched_accent: u8,
-    pub sched_mascot: bool,
-    pub sched_quote: bool,
     pub sched_default_mode: ViewMode,
     pub sched_week_start: u8,
     pub sched_round: u8,
@@ -522,10 +520,8 @@ impl Default for Settings {
             capsule_layout: Layout::Rotate,
             capsule_decor: Decor::None,
             accent_rgb: None,
-            sched_theme: WidgetTheme::ShinPink,
+            sched_theme: WidgetTheme::Classic,
             sched_accent: 0,
-            sched_mascot: true,
-            sched_quote: true,
             sched_default_mode: ViewMode::Month,
             sched_week_start: 0,
             sched_round: 85,
@@ -771,8 +767,6 @@ impl Settings {
                 "accent_rgb" => s.accent_rgb = parse_hex(v),
                 "sched_theme" => s.sched_theme = WidgetTheme::parse(v).unwrap_or(s.sched_theme),
                 "sched_accent" => s.sched_accent = v.parse::<u8>().map(|n| n.min(ACCENTS.len() as u8)).unwrap_or(s.sched_accent),
-                "sched_mascot" => s.sched_mascot = parse_bool(v).unwrap_or(s.sched_mascot),
-                "sched_quote" => s.sched_quote = parse_bool(v).unwrap_or(s.sched_quote),
                 "sched_default_mode" => s.sched_default_mode = ViewMode::parse(v).unwrap_or(s.sched_default_mode),
                 "sched_week_start" => s.sched_week_start = v.parse::<u8>().map(|n| n.min(2)).unwrap_or(s.sched_week_start),
                 "sched_round" => s.sched_round = v.parse::<i32>().map(|n| n.clamp(0, 100) as u8).unwrap_or(s.sched_round),
@@ -795,7 +789,7 @@ impl Settings {
 
     pub fn serialize(&self) -> String {
         format!(
-            "# ABRA settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\nrefraction={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nover_fullscreen={}\nclipboard_history={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nrail={}\nnotch_scale={}\nisland_gap={}\nupdate_check={}\nnotch_glow={}\npill_devices={}\npill_notices={}\npill_reminders={}\ntodo_hotkey={}\ndeck_screen={}\nrail_screen={}\nnotch_screen={}\nwidget_screen={}\npreset={}\nvisualizer={}\nfont={}\nreduce_motion={}\nfocus_cat={}\nfocus_mins={}\nbreak_mins={}\nfocus_name={}\nmeeting_companion={}\ncapsule={}\ncapsule_layout={}\ncapsule_decor={}\naccent_rgb={}\ndock_reveal={}\nrail_reveal={}\nnotch_reveal={}\nsched_theme={}\nsched_accent={}\nsched_mascot={}\nsched_quote={}\nsched_default_mode={}\nsched_week_start={}\nsched_round={}\nsched_show_tasks={}\nsched_show_events={}\nsched_title={}\n",
+            "# ABRA settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\nrefraction={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nover_fullscreen={}\nclipboard_history={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nrail={}\nnotch_scale={}\nisland_gap={}\nupdate_check={}\nnotch_glow={}\npill_devices={}\npill_notices={}\npill_reminders={}\ntodo_hotkey={}\ndeck_screen={}\nrail_screen={}\nnotch_screen={}\nwidget_screen={}\npreset={}\nvisualizer={}\nfont={}\nreduce_motion={}\nfocus_cat={}\nfocus_mins={}\nbreak_mins={}\nfocus_name={}\nmeeting_companion={}\ncapsule={}\ncapsule_layout={}\ncapsule_decor={}\naccent_rgb={}\ndock_reveal={}\nrail_reveal={}\nnotch_reveal={}\nsched_theme={}\nsched_accent={}\nsched_default_mode={}\nsched_week_start={}\nsched_round={}\nsched_show_tasks={}\nsched_show_events={}\nsched_title={}\n",
             self.takeover,
             self.dock.key(),
             self.notch.key(),
@@ -894,8 +888,6 @@ impl Settings {
             self.notch_reveal.key(),
             self.sched_theme.key(),
             self.sched_accent,
-            self.sched_mascot,
-            self.sched_quote,
             self.sched_default_mode.key(),
             self.sched_week_start,
             self.sched_round,
@@ -1270,23 +1262,24 @@ menubar_material=true
     #[test]
     fn schedule_widget_custom_settings_round_trip() {
         let d = Settings::default();
-        assert_eq!(d.sched_theme, WidgetTheme::ShinPink);
+        assert_eq!(d.sched_theme, WidgetTheme::Classic);
         assert_eq!(d.sched_accent, 0);
-        assert!(d.sched_mascot && d.sched_quote && d.sched_show_tasks && d.sched_show_events);
+        assert!(d.sched_show_tasks && d.sched_show_events);
         assert_eq!(d.sched_default_mode, ViewMode::Month);
         assert_eq!(d.sched_week_start, 0);
         assert_eq!(d.sched_round, 85);
         assert!(d.sched_title.is_empty());
 
-        let raw = "sched_theme=ocean\nsched_accent=3\nsched_mascot=0\nsched_quote=false\nsched_default_mode=week\nsched_week_start=1\nsched_round=42\nsched_show_tasks=true\nsched_show_events=0\nsched_title=Lich Hoc\n";
+        let raw = "sched_theme=ocean\nsched_accent=3\nsched_default_mode=week\nsched_week_start=1\nsched_round=42\nsched_show_tasks=true\nsched_show_events=0\nsched_title=Lich Hoc\n";
         let f = Settings::parse(&Settings::parse(raw).serialize());
         assert_eq!(f.sched_theme, WidgetTheme::Ocean);
         assert_eq!(f.sched_accent, 3);
-        assert!(!f.sched_mascot && !f.sched_quote && f.sched_show_tasks && !f.sched_show_events);
+        assert!(f.sched_show_tasks && !f.sched_show_events);
         assert_eq!(f.sched_default_mode, ViewMode::Week);
         assert_eq!(f.sched_week_start, 1);
         assert_eq!(f.sched_round, 42);
         assert_eq!(f.sched_title.as_str(), "Lich Hoc");
+        assert_eq!(Settings::parse("sched_theme=shin_pink\nsched_accent=99\nsched_week_start=9\nsched_round=250\n").sched_theme, WidgetTheme::Classic);
         assert_eq!(Settings::parse("sched_accent=99\nsched_week_start=9\nsched_round=250\n").sched_accent, 8);
     }
 }

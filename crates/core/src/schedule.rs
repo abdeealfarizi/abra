@@ -1,6 +1,5 @@
 use crate::i18n::Lang;
 use crate::island::calendar::{add_days, days_in_month, shift_month, weekday};
-use crate::mascot::Mood;
 use crate::todo::{self, days_from_civil};
 
 pub type Date = (i32, u32, u32);
@@ -82,7 +81,6 @@ impl ViewMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum WidgetTheme {
     #[default]
-    ShinPink,
     Classic,
     Ocean,
     Matcha,
@@ -91,8 +89,7 @@ pub enum WidgetTheme {
 }
 
 impl WidgetTheme {
-    pub const ALL: [WidgetTheme; 6] = [
-        WidgetTheme::ShinPink,
+    pub const ALL: [WidgetTheme; 5] = [
         WidgetTheme::Classic,
         WidgetTheme::Ocean,
         WidgetTheme::Matcha,
@@ -102,8 +99,7 @@ impl WidgetTheme {
 
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "shin" | "shin_pink" | "pink" | "sakura" => Some(Self::ShinPink),
-            "classic" | "macos" | "default" | "standar" => Some(Self::Classic),
+            "classic" | "macos" | "default" | "standar" | "shin" | "shin_pink" | "pink" | "sakura" => Some(Self::Classic),
             "ocean" | "laut" | "blue" | "biru" => Some(Self::Ocean),
             "matcha" | "green" | "hijau" | "mint" => Some(Self::Matcha),
             "lavender" | "lavendel" | "purple" | "ungu" | "lilac" => Some(Self::Lavender),
@@ -114,7 +110,6 @@ impl WidgetTheme {
 
     pub fn key(self) -> &'static str {
         match self {
-            Self::ShinPink => "shin_pink",
             Self::Classic => "classic",
             Self::Ocean => "ocean",
             Self::Matcha => "matcha",
@@ -125,7 +120,6 @@ impl WidgetTheme {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::ShinPink => "Shin",
             Self::Classic => "macOS",
             Self::Ocean => "Laut",
             Self::Matcha => "Matcha",
@@ -220,7 +214,7 @@ pub struct ScheduleView {
 
 impl ScheduleView {
     pub fn new(today: Date) -> Self {
-        Self::with_defaults(today, ViewMode::Month, WidgetTheme::ShinPink)
+        Self::with_defaults(today, ViewMode::Month, WidgetTheme::Classic)
     }
 
     pub fn with_defaults(today: Date, mode: ViewMode, theme: WidgetTheme) -> Self {
@@ -450,54 +444,45 @@ pub fn year_month_counts(year: i32, today: Date, tasks: &todo::List) -> [u16; 13
     counts
 }
 
-pub fn shin_mood(entries: &[Entry]) -> Mood {
-    let urgent = entries.iter().any(|e| match &e.kind {
-        EntryKind::Event { live: LiveStatus::Now | LiveStatus::Soon, .. } => true,
-        EntryKind::Task { done: false, late: true, .. } => true,
-        _ => false,
-    });
-    if urgent {
-        return Mood::Busy;
+pub fn day_summary(entries: &[Entry], lang: Lang) -> String {
+    let mut events = 0usize;
+    let mut open_tasks = 0usize;
+    let mut done_tasks = 0usize;
+    for e in entries {
+        match &e.kind {
+            EntryKind::Event { .. } => events += 1,
+            EntryKind::Task { done: false, .. } => open_tasks += 1,
+            EntryKind::Task { done: true, .. } => done_tasks += 1,
+        }
     }
-    let active = entries.iter().any(|e| match &e.kind {
-        EntryKind::Event { live: LiveStatus::Upcoming, .. } => true,
-        EntryKind::Task { done: false, .. } => true,
-        _ => false,
-    });
-    if active {
-        Mood::Cheerful
-    } else {
-        Mood::Chill
+    if events == 0 && open_tasks == 0 {
+        return match (done_tasks > 0, lang) {
+            (true, Lang::Vi) => "Đã xong hết".into(),
+            (true, Lang::En) => "All done".into(),
+            (true, Lang::Id) => "Semua selesai".into(),
+            (true, Lang::Es) => "Todo hecho".into(),
+            (false, Lang::Vi) => "Không có lịch".into(),
+            (false, Lang::En) => "No events".into(),
+            (false, Lang::Id) => "Tidak ada jadwal".into(),
+            (false, Lang::Es) => "Sin eventos".into(),
+        };
     }
-}
-
-pub fn shin_quote(entries: &[Entry], is_today: bool, lang: Lang) -> &'static str {
-    let mood = shin_mood(entries);
-    let has_done = entries.iter().any(|e| matches!(e.kind, EntryKind::Task { done: true, .. }));
-    let has_late = entries.iter().any(|e| matches!(e.kind, EntryKind::Task { done: false, late: true, .. }));
-    match (mood, lang) {
-        (Mood::Busy, Lang::Vi) if has_late => "Ối, có việc trễ rồi kìa! Làm ngay thôi!",
-        (Mood::Busy, Lang::Vi) => "Sắp tới giờ rồi nè! Cố lên nào!",
-        (Mood::Busy, Lang::En) if has_late => "Whoa, overdue task! Let's knock it out!",
-        (Mood::Busy, Lang::En) => "Action time! Shin's cheering for you!",
-        (Mood::Busy, Lang::Id) => "Waktunya mulai! Shin dukung kamu!",
-        (Mood::Busy, Lang::Es) => "¡Ya es hora! ¡Shin te anima!",
-        (Mood::Cheerful, Lang::Vi) if is_today => "Xong việc sớm đi ăn bánh gấu nha!",
-        (Mood::Cheerful, Lang::Vi) => "Lịch ngày này gọn gàng quá trời luôn!",
-        (Mood::Cheerful, Lang::En) if is_today => "Finish early for chocobi snacks!",
-        (Mood::Cheerful, Lang::En) => "Super tidy plan ahead!",
-        (Mood::Cheerful, Lang::Id) if is_today => "Beres cepat biar bisa ngemil!",
-        (Mood::Cheerful, Lang::Id) => "Jadwal hari ini rapi banget!",
-        (Mood::Cheerful, Lang::Es) if is_today => "¡Termina pronto y por galletas!",
-        (Mood::Cheerful, Lang::Es) => "¡Qué plan tan ordenado!",
-        (Mood::Chill, Lang::Vi) if has_done => "Giỏi quá ta! Xong hết việc rồi nè!",
-        (Mood::Chill, Lang::Vi) => "Trống lịch rồi! Đi chơi với Bạch Tuyết thôi!",
-        (Mood::Chill, Lang::En) if has_done => "All done! Shin is super proud!",
-        (Mood::Chill, Lang::En) => "All clear! Time to chill with Shiro!",
-        (Mood::Chill, Lang::Id) if has_done => "Keren! Semua tugas selesai!",
-        (Mood::Chill, Lang::Id) => "Hari kosong! Saatnya santai!",
-        (Mood::Chill, Lang::Es) if has_done => "¡Genial! ¡Todo completado!",
-        (Mood::Chill, Lang::Es) => "¡Día libre! ¡A relajarse!",
+    let ev_word = match lang {
+        Lang::Vi => "sự kiện",
+        Lang::En => if events == 1 { "event" } else { "events" },
+        Lang::Id => "acara",
+        Lang::Es => if events == 1 { "evento" } else { "eventos" },
+    };
+    let tk_word = match lang {
+        Lang::Vi => "việc",
+        Lang::En => if open_tasks == 1 { "task" } else { "tasks" },
+        Lang::Id => "tugas",
+        Lang::Es => if open_tasks == 1 { "tarea" } else { "tareas" },
+    };
+    match (events, open_tasks) {
+        (e, 0) => format!("{e} {ev_word}"),
+        (0, t) => format!("{t} {tk_word}"),
+        (e, t) => format!("{e} {ev_word} · {t} {tk_word}"),
     }
 }
 
@@ -642,7 +627,7 @@ pub fn sample_entries(lang: Lang) -> Vec<Entry> {
         Lang::Id => ("Standup tim", "Ulasan desain", "Kirim laporan"),
         Lang::En => ("Team standup", "Design review", "Send report"),
         Lang::Es => ("Reunión diaria", "Revisión de diseño", "Enviar informe"),
-        Lang::Vi => ("Họp nhóm thiết kế", "Chỉnh giao diện Hồng Shin", "Gửi báo cáo tuần"),
+        Lang::Vi => ("Họp nhóm thiết kế", "Hoàn thiện báo cáo", "Gửi báo cáo tuần"),
     };
     vec![
         Entry {
@@ -683,7 +668,7 @@ mod tests {
         assert!(v.is_today(today));
         assert!(v.is_current_month(today));
         assert_eq!(v.mode, ViewMode::Month);
-        assert_eq!(v.theme, WidgetTheme::ShinPink);
+        assert_eq!(v.theme, WidgetTheme::Classic);
 
         v.shift_month(1, today);
         assert_eq!((v.view_year, v.view_month, v.selected), (2026, 12, (2026, 12, 1)));
@@ -733,9 +718,10 @@ mod tests {
         assert_eq!(v.selected, (2027, 4, 1));
 
         v.toggle_theme();
-        assert_eq!(v.theme, WidgetTheme::Classic);
-        v.toggle_theme();
         assert_eq!(v.theme, WidgetTheme::Ocean);
+        v.toggle_theme();
+        assert_eq!(v.theme, WidgetTheme::Matcha);
+        assert_eq!(WidgetTheme::parse("shin"), Some(WidgetTheme::Classic));
         for t in WidgetTheme::ALL {
             assert_eq!(WidgetTheme::parse(t.key()), Some(t));
         }
@@ -748,7 +734,7 @@ mod tests {
     }
 
     #[test]
-    fn iso_weeks_and_year_counts_and_shin_mood() {
+    fn iso_weeks_and_year_counts_and_day_summary() {
         assert_eq!(iso_week_number((2026, 1, 1)), 1);
         assert_eq!(iso_week_number((2026, 11, 26)), 48);
         assert_eq!(iso_week_number((2023, 1, 1)), 52);
@@ -766,10 +752,8 @@ mod tests {
         assert_eq!(counts[1], 0);
 
         let vi_samples = sample_entries(Lang::Vi);
-        assert_eq!(shin_mood(&vi_samples), Mood::Busy);
-        assert!(shin_quote(&vi_samples, true, Lang::Vi).contains("Sắp tới giờ"));
-        assert_eq!(shin_mood(&[]), Mood::Chill);
-        assert!(shin_quote(&[], true, Lang::Vi).contains("Bạch Tuyết"));
+        assert_eq!(day_summary(&vi_samples, Lang::Vi), "1 sự kiện · 1 việc");
+        assert_eq!(day_summary(&[], Lang::Vi), "Không có lịch");
     }
 
     #[test]

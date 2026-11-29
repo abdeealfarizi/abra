@@ -2,7 +2,6 @@ use crate::dock::menu::{Item as MItem, Menu, MENU_CLOSE, MENU_PICK};
 use crate::popup::Popup;
 use crate::{motion, paths, prefs};
 use nacre_core::island::calendar;
-use nacre_core::mascot::{self, Mood};
 use nacre_core::schedule::{self, CalItem, Entry, EntryKind, LiveStatus, ScheduleView, ViewMode, WidgetTheme};
 use nacre_core::symbols::{self, Sym};
 use nacre_core::widgets::{self, Category, Kind, Placed};
@@ -39,8 +38,7 @@ const CMD_REMOVE: usize = 2;
 const CMD_TODAY: usize = 3;
 const CMD_OPEN_CAL: usize = 4;
 const CMD_THEME: usize = 5;
-const CMD_MASCOT: usize = 6;
-const CMD_CUSTOMIZE: usize = 7;
+const CMD_CUSTOMIZE: usize = 6;
 const CACHE_CAP: usize = 200;
 const MARGIN: f32 = 26.0;
 const RADIUS: f32 = 32.0;
@@ -51,15 +49,6 @@ const GREEN: [u8; 3] = [52, 199, 89];
 const BLUE: [u8; 3] = [10, 132, 255];
 const PURPLE: [u8; 3] = [175, 82, 222];
 const EVENT_COLORS: [[u8; 3]; 4] = [BLUE, ORANGE, PURPLE, GREEN];
-
-// Sakura Pink & Shin theme palette
-const PINK_BERRY: [u8; 3] = [236, 72, 153];
-const PINK_BRIGHT: [u8; 3] = [255, 102, 168];
-const PINK_CORAL: [u8; 3] = [255, 61, 127];
-const PINK_PEACH: [u8; 3] = [255, 152, 92];
-const PINK_ORCHID: [u8; 3] = [192, 112, 255];
-const PINK_MINT: [u8; 3] = [52, 205, 138];
-const PINK_EVENT_COLORS: [[u8; 3]; 4] = [PINK_BERRY, PINK_PEACH, PINK_ORCHID, PINK_MINT];
 
 static FLOAT: AtomicBool = AtomicBool::new(false);
 static CTL_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -72,7 +61,6 @@ enum HitAction {
     SetMode(ViewMode),
     OpenMonth(i32, u32),
     JumpToday,
-    MascotClick,
     SelectDay(i32, u32, u32),
     ToggleTask(u32),
     DeleteTask(u32),
@@ -93,7 +81,6 @@ struct HitRegion {
 struct SchedPalette {
     fg: [u8; 3],
     crystal: bool,
-    shin: bool,
     accent: [u8; 3],
     today_rgb: [u8; 3],
     event_colors: [[u8; 3]; 4],
@@ -110,7 +97,6 @@ struct SchedPalette {
     seg_active: Color,
     hero_bg: Color,
     bubble_bg: Color,
-    sakura_rgb: [u8; 3],
 }
 
 impl SchedPalette {
@@ -118,80 +104,7 @@ impl SchedPalette {
         let s = prefs::get();
         let crystal = style() == 1;
         let dark = !crystal && fg[0] > 128;
-        let show_mascot = s.sched_mascot;
         let mut p = match theme {
-            WidgetTheme::ShinPink => {
-                if crystal {
-                    Self {
-                        fg: [255, 255, 255],
-                        crystal: true,
-                        shin: show_mascot,
-                        accent: PINK_BRIGHT,
-                        today_rgb: PINK_CORAL,
-                        event_colors: [PINK_BRIGHT, PINK_PEACH, PINK_ORCHID, PINK_MINT],
-                        divider: Color { A: 68, R: 255, G: 214, B: 232 },
-                        row_bg: Color { A: 42, R: 255, G: 215, B: 235 },
-                        row_hover: Color { A: 72, R: 255, G: 215, B: 235 },
-                        row_live: Color { A: 78, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
-                        btn_bg: Color { A: 40, R: 255, G: 215, B: 235 },
-                        btn_hover: Color { A: 78, R: 255, G: 215, B: 235 },
-                        today_soft: Color { A: 86, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
-                        input_bg: Color { A: 88, R: 46, G: 20, B: 36 },
-                        ring_idle: Color { A: 168, R: 255, G: 215, B: 235 },
-                        seg_track: Color { A: 44, R: 255, G: 210, B: 232 },
-                        seg_active: Color { A: 232, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
-                        hero_bg: Color { A: 54, R: 255, G: 196, B: 224 },
-                        bubble_bg: Color { A: 62, R: 255, G: 240, B: 248 },
-                        sakura_rgb: [255, 212, 232],
-                    }
-                } else if dark {
-                    Self {
-                        fg: [255, 240, 247],
-                        crystal: false,
-                        shin: show_mascot,
-                        accent: PINK_BRIGHT,
-                        today_rgb: PINK_CORAL,
-                        event_colors: [PINK_BRIGHT, PINK_PEACH, PINK_ORCHID, PINK_MINT],
-                        divider: Color { A: 42, R: 255, G: 158, B: 202 },
-                        row_bg: Color { A: 26, R: 255, G: 150, B: 198 },
-                        row_hover: Color { A: 48, R: 255, G: 150, B: 198 },
-                        row_live: Color { A: 54, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
-                        btn_bg: Color { A: 30, R: 255, G: 150, B: 198 },
-                        btn_hover: Color { A: 58, R: 255, G: 150, B: 198 },
-                        today_soft: Color { A: 64, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
-                        input_bg: Color { A: 250, R: 44, G: 24, B: 38 },
-                        ring_idle: Color { A: 130, R: 255, G: 168, B: 208 },
-                        seg_track: Color { A: 28, R: 255, G: 150, B: 198 },
-                        seg_active: Color { A: 240, R: PINK_BERRY[0], G: PINK_BERRY[1], B: PINK_BERRY[2] },
-                        hero_bg: Color { A: 38, R: 255, G: 120, B: 180 },
-                        bubble_bg: Color { A: 48, R: 255, G: 150, B: 198 },
-                        sakura_rgb: [255, 148, 198],
-                    }
-                } else {
-                    Self {
-                        fg: [62, 24, 44],
-                        crystal: false,
-                        shin: show_mascot,
-                        accent: PINK_BERRY,
-                        today_rgb: PINK_CORAL,
-                        event_colors: PINK_EVENT_COLORS,
-                        divider: Color { A: 38, R: 236, G: 72, B: 153 },
-                        row_bg: Color { A: 22, R: 244, G: 114, B: 182 },
-                        row_hover: Color { A: 42, R: 244, G: 114, B: 182 },
-                        row_live: Color { A: 36, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
-                        btn_bg: Color { A: 26, R: 244, G: 114, B: 182 },
-                        btn_hover: Color { A: 50, R: 244, G: 114, B: 182 },
-                        today_soft: Color { A: 38, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
-                        input_bg: Color { A: 255, R: 255, G: 252, B: 254 },
-                        ring_idle: Color { A: 110, R: 219, G: 39, B: 119 },
-                        seg_track: Color { A: 28, R: 244, G: 114, B: 182 },
-                        seg_active: Color { A: 248, R: PINK_BERRY[0], G: PINK_BERRY[1], B: PINK_BERRY[2] },
-                        hero_bg: Color { A: 32, R: 255, G: 128, B: 184 },
-                        bubble_bg: Color { A: 235, R: 255, G: 255, B: 255 },
-                        sakura_rgb: [255, 134, 188],
-                    }
-                }
-            }
             WidgetTheme::Ocean | WidgetTheme::Matcha | WidgetTheme::Lavender | WidgetTheme::Sunset => {
                 let (fg_light, fg_dark, ac_light, ac_dark, hi_rgb, tint, evs): ([u8; 3], [u8; 3], [u8; 3], [u8; 3], [u8; 3], [u8; 3], [[u8; 3]; 4]) = match theme {
                     WidgetTheme::Ocean => ([16, 42, 68], [234, 246, 255], [10, 132, 255], [56, 189, 248], [2, 132, 199], [56, 189, 248], [[10, 132, 255], [14, 165, 233], [99, 102, 241], [16, 185, 129]]),
@@ -203,7 +116,6 @@ impl SchedPalette {
                     Self {
                         fg: [255, 255, 255],
                         crystal: true,
-                        shin: show_mascot,
                         accent: ac_dark,
                         today_rgb: hi_rgb,
                         event_colors: evs,
@@ -220,13 +132,11 @@ impl SchedPalette {
                         seg_active: Color { A: 235, R: hi_rgb[0], G: hi_rgb[1], B: hi_rgb[2] },
                         hero_bg: Color { A: 48, R: tint[0], G: tint[1], B: tint[2] },
                         bubble_bg: Color { A: 58, R: 255, G: 255, B: 255 },
-                        sakura_rgb: tint,
                     }
                 } else if dark {
                     Self {
                         fg: fg_dark,
                         crystal: false,
-                        shin: show_mascot,
                         accent: ac_dark,
                         today_rgb: ac_dark,
                         event_colors: evs,
@@ -243,13 +153,11 @@ impl SchedPalette {
                         seg_active: Color { A: 240, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
                         hero_bg: Color { A: 34, R: tint[0], G: tint[1], B: tint[2] },
                         bubble_bg: Color { A: 42, R: tint[0], G: tint[1], B: tint[2] },
-                        sakura_rgb: tint,
                     }
                 } else {
                     Self {
                         fg: fg_light,
                         crystal: false,
-                        shin: show_mascot,
                         accent: ac_light,
                         today_rgb: hi_rgb,
                         event_colors: evs,
@@ -266,7 +174,6 @@ impl SchedPalette {
                         seg_active: Color { A: 245, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
                         hero_bg: Color { A: 26, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
                         bubble_bg: Color { A: 238, R: 255, G: 255, B: 255 },
-                        sakura_rgb: tint,
                     }
                 }
             }
@@ -276,7 +183,6 @@ impl SchedPalette {
                     Self {
                         fg,
                         crystal: true,
-                        shin: show_mascot,
                         accent,
                         today_rgb: RED,
                         event_colors: EVENT_COLORS,
@@ -293,13 +199,11 @@ impl SchedPalette {
                         seg_active: Color { A: 225, R: accent[0], G: accent[1], B: accent[2] },
                         hero_bg: Color { A: 38, R: 255, G: 255, B: 255 },
                         bubble_bg: Color { A: 40, R: 255, G: 255, B: 255 },
-                        sakura_rgb: accent,
                     }
                 } else if dark {
                     Self {
                         fg,
                         crystal: false,
-                        shin: show_mascot,
                         accent,
                         today_rgb: RED,
                         event_colors: EVENT_COLORS,
@@ -316,13 +220,11 @@ impl SchedPalette {
                         seg_active: Color { A: 235, R: accent[0], G: accent[1], B: accent[2] },
                         hero_bg: Color { A: 20, R: 255, G: 255, B: 255 },
                         bubble_bg: Color { A: 24, R: 255, G: 255, B: 255 },
-                        sakura_rgb: accent,
                     }
                 } else {
                     Self {
                         fg,
                         crystal: false,
-                        shin: show_mascot,
                         accent,
                         today_rgb: RED,
                         event_colors: EVENT_COLORS,
@@ -339,7 +241,6 @@ impl SchedPalette {
                         seg_active: Color { A: 240, R: accent[0], G: accent[1], B: accent[2] },
                         hero_bg: Color { A: 12, R: 0, G: 0, B: 0 },
                         bubble_bg: Color { A: 240, R: 255, G: 255, B: 255 },
-                        sakura_rgb: accent,
                     }
                 }
             }
@@ -352,7 +253,6 @@ impl SchedPalette {
                 p.seg_active = Color { A: if crystal { 232 } else { 244 }, R: custom[0], G: custom[1], B: custom[2] };
                 p.today_soft = Color { A: if crystal { 82 } else if dark { 58 } else { 36 }, R: custom[0], G: custom[1], B: custom[2] };
                 p.row_live = Color { A: if crystal { 72 } else if dark { 48 } else { 32 }, R: custom[0], G: custom[1], B: custom[2] };
-                p.sakura_rgb = custom;
             }
         }
         p
@@ -581,7 +481,6 @@ fn schedule_card_palette(kind: Kind, theme: WidgetTheme) -> (Option<Color>, Opti
     }
     if style() == 1 {
         let veil = match theme {
-            WidgetTheme::ShinPink => Color { A: 46, R: 255, G: 162, B: 206 },
             WidgetTheme::Ocean => Color { A: 44, R: 96, G: 185, B: 255 },
             WidgetTheme::Matcha => Color { A: 44, R: 92, G: 214, B: 152 },
             WidgetTheme::Lavender => Color { A: 46, R: 188, G: 144, B: 255 },
@@ -592,8 +491,6 @@ fn schedule_card_palette(kind: Kind, theme: WidgetTheme) -> (Option<Color>, Opti
     }
     let dark = prefs::look(prefs::Role::Themed).dark;
     match (theme, dark) {
-        (WidgetTheme::ShinPink, true) => (Some(Color { A: 246, R: 34, G: 20, B: 29 }), None, [255, 240, 247]),
-        (WidgetTheme::ShinPink, false) => (Some(Color { A: 252, R: 255, G: 245, B: 249 }), None, [62, 24, 44]),
         (WidgetTheme::Ocean, true) => (Some(Color { A: 246, R: 18, G: 28, B: 41 }), None, [234, 246, 255]),
         (WidgetTheme::Ocean, false) => (Some(Color { A: 252, R: 242, G: 249, B: 255 }), None, [16, 42, 68]),
         (WidgetTheme::Matcha, true) => (Some(Color { A: 246, R: 20, G: 33, B: 26 }), None, [236, 252, 241]),
@@ -1093,40 +990,6 @@ impl Mgr {
         Some(v)
     }
 
-    fn shin_surf(&mut self, px: u32, mood: Mood) -> Option<(CompositionDrawingSurface, i32, i32)> {
-        let n = px.max(16);
-        let key = format!("shin|{n}|{mood:?}");
-        if let Some(v) = self.cache.get(&key) {
-            return Some(v.clone());
-        }
-        let data = mascot::render_shin(n, mood);
-        let surf = self.gfx.as_ref()?.surface_from_bgra(n, n, &data).ok()?;
-        if self.cache.len() > CACHE_CAP {
-            self.cache.clear();
-            self.cache.shrink_to_fit();
-        }
-        let v = (surf, n as i32, n as i32);
-        self.cache.insert(key, v.clone());
-        Some(v)
-    }
-
-    fn sakura_surf(&mut self, px: u32, rgb: [u8; 3]) -> Option<(CompositionDrawingSurface, i32, i32)> {
-        let n = px.max(10);
-        let key = format!("sakura|{n}|{rgb:?}");
-        if let Some(v) = self.cache.get(&key) {
-            return Some(v.clone());
-        }
-        let data = mascot::render_sakura(n, rgb);
-        let surf = self.gfx.as_ref()?.surface_from_bgra(n, n, &data).ok()?;
-        if self.cache.len() > CACHE_CAP {
-            self.cache.clear();
-            self.cache.shrink_to_fit();
-        }
-        let v = (surf, n as i32, n as i32);
-        self.cache.insert(key, v.clone());
-        Some(v)
-    }
-
     fn put(&self, p: &ContainerVisual, s: &CompositionDrawingSurface, x: f32, y: f32, w: f32, h: f32, op: f32) -> Option<SpriteVisual> {
         let go = || -> windows_core::Result<SpriteVisual> {
             let b = self.comp.CreateSurfaceBrushWithSurface(s)?;
@@ -1202,17 +1065,6 @@ impl Mgr {
         self.put(p, &surf, cx - w as f32 / 2.0, cy - h as f32 / 2.0, w as f32, h as f32, op);
     }
 
-    fn shin(&mut self, p: &ContainerVisual, cx: f32, cy: f32, px: f32, mood: Mood, op: f32) {
-        let Some((surf, w, h)) = self.shin_surf(px.round().max(16.0) as u32, mood) else { return };
-        self.put(p, &surf, cx - w as f32 / 2.0, cy - h as f32 / 2.0, w as f32, h as f32, op);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn sakura(&mut self, p: &ContainerVisual, cx: f32, cy: f32, px: f32, rgb: [u8; 3], op: f32) {
-        let Some((surf, w, h)) = self.sakura_surf(px.round().max(10.0) as u32, rgb) else { return };
-        self.put(p, &surf, cx - w as f32 / 2.0, cy - h as f32 / 2.0, w as f32, h as f32, op);
-    }
-
     fn rr(&self, p: &ContainerVisual, r: Rect, radius: f32, c: Color) -> Option<SpriteVisual> {
         let go = || -> windows_core::Result<SpriteVisual> {
             let v = self.comp.CreateSpriteVisual()?;
@@ -1282,7 +1134,6 @@ impl Mgr {
             }
             None if preview => {
                 let pc = match sched_theme {
-                    WidgetTheme::ShinPink => Color { A: 92, R: 255, G: 186, B: 218 },
                     WidgetTheme::Ocean => Color { A: 88, R: 120, G: 196, B: 255 },
                     WidgetTheme::Matcha => Color { A: 88, R: 112, G: 214, B: 160 },
                     WidgetTheme::Lavender => Color { A: 92, R: 196, G: 158, B: 255 },
@@ -1368,7 +1219,6 @@ impl Mgr {
                     None => (ScheduleView::with_defaults(today, pref.sched_default_mode, pref.sched_theme), None),
                 };
                 let pal = SchedPalette::for_theme(view.theme, fg);
-                self.draw_shin_decor(p, w, h, &pal);
                 let (entries, dots) = if preview {
                     let mut darr = [schedule::DayDots::default(); 32];
                     let td = today.2.min(31) as usize;
@@ -1444,20 +1294,6 @@ impl Mgr {
             }
         }
         (hands, hits, list_rect)
-    }
-
-    fn draw_shin_decor(&mut self, p: &ContainerVisual, w: f32, h: f32, pal: &SchedPalette) {
-        if !pal.shin {
-            return;
-        }
-        let d = self.dpi;
-        let op = if pal.crystal { 0.24 } else { 0.16 };
-        // Delicate sakura blossoms tucked into non-intrusive corners
-        self.sakura(p, w - 24.0 * d, h - 22.0 * d, 32.0 * d, pal.sakura_rgb, op);
-        self.sakura(p, w - 50.0 * d, h - 14.0 * d, 16.0 * d, pal.sakura_rgb, op * 0.78);
-        if h > 220.0 * d {
-            self.sakura(p, 22.0 * d, h - 20.0 * d, 20.0 * d, pal.sakura_rgb, op * 0.7);
-        }
     }
 
     fn dots_for_date(&self, date: schedule::Date, today: schedule::Date, preview: bool) -> schedule::DayDots {
@@ -1702,7 +1538,7 @@ impl Mgr {
                 } else if has_item {
                     (4.0 * d, col(pal.accent, 235))
                 } else if has_done {
-                    (3.4 * d, col(PINK_MINT, 195))
+                    (3.4 * d, col(GREEN, 195))
                 } else {
                     (2.8 * d, col(pal.fg, if pal.crystal { 115 } else { 64 }))
                 };
@@ -1871,7 +1707,7 @@ impl Mgr {
             let bw = (self.text_width(&cnt, 9.2 * d, 700) + 10.0 * d).max(16.0 * d);
             let br: Rect = (x + hw + 6.0 * d, sec_cy - 7.5 * d, bw, 15.0 * d);
             let _ = self.rr(p, br, 7.5 * d, pal.btn_bg);
-            self.text_mid(p, &cnt, 9.2 * d, 700, if pal.shin { pal.accent } else { pal.fg }, br.0 + br.2 / 2.0, sec_cy, 1, 0.9);
+            self.text_mid(p, &cnt, 9.2 * d, 700, pal.fg, br.0 + br.2 / 2.0, sec_cy, 1, 0.9);
         }
     }
 
@@ -1896,17 +1732,10 @@ impl Mgr {
         let current_lang = lang();
         let monday_first = sched_monday_first();
         let is_adding = view.adding.is_some();
-        let mood = schedule::shin_mood(entries);
 
         // Unified compact top toolbar (y = 9 .. 29 dp)
         let hdr_cy = 19.0 * d;
-        let mut title_x = 13.0 * d;
-        if pal.shin {
-            let mr: Rect = (11.0 * d, hdr_cy - 9.5 * d, 19.0 * d, 19.0 * d);
-            self.shin(p, mr.0 + mr.2 / 2.0, mr.1 + mr.3 / 2.0, 19.0 * d, mood, 1.0);
-            hits.push(HitRegion { rect: mr, action: HitAction::MascotClick });
-            title_x = 33.5 * d;
-        }
+        let title_x = 13.0 * d;
 
         let pref = prefs::get();
         let custom_title = pref.sched_title.as_str();
@@ -2013,25 +1842,17 @@ impl Mgr {
                 let hero_r: Rect = (12.0 * d, 34.0 * d, 142.0 * d, h - 46.0 * d);
                 let _ = self.rr(p, hero_r, 16.0 * d, pal.hero_bg);
                 let wd_full = weekday_label(calendar::weekday(view.selected.0, view.selected.1, view.selected.2));
-                if pal.shin {
-                    self.shin(p, hero_r.0 + 28.0 * d, hero_r.1 + 31.0 * d, 42.0 * d, mood, 1.0);
-                    self.text_mid(p, &view.selected.2.to_string(), 27.0 * d, 700, if view.is_today(today) { pal.today_rgb } else { pal.accent }, hero_r.0 + 56.0 * d, hero_r.1 + 25.0 * d, 0, 1.0);
-                    let fit_wd = self.fit_text(&wd_full, 10.2 * d, 700, 78.0 * d);
-                    self.text_mid(p, &fit_wd, 10.2 * d, 700, pal.fg, hero_r.0 + 56.0 * d, hero_r.1 + 45.0 * d, 0, 0.88);
-                    let sub_m = format!("{} {}", calendar::month_short(view.selected.1, current_lang), view.selected.0);
-                    self.text_mid(p, &sub_m, 8.8 * d, 500, pal.fg, hero_r.0 + 56.0 * d, hero_r.1 + 58.0 * d, 0, 0.56);
-                } else {
-                    self.text_mid(p, &view.selected.2.to_string(), 34.0 * d, 700, if view.is_today(today) { pal.today_rgb } else { pal.accent }, hero_r.0 + 16.0 * d, hero_r.1 + 30.0 * d, 0, 1.0);
-                    let fit_wd = self.fit_text(&wd_full, 11.0 * d, 700, hero_r.2 - 30.0 * d);
-                    self.text_mid(p, &fit_wd, 11.0 * d, 700, pal.fg, hero_r.0 + 16.0 * d, hero_r.1 + 56.0 * d, 0, 0.9);
-                }
-                if pref.sched_quote {
-                    let bub: Rect = (hero_r.0 + 8.0 * d, hero_r.1 + hero_r.3 - 40.0 * d, hero_r.2 - 16.0 * d, 32.0 * d);
-                    let _ = self.rr(p, bub, 10.0 * d, pal.bubble_bg);
-                    let q = schedule::shin_quote(entries, view.is_today(today), current_lang);
-                    let fit_q = self.fit_text(q, 8.8 * d, 600, bub.2 - 12.0 * d);
-                    self.text_mid(p, &fit_q, 8.8 * d, 600, if pal.shin && !pal.crystal { pal.accent } else { pal.fg }, bub.0 + bub.2 / 2.0, bub.1 + bub.3 / 2.0, 1, 0.92);
-                }
+                self.text_mid(p, &view.selected.2.to_string(), 34.0 * d, 700, if view.is_today(today) { pal.today_rgb } else { pal.accent }, hero_r.0 + 15.0 * d, hero_r.1 + 26.0 * d, 0, 1.0);
+                let fit_wd = self.fit_text(&wd_full, 11.2 * d, 700, hero_r.2 - 30.0 * d);
+                self.text_mid(p, &fit_wd, 11.2 * d, 700, pal.fg, hero_r.0 + 15.0 * d, hero_r.1 + 52.0 * d, 0, 0.92);
+                let sub_m = format!("{} {}", month_label(view.selected.1), view.selected.0);
+                let fit_m = self.fit_text(&sub_m, 9.4 * d, 500, hero_r.2 - 30.0 * d);
+                self.text_mid(p, &fit_m, 9.4 * d, 500, pal.fg, hero_r.0 + 15.0 * d, hero_r.1 + 67.0 * d, 0, 0.56);
+                let bub: Rect = (hero_r.0 + 10.0 * d, hero_r.1 + hero_r.3 - 34.0 * d, hero_r.2 - 20.0 * d, 24.0 * d);
+                let _ = self.rr(p, bub, 9.0 * d, pal.bubble_bg);
+                let summary = schedule::day_summary(entries, current_lang);
+                let fit_s = self.fit_text(&summary, 9.0 * d, 600, bub.2 - 12.0 * d);
+                self.text_mid(p, &fit_s, 9.0 * d, 600, pal.fg, bub.0 + bub.2 / 2.0, bub.1 + bub.3 / 2.0, 1, 0.85);
 
                 let list_area: Rect = (162.0 * d, 34.0 * d, w - 174.0 * d, h - 46.0 * d);
                 let mut y = list_area.1;
@@ -2152,18 +1973,11 @@ impl Mgr {
         let current_lang = lang();
         let monday_first = sched_monday_first();
         let is_adding = view.adding.is_some();
-        let mood = schedule::shin_mood(entries);
         let pad = 16.0 * d;
 
         // Top header bar (y = 0 .. 42 dp)
         let hdr_cy = 22.0 * d;
-        let mut title_x = pad;
-        if pal.shin {
-            let mr: Rect = (13.0 * d, hdr_cy - 12.0 * d, 24.0 * d, 24.0 * d);
-            self.shin(p, mr.0 + mr.2 / 2.0, mr.1 + mr.3 / 2.0, 24.0 * d, mood, 1.0);
-            hits.push(HitRegion { rect: mr, action: HitAction::MascotClick });
-            title_x = 42.0 * d;
-        }
+        let title_x = pad;
 
         let next_r: Rect = (w - pad - 21.0 * d, hdr_cy - 10.5 * d, 21.0 * d, 21.0 * d);
         let prev_r: Rect = (next_r.0 - 26.0 * d, hdr_cy - 10.5 * d, 21.0 * d, 21.0 * d);
@@ -2239,33 +2053,26 @@ impl Mgr {
         // Main View Body (y = 73 .. 332 dp)
         match view.mode {
             ViewMode::Day => {
-                // Hero card with big date + featured Shin chibi mascot + dynamic speech bubble
+                // Hero card with big date + clean day summary badge
                 let hero: Rect = (pad, 73.0 * d, w - 2.0 * pad, 72.0 * d);
                 let _ = self.rr(p, hero, 16.0 * d, pal.hero_bg);
                 let date_rgb = if view.is_today(today) { pal.today_rgb } else { pal.accent };
                 let num_s = view.selected.2.to_string();
-                let nw = self.text_mid(p, &num_s, 33.0 * d, 700, date_rgb, hero.0 + 15.0 * d, hero.1 + 24.0 * d, 0, 1.0);
-                let info_x = hero.0 + 15.0 * d + nw + 10.0 * d;
-                let mascot_space = if pal.shin { 66.0 * d } else { 14.0 * d };
-                let info_w = (hero.0 + hero.2 - mascot_space - info_x).max(60.0 * d);
-                let fit_wd = self.fit_text(&wd_full, 13.5 * d, 700, info_w);
-                self.text_mid(p, &fit_wd, 13.5 * d, 700, pal.fg, info_x, hero.1 + 17.5 * d, 0, 0.96);
+                let nw = self.text_mid(p, &num_s, 36.0 * d, 700, date_rgb, hero.0 + 16.0 * d, hero.1 + hero.3 / 2.0, 0, 1.0);
+                let info_x = hero.0 + 16.0 * d + nw + 12.0 * d;
+                let info_w = (hero.0 + hero.2 - 14.0 * d - info_x).max(60.0 * d);
+                let fit_wd = self.fit_text(&wd_full, 13.8 * d, 700, info_w);
+                self.text_mid(p, &fit_wd, 13.8 * d, 700, pal.fg, info_x, hero.1 + 19.0 * d, 0, 0.96);
                 let sub_date = format!("{} {}", month_label(view.selected.1), view.selected.0);
-                let fit_sd = self.fit_text(&sub_date, 10.2 * d, 500, info_w);
-                self.text_mid(p, &fit_sd, 10.2 * d, 500, pal.fg, info_x, hero.1 + 33.0 * d, 0, 0.6);
+                let fit_sd = self.fit_text(&sub_date, 10.4 * d, 500, info_w);
+                self.text_mid(p, &fit_sd, 10.4 * d, 500, pal.fg, info_x, hero.1 + 35.0 * d, 0, 0.6);
 
-                // Speech bubble pill (optional)
-                if pref.sched_quote {
-                    let bub: Rect = (hero.0 + 12.0 * d, hero.1 + 45.0 * d, hero.2 - mascot_space - 14.0 * d, 21.0 * d);
-                    let _ = self.rr(p, bub, 10.5 * d, pal.bubble_bg);
-                    let quote = schedule::shin_quote(entries, view.is_today(today), current_lang);
-                    let fit_q = self.fit_text(quote, 9.6 * d, 600, bub.2 - 16.0 * d);
-                    self.text_mid(p, &fit_q, 9.6 * d, 600, if pal.shin && !pal.crystal { pal.accent } else { pal.fg }, bub.0 + 9.0 * d, bub.1 + bub.3 / 2.0, 0, 0.95);
-                }
-
-                if pal.shin {
-                    self.shin(p, hero.0 + hero.2 - 34.0 * d, hero.1 + hero.3 / 2.0, 52.0 * d, mood, 1.0);
-                }
+                let summary = schedule::day_summary(entries, current_lang);
+                let sw = (self.text_width(&summary, 9.6 * d, 600) + 18.0 * d).min(info_w);
+                let bub: Rect = (info_x, hero.1 + 46.0 * d, sw, 19.0 * d);
+                let _ = self.rr(p, bub, 9.5 * d, pal.bubble_bg);
+                let fit_s = self.fit_text(&summary, 9.6 * d, 600, bub.2 - 12.0 * d);
+                self.text_mid(p, &fit_s, 9.6 * d, 600, pal.fg, bub.0 + bub.2 / 2.0, bub.1 + bub.3 / 2.0, 1, 0.86);
 
                 // Section bar + 4-row schedule list
                 self.draw_schedule_section_bar(p, pad, 162.0 * d, w - 2.0 * pad, prefs::tr("Jadwal"), entries.len(), scroll, visible_cap, is_adding, pal, hover_hit, hits);
@@ -2449,11 +2256,7 @@ impl Mgr {
             if !is_adding {
                 let cx = area.0 + area.2 / 2.0;
                 let cy = area.1 + area.3 / 2.0;
-                if pal.shin && area.3 >= 76.0 * d {
-                    self.shin(p, cx, cy - 22.0 * d, 26.0 * d, Mood::Chill, 0.96);
-                } else {
-                    self.sym(p, Sym::Calendar, cx, cy - 18.0 * d, 16.0 * d, pal.fg, 0.3);
-                }
+                self.sym(p, Sym::Calendar, cx, cy - 18.0 * d, 16.0 * d, pal.fg, 0.3);
                 self.text_mid(p, prefs::tr("Tidak ada acara"), 10.6 * d, 600, pal.fg, cx, cy + 2.0 * d, 1, 0.58);
                 let cta_lbl = prefs::tr("Tambah jadwal");
                 let bw = (self.text_width(cta_lbl, 9.8 * d, 600) + 22.0 * d).min(area.2 - 12.0 * d);
@@ -2476,7 +2279,7 @@ impl Mgr {
         }
 
         let gap = if compact { 4.8 * d } else { 4.5 * d };
-        let done_rgb = if pal.shin { PINK_MINT } else { GREEN };
+        let done_rgb = GREEN;
         let mut y = area.1;
         for entry in entries.iter().skip(scroll).take(visible_cap) {
             if y + row_h > area.1 + area.3 + 2.5 * d {
@@ -2770,22 +2573,6 @@ impl Mgr {
             HitAction::OpenMonth(y, mo) => {
                 let sv_clone = self.list[i].sched.as_mut().map(|sv| {
                     sv.open_month(y, mo, today);
-                    sv.clone()
-                });
-                if let Some(sv) = sv_clone {
-                    self.ensure_view_agenda(&sv, false);
-                }
-                self.paint(i);
-            }
-            HitAction::MascotClick => {
-                let sv_clone = self.list[i].sched.as_mut().map(|sv| {
-                    if sv.mode != ViewMode::Day {
-                        sv.set_mode(ViewMode::Day);
-                    } else if !sv.is_today(today) {
-                        sv.jump_today(today);
-                    } else {
-                        sv.set_mode(ViewMode::Month);
-                    }
                     sv.clone()
                 });
                 if let Some(sv) = sv_clone {
@@ -3215,7 +3002,6 @@ impl Mgr {
         if let Some(w) = self.list.get(i) {
             if w.kind.interactive() {
                 items.push(MItem::action(CMD_THEME, prefs::tr("Ganti tema jadwal"), true));
-                items.push(MItem::action(CMD_MASCOT, prefs::tr("Tampilkan/Sembunyikan Shin"), true));
                 items.push(MItem::action(CMD_CUSTOMIZE, prefs::tr("Kustomisasi jadwal\u{2026}"), true));
                 let not_today = w.sched.as_ref().is_some_and(|s| !s.is_today(today_date()));
                 if not_today {
@@ -3556,9 +3342,6 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 match id {
                     CMD_THEME => {
                         prefs::update(|s| s.sched_theme = s.sched_theme.next());
-                    }
-                    CMD_MASCOT => {
-                        prefs::update(|s| s.sched_mascot = !s.sched_mascot);
                     }
                     CMD_CUSTOMIZE => {
                         let comp = mg.comp.clone();
