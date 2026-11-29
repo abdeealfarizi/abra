@@ -17,6 +17,25 @@ pub enum ViewMode {
 impl ViewMode {
     pub const ALL: [ViewMode; 4] = [ViewMode::Day, ViewMode::Week, ViewMode::Month, ViewMode::Year];
 
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "day" | "hari" | "ngay" => Some(Self::Day),
+            "week" | "pekan" | "tuan" => Some(Self::Week),
+            "month" | "bulan" | "thang" => Some(Self::Month),
+            "year" | "tahun" | "nam" => Some(Self::Year),
+            _ => None,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Day => "day",
+            Self::Week => "week",
+            Self::Month => "month",
+            Self::Year => "year",
+        }
+    }
+
     pub fn label(self, lang: Lang) -> &'static str {
         match (self, lang) {
             (Self::Day, Lang::Id) => "Hari",
@@ -65,6 +84,72 @@ pub enum WidgetTheme {
     #[default]
     ShinPink,
     Classic,
+    Ocean,
+    Matcha,
+    Lavender,
+    Sunset,
+}
+
+impl WidgetTheme {
+    pub const ALL: [WidgetTheme; 6] = [
+        WidgetTheme::ShinPink,
+        WidgetTheme::Classic,
+        WidgetTheme::Ocean,
+        WidgetTheme::Matcha,
+        WidgetTheme::Lavender,
+        WidgetTheme::Sunset,
+    ];
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "shin" | "shin_pink" | "pink" | "sakura" => Some(Self::ShinPink),
+            "classic" | "macos" | "default" | "standar" => Some(Self::Classic),
+            "ocean" | "laut" | "blue" | "biru" => Some(Self::Ocean),
+            "matcha" | "green" | "hijau" | "mint" => Some(Self::Matcha),
+            "lavender" | "lavendel" | "purple" | "ungu" | "lilac" => Some(Self::Lavender),
+            "sunset" | "senja" | "orange" | "amber" | "peach" => Some(Self::Sunset),
+            _ => None,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::ShinPink => "shin_pink",
+            Self::Classic => "classic",
+            Self::Ocean => "ocean",
+            Self::Matcha => "matcha",
+            Self::Lavender => "lavender",
+            Self::Sunset => "sunset",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::ShinPink => "Shin",
+            Self::Classic => "macOS",
+            Self::Ocean => "Laut",
+            Self::Matcha => "Matcha",
+            Self::Lavender => "Lavendel",
+            Self::Sunset => "Senja",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        let i = Self::ALL.iter().position(|t| *t == self).unwrap_or(0);
+        Self::ALL[(i + 1) % Self::ALL.len()]
+    }
+}
+
+pub fn radius_from_round(round: u8) -> f32 {
+    10.0 + 26.0 * (round.min(100) as f32 / 100.0)
+}
+
+pub fn monday_first_for(week_start: u8, lang: Lang) -> bool {
+    match week_start {
+        1 => true,
+        2 => false,
+        _ => lang != Lang::En,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,12 +220,16 @@ pub struct ScheduleView {
 
 impl ScheduleView {
     pub fn new(today: Date) -> Self {
+        Self::with_defaults(today, ViewMode::Month, WidgetTheme::ShinPink)
+    }
+
+    pub fn with_defaults(today: Date, mode: ViewMode, theme: WidgetTheme) -> Self {
         Self {
             view_year: today.0,
             view_month: today.1,
             selected: today,
-            mode: ViewMode::Month,
-            theme: WidgetTheme::ShinPink,
+            mode,
+            theme,
             scroll: 0,
             adding: None,
             caret: false,
@@ -159,10 +248,7 @@ impl ScheduleView {
     }
 
     pub fn toggle_theme(&mut self) {
-        self.theme = match self.theme {
-            WidgetTheme::ShinPink => WidgetTheme::Classic,
-            WidgetTheme::Classic => WidgetTheme::ShinPink,
-        };
+        self.theme = self.theme.next();
     }
 
     pub fn sync_rollover(&mut self, today: Date) -> bool {
@@ -649,7 +735,16 @@ mod tests {
         v.toggle_theme();
         assert_eq!(v.theme, WidgetTheme::Classic);
         v.toggle_theme();
-        assert_eq!(v.theme, WidgetTheme::ShinPink);
+        assert_eq!(v.theme, WidgetTheme::Ocean);
+        for t in WidgetTheme::ALL {
+            assert_eq!(WidgetTheme::parse(t.key()), Some(t));
+        }
+        assert!(monday_first_for(1, Lang::En));
+        assert!(!monday_first_for(2, Lang::Vi));
+        assert!(monday_first_for(0, Lang::Vi));
+        assert!(!monday_first_for(0, Lang::En));
+        assert!((radius_from_round(0) - 10.0).abs() < 1e-4);
+        assert!((radius_from_round(100) - 36.0).abs() < 1e-4);
     }
 
     #[test]

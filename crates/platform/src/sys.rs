@@ -138,21 +138,46 @@ pub fn utc_offset_min() -> i32 {
 }
 
 static TRIM_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static TRIM_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TRIM_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn trim_memory() {
+    use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
     use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
     unsafe {
+        if let Ok(h) = GetProcessHeap() {
+            let _ = HeapCompact(h, HEAP_FLAGS(0));
+        }
         let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
     }
 }
 
 pub fn trim_later(ms: u64) {
     use std::sync::atomic::Ordering;
-    let gen = TRIM_GEN.fetch_add(1, Ordering::Relaxed) + 1;
-    let _ = std::thread::Builder::new().name("abra-trim".into()).spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(ms));
-        if TRIM_GEN.load(Ordering::Relaxed) == gen {
-            trim_memory();
-        }
-    });
+    TRIM_DELAY_MS.store(ms.max(250), Ordering::Relaxed);
+    TRIM_GEN.fetch_add(1, Ordering::Release);
+    if TRIM_ACTIVE.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let res = std::thread::Builder::new()
+        .name("abra-trim".into())
+        .stack_size(128 * 1024)
+        .spawn(|| {
+            loop {
+                let gen = TRIM_GEN.load(Ordering::Acquire);
+                let wait = TRIM_DELAY_MS.load(Ordering::Relaxed);
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                if TRIM_GEN.load(Ordering::Acquire) == gen {
+                    trim_memory();
+                    TRIM_ACTIVE.store(false, Ordering::Release);
+                    if TRIM_GEN.load(Ordering::Acquire) != gen && !TRIM_ACTIVE.swap(true, Ordering::AcqRel) {
+                        continue;
+                    }
+                    break;
+                }
+            }
+        });
+    if res.is_err() {
+        TRIM_ACTIVE.store(false, Ordering::Release);
+    }
 }

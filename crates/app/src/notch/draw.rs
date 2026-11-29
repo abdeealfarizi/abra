@@ -50,11 +50,20 @@ impl Painter {
     pub fn reset(&mut self, dpi: f32) {
         self.dpi = dpi;
         self.cache.clear();
+        self.cache.shrink_to_fit();
+    }
+
+    pub fn clear_cache(&mut self) {
+        if !self.cache.is_empty() {
+            self.cache.clear();
+            self.cache.shrink_to_fit();
+        }
     }
 
     fn trim(&mut self) {
-        if self.cache.len() > 160 {
+        if self.cache.len() > 100 {
             self.cache.clear();
+            self.cache.shrink_to_fit();
         }
     }
 

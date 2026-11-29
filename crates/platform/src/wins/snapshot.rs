@@ -82,6 +82,12 @@ pub fn capture(hwnd: isize, shrink: u32) -> Option<Shot> {
         }
         let old = SelectObject(dc, HGDIOBJ(dib.0));
         let ok = PrintWindow(h, dc, PRINT_WINDOW_FLAGS(2)).as_bool();
+        if !ok {
+            SelectObject(dc, old);
+            let _ = DeleteObject(HGDIOBJ(dib.0));
+            let _ = DeleteDC(dc);
+            return None;
+        }
         let src = std::slice::from_raw_parts(bits as *const u8, (ww * wh * 4) as usize);
 
         let wdpi = GetDpiForWindow(h).max(48) as f32;
@@ -121,20 +127,24 @@ pub fn capture(hwnd: isize, shrink: u32) -> Option<Shot> {
             SelectObject(dc, old);
             let _ = DeleteObject(HGDIOBJ(dib.0));
             let _ = DeleteDC(dc);
-            if !ok {
-                return None;
-            }
             return Some(Shot { rect: (fx, fy, fw, fh), bmp: Bitmap { w: ow as u32, h: oh as u32, bgra: out } });
         }
+        let band = radius.ceil() as i32 + 1;
         for y in 0..oh {
+            let corner_y = y < band || y >= oh - band;
             for x in 0..ow {
                 let (mut b, mut g, mut r) = (0u32, 0u32, 0u32);
                 let mut n = 0u32;
                 for dy in 0..s {
+                    let sy = (((cy + y * s + dy) as f32) * ratio) as i32;
+                    if sy >= wh {
+                        continue;
+                    }
+                    let row = (sy * ww) as usize;
                     for dx in 0..s {
-                        let (sx, sy) = ((((cx + x * s + dx) as f32) * ratio) as i32, (((cy + y * s + dy) as f32) * ratio) as i32);
-                        if sx < ww && sy < wh {
-                            let i = ((sy * ww + sx) * 4) as usize;
+                        let sx = (((cx + x * s + dx) as f32) * ratio) as i32;
+                        if sx < ww {
+                            let i = (row + sx as usize) * 4;
                             b += src[i] as u32;
                             g += src[i + 1] as u32;
                             r += src[i + 2] as u32;
@@ -143,20 +153,24 @@ pub fn capture(hwnd: isize, shrink: u32) -> Option<Shot> {
                     }
                 }
                 let n = n.max(1);
-                let a = corner_alpha(x as f32 + 0.5, y as f32 + 0.5, ow as f32, oh as f32, radius);
                 let o = ((y * ow + x) * 4) as usize;
-                out[o] = (b / n * a as u32 / 255) as u8;
-                out[o + 1] = (g / n * a as u32 / 255) as u8;
-                out[o + 2] = (r / n * a as u32 / 255) as u8;
-                out[o + 3] = a;
+                if corner_y && (x < band || x >= ow - band) {
+                    let a = corner_alpha(x as f32 + 0.5, y as f32 + 0.5, ow as f32, oh as f32, radius);
+                    out[o] = (b / n * a as u32 / 255) as u8;
+                    out[o + 1] = (g / n * a as u32 / 255) as u8;
+                    out[o + 2] = (r / n * a as u32 / 255) as u8;
+                    out[o + 3] = a;
+                } else {
+                    out[o] = (b / n) as u8;
+                    out[o + 1] = (g / n) as u8;
+                    out[o + 2] = (r / n) as u8;
+                    out[o + 3] = 255;
+                }
             }
         }
         SelectObject(dc, old);
         let _ = DeleteObject(HGDIOBJ(dib.0));
         let _ = DeleteDC(dc);
-        if !ok {
-            return None;
-        }
         Some(Shot { rect: (fx, fy, fw, fh), bmp: Bitmap { w: ow as u32, h: oh as u32, bgra: out } })
     }
 }

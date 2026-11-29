@@ -159,6 +159,14 @@ enum Action {
     WidgetStyle(u8),
     WidgetGallery,
     BatteryPct(u8),
+    SchedTheme(nacre_core::schedule::WidgetTheme),
+    SchedAccent(u8),
+    SchedMascot,
+    SchedQuote,
+    SchedMode(nacre_core::schedule::ViewMode),
+    SchedWeekStart(u8),
+    SchedShowTasks,
+    SchedShowEvents,
 }
 
 struct Region {
@@ -176,6 +184,7 @@ enum RowDef {
     Slider(&'static str, u8, u8),
     Pick(&'static str, String, Action),
     Swatches(&'static str, usize),
+    SchedSwatches(&'static str, usize),
     Thumbs(&'static str, Vec<(&'static str, Thumb, Action)>, usize),
     Radios(Vec<(&'static str, Action)>, usize),
     Text(&'static str, String, String, u8),
@@ -195,7 +204,7 @@ const ACCENT_NAMES: [&str; 9] = ["Multiwarna", "Biru", "Ungu", "Merah Muda", "Me
 
 fn row_label(r: &RowDef) -> &'static str {
     match r {
-        RowDef::Toggle(l, ..) | RowDef::Seg(l, ..) | RowDef::Slider(l, ..) | RowDef::Pick(l, ..) | RowDef::Swatches(l, ..) | RowDef::Thumbs(l, ..) | RowDef::Text(l, ..) | RowDef::Order(l, ..) => l,
+        RowDef::Toggle(l, ..) | RowDef::Seg(l, ..) | RowDef::Slider(l, ..) | RowDef::Pick(l, ..) | RowDef::Swatches(l, ..) | RowDef::SchedSwatches(l, ..) | RowDef::Thumbs(l, ..) | RowDef::Text(l, ..) | RowDef::Order(l, ..) => l,
         RowDef::Radios(..) | RowDef::Theme(..) => "",
     }
 }
@@ -276,21 +285,32 @@ thread_local! {
 }
 
 pub fn open(comp: &Compositor) {
+    open_at(comp, None);
+}
+
+pub fn open_tab(comp: &Compositor, tab: u8) {
+    open_at(comp, Some(tab));
+}
+
+fn open_at(comp: &Compositor, tab: Option<u8>) {
     let existing = WIN.with(|w| w.borrow().as_ref().map(|b| b.popup.hwnd));
     if let Some(h) = existing {
+        if let Some(t) = tab {
+            with_win(|w| w.go(t, true));
+        }
         unsafe {
             let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             let _ = SetForegroundWindow(h);
         }
         return;
     }
-    match create(comp) {
+    match create(comp, tab) {
         Ok(()) => log::line("settings", "dibuka"),
         Err(e) => log::line("settings", &format!("gagal: {e}")),
     }
 }
 
-fn create(comp: &Compositor) -> windows_core::Result<()> {
+fn create(comp: &Compositor, initial_tab: Option<u8>) -> windows_core::Result<()> {
     let glass = side_glass(prefs::glass((10.0, 10.0), SIDE_RADIUS, Role::Themed));
     let mut popup = Popup::new(comp, w!("AbraSettings"), Some(proc), WINDOW_EX_STYLE(0), glass)?;
     let mon = nacre_platform::monitors::under_cursor();
@@ -303,7 +323,7 @@ fn create(comp: &Compositor) -> windows_core::Result<()> {
     let _ = popup.panel.set_tier(tier);
     let _ = popup.panel.set_radius(24.0 * dpi);
     let mut win = Box::new(Win { popup, gfx, comp: comp.clone(), dpi, size: (0.0, 0.0), regions: vec![], cache: HashMap::new(), dragging: None, side: vec![], side_hover: None, side_scroll: 0.0, side_view: (0.0, 0.0), side_bar: None, side_drag: None, press: None, tab: 0, scroll: 0.0, content_h: 0.0, history: vec![0], hpos: 0, search: String::new(), search_focus: false, thumbs: HashMap::new(), edit: None, edit_buf: String::new(), frame: None, frame_key: (0, 0, false) });
-    if let Some(t) = std::env::var("NACRE_TEST_PAGE").ok().and_then(|v| v.parse::<u8>().ok()) {
+    if let Some(t) = initial_tab.or_else(|| std::env::var("NACRE_TEST_PAGE").ok().and_then(|v| v.parse::<u8>().ok())) {
         win.tab = t;
         win.history = vec![t];
     }
@@ -348,8 +368,9 @@ impl Win {
         if let Some(v) = self.cache.get(&key) {
             return Some(v.clone());
         }
-        if self.cache.len() > 160 {
+        if self.cache.len() > 120 {
             self.cache.clear();
+            self.cache.shrink_to_fit();
         }
         let style = Style { px, weight };
         let (tw, th) = measure(s, &style);
@@ -529,6 +550,7 @@ impl Win {
             11 => (50.0, 200.0, "%"),
             12 => (80.0, 130.0, "%"),
             13 => (0.0, 40.0, " dp"),
+            14 => (0.0, 100.0, "%"),
             20..=23 => (5.0, 180.0, " mnt"),
             24..=27 => (0.0, 60.0, " mnt"),
             _ => (0.0, 100.0, "%"),
@@ -542,6 +564,7 @@ impl Win {
             match f {
                 0 => s.greet_name = t,
                 2 => s.focus_name = t,
+                3 => s.sched_title = t,
                 _ => s.greet_text = t,
             }
         });
@@ -553,7 +576,7 @@ impl Win {
             RowDef::Slider(..) => 50.0,
             RowDef::Thumbs(..) => 96.0,
             RowDef::Radios(..) => 34.0,
-            RowDef::Swatches(..) => 58.0,
+            RowDef::Swatches(..) | RowDef::SchedSwatches(..) => 58.0,
             _ => 44.0,
         }
     }
@@ -593,7 +616,13 @@ impl Win {
                     let texts: Vec<f32> = opts.iter().map(|(t, _)| measure(t, &Style { px: (12.5 * d).round() as i32, weight: 500 }).0 as f32).collect();
                     let avail = (rx - lx) - measure(label, &Style { px: (13.5 * d).round() as i32, weight: 400 }).0 as f32 - 28.0 * d;
                     let need = |pad: f32, min: f32| texts.iter().map(|w| (w + pad).max(min)).sum::<f32>() + 6.0 * d;
-                    let (pad, min) = if need(32.0 * d, 66.0 * d) <= avail { (32.0 * d, 66.0 * d) } else { (18.0 * d, 48.0 * d) };
+                    let (pad, min) = if need(32.0 * d, 66.0 * d) <= avail {
+                        (32.0 * d, 66.0 * d)
+                    } else if need(18.0 * d, 48.0 * d) <= avail {
+                        (18.0 * d, 48.0 * d)
+                    } else {
+                        (12.0 * d, 36.0 * d)
+                    };
                     let widths: Vec<f32> = texts.iter().map(|w| (w + pad).max(min)).collect();
                     let total_w: f32 = widths.iter().sum::<f32>() + 6.0 * d;
                     let (bx, bh) = (rx - total_w, 26.0 * d);
@@ -660,6 +689,32 @@ impl Win {
                         }
                         let v = if i == 0 { nacre_core::settings::ACCENT_MULTI } else if i > nacre_core::settings::ACCENTS.len() { ACCENT_KEEP } else { (i - 1) as u8 };
                         self.region(sx - 2.0 * d, y, dia + 4.0 * d, rh, Action::Accent(v));
+                        sx += dia + gap;
+                    }
+                }
+                RowDef::SchedSwatches(label, sel) => {
+                    self.text(c, label, lx, y + 13.0 * d, 13.5, 400, look.fg, 0.95, 0);
+                    let (dia, gap) = (19.0 * d, 10.0 * d);
+                    let n = nacre_core::settings::ACCENTS.len() + 1;
+                    let total_w = n as f32 * (dia + gap) - gap;
+                    let mut sx = rx - total_w;
+                    let cy = y + 12.0 * d;
+                    for i in 0..n {
+                        if i == 0 {
+                            let key = format!("multi|{}", dia.round());
+                            let px = dia.round() as u32;
+                            if let Some(s) = self.thumb_surface(key, px, px, || nacre_core::preview::multicolor(px)) {
+                                self.sprite(c, &s, sx, cy, dia, dia);
+                            }
+                        } else {
+                            self.rect(c, sx, cy, dia, dia, dia / 2.0, col(nacre_core::settings::ACCENTS[i - 1], 255));
+                        }
+                        if i == *sel {
+                            self.rect(c, sx + dia * 0.32, cy + dia * 0.32, dia * 0.36, dia * 0.36, dia * 0.18, Color { A: 255, R: 255, G: 255, B: 255 });
+                            let name = if i == 0 { prefs::tr("Ikuti tema") } else { prefs::tr(ACCENT_NAMES.get(i).copied().unwrap_or("Tema")) };
+                            self.text(c, name, sx + dia / 2.0, cy + dia + 5.0 * d, 10.5, 500, look.fg, 0.7, 1);
+                        }
+                        self.region(sx - 2.0 * d, y, dia + 4.0 * d, rh, Action::SchedAccent(i as u8));
                         sx += dia + gap;
                     }
                 }
@@ -1235,13 +1290,41 @@ impl Win {
                 let names = ["Kiri atas", "Kanan atas", "Kiri bawah", "Kanan bawah"];
                 vec![(None, names.iter().enumerate().map(|(i, nm)| RowDef::Pick(prefs::tr(nm), prefs::tr(hot_label(s.hot[i])).to_string(), Action::HotCycle(i))).collect())]
             }
-            8 => vec![(
-                None,
+            8 => {
+                use nacre_core::schedule::{ViewMode, WidgetTheme};
+                let theme_opts: Vec<(&'static str, Action)> = WidgetTheme::ALL.into_iter().map(|t| (prefs::tr(t.title()), Action::SchedTheme(t))).collect();
+                let theme_sel = WidgetTheme::ALL.iter().position(|t| *t == s.sched_theme).unwrap_or(0);
+                let mode_opts: Vec<(&'static str, Action)> = ViewMode::ALL.into_iter().map(|m| (m.label(s.lang), Action::SchedMode(m))).collect();
+                let mode_sel = ViewMode::ALL.iter().position(|m| *m == s.sched_default_mode).unwrap_or(2);
                 vec![
-                    RowDef::Seg(prefs::tr("Material widget"), vec![(prefs::tr("Original"), Action::WidgetStyle(0)), (prefs::tr("Crystal"), Action::WidgetStyle(1))], s.widget_style.min(1) as usize),
-                    RowDef::Pick(prefs::tr("Widget desktop"), prefs::tr("Tambah widget").to_string(), Action::WidgetGallery),
-                ],
-            )],
+                    (
+                        None,
+                        vec![
+                            RowDef::Seg(prefs::tr("Material widget"), vec![(prefs::tr("Original"), Action::WidgetStyle(0)), (prefs::tr("Crystal"), Action::WidgetStyle(1))], s.widget_style.min(1) as usize),
+                            RowDef::Pick(prefs::tr("Widget desktop"), prefs::tr("Tambah widget").to_string(), Action::WidgetGallery),
+                        ],
+                    ),
+                    (
+                        Some(prefs::tr("Kustomisasi widget jadwal")),
+                        vec![
+                            RowDef::Seg(prefs::tr("Tema jadwal"), theme_opts, theme_sel),
+                            RowDef::SchedSwatches(prefs::tr("Aksen jadwal"), (s.sched_accent as usize).min(nacre_core::settings::ACCENTS.len())),
+                            RowDef::Seg(prefs::tr("Tampilan awal"), mode_opts, mode_sel),
+                            RowDef::Seg(
+                                prefs::tr("Awal minggu"),
+                                vec![(prefs::tr("Otomatis"), Action::SchedWeekStart(0)), (prefs::tr("Senin"), Action::SchedWeekStart(1)), (prefs::tr("Minggu"), Action::SchedWeekStart(2))],
+                                (s.sched_week_start as usize).min(2),
+                            ),
+                            RowDef::Slider(prefs::tr("Kelengkungan kartu"), s.sched_round, 14),
+                            RowDef::Text(prefs::tr("Judul jadwal kustom"), s.sched_title.as_str().to_string(), prefs::tr("Bawaan (Bulan / Pekan)").to_string(), 3),
+                            RowDef::Toggle(prefs::tr("Tampilkan karakter Shin & bunga"), s.sched_mascot, Action::SchedMascot),
+                            RowDef::Toggle(prefs::tr("Tampilkan kutipan Shin"), s.sched_quote, Action::SchedQuote),
+                            RowDef::Toggle(prefs::tr("Tampilkan tugas di jadwal"), s.sched_show_tasks, Action::SchedShowTasks),
+                            RowDef::Toggle(prefs::tr("Tampilkan acara kalender"), s.sched_show_events, Action::SchedShowEvents),
+                        ],
+                    ),
+                ]
+            }
             _ => vec![(None, vec![RowDef::Toggle(prefs::tr("Riwayat Papan Klip di Quick Search"), s.clipboard_history, Action::ClipHistory)])],
         }
     }
@@ -1510,6 +1593,7 @@ impl Win {
                 11 => s.stage_speed = v,
                 12 => s.notch_scale = v,
                 13 => s.island_gap = v,
+                14 => s.sched_round = v,
                 20..=23 => s.focus_mins[(id - 20) as usize] = v.clamp(5, 180),
                 24..=27 => s.break_mins[(id - 24) as usize] = v.min(60),
                 _ => s.dock_margin = v,
@@ -1756,6 +1840,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                             w.edit_buf = match f {
                                 0 => s.greet_name.as_str().to_string(),
                                 2 => s.focus_name.as_str().to_string(),
+                                3 => s.sched_title.as_str().to_string(),
                                 _ => s.greet_text.as_str().to_string(),
                             };
                             w.edit = Some(f);
@@ -1794,6 +1879,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 Some(Action::UiScale(v)) => prefs::update(|s| s.ui_scale = v),
                 Some(Action::WidgetStyle(v)) => prefs::update(|s| s.widget_style = v),
+                Some(Action::SchedTheme(t)) => prefs::update(|s| s.sched_theme = t),
+                Some(Action::SchedAccent(a)) => prefs::update(|s| s.sched_accent = a),
+                Some(Action::SchedMascot) => prefs::update(|s| s.sched_mascot = !s.sched_mascot),
+                Some(Action::SchedQuote) => prefs::update(|s| s.sched_quote = !s.sched_quote),
+                Some(Action::SchedMode(m)) => prefs::update(|s| s.sched_default_mode = m),
+                Some(Action::SchedWeekStart(v)) => prefs::update(|s| s.sched_week_start = v),
+                Some(Action::SchedShowTasks) => prefs::update(|s| s.sched_show_tasks = !s.sched_show_tasks),
+                Some(Action::SchedShowEvents) => prefs::update(|s| s.sched_show_events = !s.sched_show_events),
                 Some(Action::BatteryPct(v)) => prefs::update(|s| s.battery_pct = v),
                 Some(Action::WidgetGallery) => crate::widgets::open_gallery(),
                 Some(Action::NotchShape(b)) => prefs::update(|s| s.notch_island = b),
@@ -1969,7 +2062,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let win = WIN.with(|s| s.borrow_mut().take());
             drop(win);
             let _ = DestroyWindow(hwnd);
-            nacre_platform::sys::trim_later(5000);
+            Gfx::trim_shared();
+            nacre_platform::sys::trim_later(3000);
             log::line("settings", "ditutup");
             LRESULT(0)
         }

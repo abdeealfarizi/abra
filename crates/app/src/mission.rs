@@ -132,7 +132,8 @@ pub fn close() {
         unsafe {
             let _ = DestroyWindow(h);
         }
-        nacre_platform::sys::trim_later(5000);
+        nacre_ui::gfx::Gfx::trim_shared();
+        nacre_platform::sys::trim_later(3000);
     }
 }
 

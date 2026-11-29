@@ -267,6 +267,37 @@ pub fn icon_rect_for(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
     with_dock(h, |d| d.icon_rect(hwnd)).flatten()
 }
 
+pub fn compact_cache() {
+    let h = DOCK_HWND.load(Ordering::Relaxed);
+    if h == 0 {
+        return;
+    }
+    with_dock(HWND(h as *mut _), |d| {
+        let mut keep: HashSet<String> = d.items.iter().map(|i| i.path.clone()).collect();
+        keep.insert(TRASH_PATH.to_string());
+        keep.insert(START_KEY.to_string());
+        keep.insert(LAUNCHPAD_KEY.to_string());
+        keep.insert(DOWNLOADS_KEY.to_string());
+        let dl = downloads_key();
+        if !dl.is_empty() {
+            keep.insert(dl);
+        }
+        let before = d.surfaces.len();
+        d.surfaces.retain(|k, _| keep.contains(k));
+        if d.surfaces.len() < before {
+            d.surfaces.shrink_to_fit();
+        }
+        d.requested.retain(|k| keep.contains(k));
+        if !d.menu_open && !d.preview_hover {
+            if let Some(t) = d.tooltip.as_mut() {
+                if !t.is_visible() {
+                    t.clear_cache();
+                }
+            }
+        }
+    });
+}
+
 pub fn cli_commands(hwnd: HWND, add: Option<String>, icon: Option<(String, String)>) {
     with_dock(hwnd, |d| {
         if let Some(p) = add {

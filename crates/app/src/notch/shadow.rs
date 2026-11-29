@@ -86,11 +86,19 @@ impl Shadow {
             ng.cast()
         };
         let b = (make().ok()?, s.margin as f32, s.dy as f32);
-        if self.brushes.len() > 16 {
+        if self.brushes.len() > 8 {
             self.brushes.clear();
         }
         self.brushes.insert(key, b.clone());
         Some(b)
+    }
+
+    pub fn clear_cache(&mut self) {
+        if self.brushes.len() > 1 {
+            let cur = self.key;
+            self.brushes.retain(|k, _| *k == cur);
+            self.brushes.shrink_to_fit();
+        }
     }
 
     pub fn follow(&mut self, gfx: &Gfx, body: (f32, f32, f32, f32), radius: f32, look: (f32, f32, f32), spring_params: Option<(f32, u32)>) {

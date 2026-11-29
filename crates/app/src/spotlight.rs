@@ -396,7 +396,8 @@ fn finish_closing() {
         unsafe {
             let _ = DestroyWindow(h);
         }
-        nacre_platform::sys::trim_later(5000);
+        nacre_ui::gfx::Gfx::trim_shared();
+        nacre_platform::sys::trim_later(3000);
     }
 }
 
@@ -903,8 +904,9 @@ impl Spot {
                 let tw = (tw + 2).min(max_w as i32).max(2);
                 let Some(bmp) = render(s, &style, tw, th) else { return 0.0 };
                 let Ok(sf) = self.gfx.surface_from_bgra(bmp.w, bmp.h, &recolor(&bmp, rgb)) else { return 0.0 };
-                if self.text_cache.len() > 300 {
+                if self.text_cache.len() > 160 {
                     self.text_cache.clear();
+                    self.text_cache.shrink_to_fit();
                 }
                 let v = (sf, tw, th);
                 self.text_cache.insert(key, v.clone());
@@ -968,8 +970,9 @@ impl Spot {
             }
             self.gfx.surface_from_bgra(b.w, b.h, &b.bgra).ok()
         });
-        if self.icon_cache.len() > 200 {
+        if self.icon_cache.len() > 100 {
             self.icon_cache.clear();
+            self.icon_cache.shrink_to_fit();
         }
         self.icon_cache.insert(key, s.clone());
         s

@@ -39,6 +39,9 @@ const CMD_REMOVE: usize = 2;
 const CMD_TODAY: usize = 3;
 const CMD_OPEN_CAL: usize = 4;
 const CMD_THEME: usize = 5;
+const CMD_MASCOT: usize = 6;
+const CMD_CUSTOMIZE: usize = 7;
+const CACHE_CAP: usize = 200;
 const MARGIN: f32 = 26.0;
 const RADIUS: f32 = 32.0;
 const PREVIEW: f32 = 0.6;
@@ -112,152 +115,247 @@ struct SchedPalette {
 
 impl SchedPalette {
     fn for_theme(theme: WidgetTheme, fg: [u8; 3]) -> Self {
+        let s = prefs::get();
         let crystal = style() == 1;
         let dark = !crystal && fg[0] > 128;
-        if theme == WidgetTheme::ShinPink {
-            if crystal {
-                Self {
-                    fg: [255, 255, 255],
-                    crystal: true,
-                    shin: true,
-                    accent: PINK_BRIGHT,
-                    today_rgb: PINK_CORAL,
-                    event_colors: [PINK_BRIGHT, PINK_PEACH, PINK_ORCHID, PINK_MINT],
-                    divider: Color { A: 68, R: 255, G: 214, B: 232 },
-                    row_bg: Color { A: 42, R: 255, G: 215, B: 235 },
-                    row_hover: Color { A: 72, R: 255, G: 215, B: 235 },
-                    row_live: Color { A: 78, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
-                    btn_bg: Color { A: 40, R: 255, G: 215, B: 235 },
-                    btn_hover: Color { A: 78, R: 255, G: 215, B: 235 },
-                    today_soft: Color { A: 86, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
-                    input_bg: Color { A: 88, R: 46, G: 20, B: 36 },
-                    ring_idle: Color { A: 168, R: 255, G: 215, B: 235 },
-                    seg_track: Color { A: 44, R: 255, G: 210, B: 232 },
-                    seg_active: Color { A: 232, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
-                    hero_bg: Color { A: 54, R: 255, G: 196, B: 224 },
-                    bubble_bg: Color { A: 62, R: 255, G: 240, B: 248 },
-                    sakura_rgb: [255, 212, 232],
-                }
-            } else if dark {
-                Self {
-                    fg: [255, 240, 247],
-                    crystal: false,
-                    shin: true,
-                    accent: PINK_BRIGHT,
-                    today_rgb: PINK_CORAL,
-                    event_colors: [PINK_BRIGHT, PINK_PEACH, PINK_ORCHID, PINK_MINT],
-                    divider: Color { A: 42, R: 255, G: 158, B: 202 },
-                    row_bg: Color { A: 26, R: 255, G: 150, B: 198 },
-                    row_hover: Color { A: 48, R: 255, G: 150, B: 198 },
-                    row_live: Color { A: 54, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
-                    btn_bg: Color { A: 30, R: 255, G: 150, B: 198 },
-                    btn_hover: Color { A: 58, R: 255, G: 150, B: 198 },
-                    today_soft: Color { A: 64, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
-                    input_bg: Color { A: 250, R: 44, G: 24, B: 38 },
-                    ring_idle: Color { A: 130, R: 255, G: 168, B: 208 },
-                    seg_track: Color { A: 28, R: 255, G: 150, B: 198 },
-                    seg_active: Color { A: 240, R: PINK_BERRY[0], G: PINK_BERRY[1], B: PINK_BERRY[2] },
-                    hero_bg: Color { A: 38, R: 255, G: 120, B: 180 },
-                    bubble_bg: Color { A: 48, R: 255, G: 150, B: 198 },
-                    sakura_rgb: [255, 148, 198],
-                }
-            } else {
-                Self {
-                    fg: [62, 24, 44],
-                    crystal: false,
-                    shin: true,
-                    accent: PINK_BERRY,
-                    today_rgb: PINK_CORAL,
-                    event_colors: PINK_EVENT_COLORS,
-                    divider: Color { A: 38, R: 236, G: 72, B: 153 },
-                    row_bg: Color { A: 22, R: 244, G: 114, B: 182 },
-                    row_hover: Color { A: 42, R: 244, G: 114, B: 182 },
-                    row_live: Color { A: 36, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
-                    btn_bg: Color { A: 26, R: 244, G: 114, B: 182 },
-                    btn_hover: Color { A: 50, R: 244, G: 114, B: 182 },
-                    today_soft: Color { A: 38, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
-                    input_bg: Color { A: 255, R: 255, G: 252, B: 254 },
-                    ring_idle: Color { A: 110, R: 219, G: 39, B: 119 },
-                    seg_track: Color { A: 28, R: 244, G: 114, B: 182 },
-                    seg_active: Color { A: 248, R: PINK_BERRY[0], G: PINK_BERRY[1], B: PINK_BERRY[2] },
-                    hero_bg: Color { A: 32, R: 255, G: 128, B: 184 },
-                    bubble_bg: Color { A: 235, R: 255, G: 255, B: 255 },
-                    sakura_rgb: [255, 134, 188],
+        let show_mascot = s.sched_mascot;
+        let mut p = match theme {
+            WidgetTheme::ShinPink => {
+                if crystal {
+                    Self {
+                        fg: [255, 255, 255],
+                        crystal: true,
+                        shin: show_mascot,
+                        accent: PINK_BRIGHT,
+                        today_rgb: PINK_CORAL,
+                        event_colors: [PINK_BRIGHT, PINK_PEACH, PINK_ORCHID, PINK_MINT],
+                        divider: Color { A: 68, R: 255, G: 214, B: 232 },
+                        row_bg: Color { A: 42, R: 255, G: 215, B: 235 },
+                        row_hover: Color { A: 72, R: 255, G: 215, B: 235 },
+                        row_live: Color { A: 78, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
+                        btn_bg: Color { A: 40, R: 255, G: 215, B: 235 },
+                        btn_hover: Color { A: 78, R: 255, G: 215, B: 235 },
+                        today_soft: Color { A: 86, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
+                        input_bg: Color { A: 88, R: 46, G: 20, B: 36 },
+                        ring_idle: Color { A: 168, R: 255, G: 215, B: 235 },
+                        seg_track: Color { A: 44, R: 255, G: 210, B: 232 },
+                        seg_active: Color { A: 232, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
+                        hero_bg: Color { A: 54, R: 255, G: 196, B: 224 },
+                        bubble_bg: Color { A: 62, R: 255, G: 240, B: 248 },
+                        sakura_rgb: [255, 212, 232],
+                    }
+                } else if dark {
+                    Self {
+                        fg: [255, 240, 247],
+                        crystal: false,
+                        shin: show_mascot,
+                        accent: PINK_BRIGHT,
+                        today_rgb: PINK_CORAL,
+                        event_colors: [PINK_BRIGHT, PINK_PEACH, PINK_ORCHID, PINK_MINT],
+                        divider: Color { A: 42, R: 255, G: 158, B: 202 },
+                        row_bg: Color { A: 26, R: 255, G: 150, B: 198 },
+                        row_hover: Color { A: 48, R: 255, G: 150, B: 198 },
+                        row_live: Color { A: 54, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
+                        btn_bg: Color { A: 30, R: 255, G: 150, B: 198 },
+                        btn_hover: Color { A: 58, R: 255, G: 150, B: 198 },
+                        today_soft: Color { A: 64, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
+                        input_bg: Color { A: 250, R: 44, G: 24, B: 38 },
+                        ring_idle: Color { A: 130, R: 255, G: 168, B: 208 },
+                        seg_track: Color { A: 28, R: 255, G: 150, B: 198 },
+                        seg_active: Color { A: 240, R: PINK_BERRY[0], G: PINK_BERRY[1], B: PINK_BERRY[2] },
+                        hero_bg: Color { A: 38, R: 255, G: 120, B: 180 },
+                        bubble_bg: Color { A: 48, R: 255, G: 150, B: 198 },
+                        sakura_rgb: [255, 148, 198],
+                    }
+                } else {
+                    Self {
+                        fg: [62, 24, 44],
+                        crystal: false,
+                        shin: show_mascot,
+                        accent: PINK_BERRY,
+                        today_rgb: PINK_CORAL,
+                        event_colors: PINK_EVENT_COLORS,
+                        divider: Color { A: 38, R: 236, G: 72, B: 153 },
+                        row_bg: Color { A: 22, R: 244, G: 114, B: 182 },
+                        row_hover: Color { A: 42, R: 244, G: 114, B: 182 },
+                        row_live: Color { A: 36, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
+                        btn_bg: Color { A: 26, R: 244, G: 114, B: 182 },
+                        btn_hover: Color { A: 50, R: 244, G: 114, B: 182 },
+                        today_soft: Color { A: 38, R: PINK_CORAL[0], G: PINK_CORAL[1], B: PINK_CORAL[2] },
+                        input_bg: Color { A: 255, R: 255, G: 252, B: 254 },
+                        ring_idle: Color { A: 110, R: 219, G: 39, B: 119 },
+                        seg_track: Color { A: 28, R: 244, G: 114, B: 182 },
+                        seg_active: Color { A: 248, R: PINK_BERRY[0], G: PINK_BERRY[1], B: PINK_BERRY[2] },
+                        hero_bg: Color { A: 32, R: 255, G: 128, B: 184 },
+                        bubble_bg: Color { A: 235, R: 255, G: 255, B: 255 },
+                        sakura_rgb: [255, 134, 188],
+                    }
                 }
             }
-        } else {
-            let accent = prefs::accent();
-            if crystal {
-                Self {
-                    fg,
-                    crystal: true,
-                    shin: false,
-                    accent,
-                    today_rgb: RED,
-                    event_colors: EVENT_COLORS,
-                    divider: Color { A: 48, R: 255, G: 255, B: 255 },
-                    row_bg: Color { A: 34, R: 255, G: 255, B: 255 },
-                    row_hover: Color { A: 58, R: 255, G: 255, B: 255 },
-                    row_live: Color { A: 58, R: RED[0], G: RED[1], B: RED[2] },
-                    btn_bg: Color { A: 30, R: 255, G: 255, B: 255 },
-                    btn_hover: Color { A: 64, R: 255, G: 255, B: 255 },
-                    today_soft: Color { A: 64, R: RED[0], G: RED[1], B: RED[2] },
-                    input_bg: Color { A: 44, R: 18, G: 18, B: 24 },
-                    ring_idle: Color { A: 140, R: 255, G: 255, B: 255 },
-                    seg_track: Color { A: 34, R: 255, G: 255, B: 255 },
-                    seg_active: Color { A: 225, R: accent[0], G: accent[1], B: accent[2] },
-                    hero_bg: Color { A: 38, R: 255, G: 255, B: 255 },
-                    bubble_bg: Color { A: 40, R: 255, G: 255, B: 255 },
-                    sakura_rgb: accent,
+            WidgetTheme::Ocean | WidgetTheme::Matcha | WidgetTheme::Lavender | WidgetTheme::Sunset => {
+                let (fg_light, fg_dark, ac_light, ac_dark, hi_rgb, tint, evs): ([u8; 3], [u8; 3], [u8; 3], [u8; 3], [u8; 3], [u8; 3], [[u8; 3]; 4]) = match theme {
+                    WidgetTheme::Ocean => ([16, 42, 68], [234, 246, 255], [10, 132, 255], [56, 189, 248], [2, 132, 199], [56, 189, 248], [[10, 132, 255], [14, 165, 233], [99, 102, 241], [16, 185, 129]]),
+                    WidgetTheme::Matcha => ([22, 50, 34], [236, 252, 241], [22, 163, 74], [52, 211, 153], [16, 185, 129], [52, 211, 153], [[22, 163, 74], [245, 158, 11], [14, 165, 233], [139, 92, 246]]),
+                    WidgetTheme::Lavender => ([46, 26, 74], [245, 240, 255], [139, 92, 246], [192, 132, 252], [168, 85, 247], [192, 132, 252], [[139, 92, 246], [236, 72, 153], [59, 130, 246], [16, 185, 129]]),
+                    _ => ([64, 30, 16], [255, 244, 236], [234, 88, 12], [251, 146, 60], [249, 115, 22], [251, 146, 60], [[249, 115, 22], [244, 63, 94], [168, 85, 247], [20, 184, 166]]),
+                };
+                if crystal {
+                    Self {
+                        fg: [255, 255, 255],
+                        crystal: true,
+                        shin: show_mascot,
+                        accent: ac_dark,
+                        today_rgb: hi_rgb,
+                        event_colors: evs,
+                        divider: Color { A: 62, R: 255, G: 255, B: 255 },
+                        row_bg: Color { A: 38, R: tint[0], G: tint[1], B: tint[2] },
+                        row_hover: Color { A: 68, R: tint[0], G: tint[1], B: tint[2] },
+                        row_live: Color { A: 72, R: hi_rgb[0], G: hi_rgb[1], B: hi_rgb[2] },
+                        btn_bg: Color { A: 38, R: 255, G: 255, B: 255 },
+                        btn_hover: Color { A: 72, R: 255, G: 255, B: 255 },
+                        today_soft: Color { A: 82, R: hi_rgb[0], G: hi_rgb[1], B: hi_rgb[2] },
+                        input_bg: Color { A: 84, R: 20, G: 24, B: 34 },
+                        ring_idle: Color { A: 162, R: 255, G: 255, B: 255 },
+                        seg_track: Color { A: 42, R: 255, G: 255, B: 255 },
+                        seg_active: Color { A: 235, R: hi_rgb[0], G: hi_rgb[1], B: hi_rgb[2] },
+                        hero_bg: Color { A: 48, R: tint[0], G: tint[1], B: tint[2] },
+                        bubble_bg: Color { A: 58, R: 255, G: 255, B: 255 },
+                        sakura_rgb: tint,
+                    }
+                } else if dark {
+                    Self {
+                        fg: fg_dark,
+                        crystal: false,
+                        shin: show_mascot,
+                        accent: ac_dark,
+                        today_rgb: ac_dark,
+                        event_colors: evs,
+                        divider: Color { A: 38, R: tint[0], G: tint[1], B: tint[2] },
+                        row_bg: Color { A: 24, R: tint[0], G: tint[1], B: tint[2] },
+                        row_hover: Color { A: 46, R: tint[0], G: tint[1], B: tint[2] },
+                        row_live: Color { A: 50, R: ac_dark[0], G: ac_dark[1], B: ac_dark[2] },
+                        btn_bg: Color { A: 26, R: tint[0], G: tint[1], B: tint[2] },
+                        btn_hover: Color { A: 52, R: tint[0], G: tint[1], B: tint[2] },
+                        today_soft: Color { A: 60, R: ac_dark[0], G: ac_dark[1], B: ac_dark[2] },
+                        input_bg: Color { A: 248, R: 24, G: 28, B: 36 },
+                        ring_idle: Color { A: 125, R: tint[0], G: tint[1], B: tint[2] },
+                        seg_track: Color { A: 26, R: tint[0], G: tint[1], B: tint[2] },
+                        seg_active: Color { A: 240, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        hero_bg: Color { A: 34, R: tint[0], G: tint[1], B: tint[2] },
+                        bubble_bg: Color { A: 42, R: tint[0], G: tint[1], B: tint[2] },
+                        sakura_rgb: tint,
+                    }
+                } else {
+                    Self {
+                        fg: fg_light,
+                        crystal: false,
+                        shin: show_mascot,
+                        accent: ac_light,
+                        today_rgb: hi_rgb,
+                        event_colors: evs,
+                        divider: Color { A: 34, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        row_bg: Color { A: 18, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        row_hover: Color { A: 36, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        row_live: Color { A: 32, R: hi_rgb[0], G: hi_rgb[1], B: hi_rgb[2] },
+                        btn_bg: Color { A: 22, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        btn_hover: Color { A: 44, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        today_soft: Color { A: 34, R: hi_rgb[0], G: hi_rgb[1], B: hi_rgb[2] },
+                        input_bg: Color { A: 255, R: 255, G: 255, B: 255 },
+                        ring_idle: Color { A: 105, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        seg_track: Color { A: 24, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        seg_active: Color { A: 245, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        hero_bg: Color { A: 26, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        bubble_bg: Color { A: 238, R: 255, G: 255, B: 255 },
+                        sakura_rgb: tint,
+                    }
                 }
-            } else if dark {
-                Self {
-                    fg,
-                    crystal: false,
-                    shin: false,
-                    accent,
-                    today_rgb: RED,
-                    event_colors: EVENT_COLORS,
-                    divider: Color { A: 28, R: 255, G: 255, B: 255 },
-                    row_bg: Color { A: 18, R: 255, G: 255, B: 255 },
-                    row_hover: Color { A: 32, R: 255, G: 255, B: 255 },
-                    row_live: Color { A: 40, R: RED[0], G: RED[1], B: RED[2] },
-                    btn_bg: Color { A: 20, R: 255, G: 255, B: 255 },
-                    btn_hover: Color { A: 42, R: 255, G: 255, B: 255 },
-                    today_soft: Color { A: 48, R: RED[0], G: RED[1], B: RED[2] },
-                    input_bg: Color { A: 245, R: 22, G: 22, B: 26 },
-                    ring_idle: Color { A: 105, R: 255, G: 255, B: 255 },
-                    seg_track: Color { A: 20, R: 255, G: 255, B: 255 },
-                    seg_active: Color { A: 235, R: accent[0], G: accent[1], B: accent[2] },
-                    hero_bg: Color { A: 20, R: 255, G: 255, B: 255 },
-                    bubble_bg: Color { A: 24, R: 255, G: 255, B: 255 },
-                    sakura_rgb: accent,
+            }
+            WidgetTheme::Classic => {
+                let accent = prefs::accent();
+                if crystal {
+                    Self {
+                        fg,
+                        crystal: true,
+                        shin: show_mascot,
+                        accent,
+                        today_rgb: RED,
+                        event_colors: EVENT_COLORS,
+                        divider: Color { A: 48, R: 255, G: 255, B: 255 },
+                        row_bg: Color { A: 34, R: 255, G: 255, B: 255 },
+                        row_hover: Color { A: 58, R: 255, G: 255, B: 255 },
+                        row_live: Color { A: 58, R: RED[0], G: RED[1], B: RED[2] },
+                        btn_bg: Color { A: 30, R: 255, G: 255, B: 255 },
+                        btn_hover: Color { A: 64, R: 255, G: 255, B: 255 },
+                        today_soft: Color { A: 64, R: RED[0], G: RED[1], B: RED[2] },
+                        input_bg: Color { A: 44, R: 18, G: 18, B: 24 },
+                        ring_idle: Color { A: 140, R: 255, G: 255, B: 255 },
+                        seg_track: Color { A: 34, R: 255, G: 255, B: 255 },
+                        seg_active: Color { A: 225, R: accent[0], G: accent[1], B: accent[2] },
+                        hero_bg: Color { A: 38, R: 255, G: 255, B: 255 },
+                        bubble_bg: Color { A: 40, R: 255, G: 255, B: 255 },
+                        sakura_rgb: accent,
+                    }
+                } else if dark {
+                    Self {
+                        fg,
+                        crystal: false,
+                        shin: show_mascot,
+                        accent,
+                        today_rgb: RED,
+                        event_colors: EVENT_COLORS,
+                        divider: Color { A: 28, R: 255, G: 255, B: 255 },
+                        row_bg: Color { A: 18, R: 255, G: 255, B: 255 },
+                        row_hover: Color { A: 32, R: 255, G: 255, B: 255 },
+                        row_live: Color { A: 40, R: RED[0], G: RED[1], B: RED[2] },
+                        btn_bg: Color { A: 20, R: 255, G: 255, B: 255 },
+                        btn_hover: Color { A: 42, R: 255, G: 255, B: 255 },
+                        today_soft: Color { A: 48, R: RED[0], G: RED[1], B: RED[2] },
+                        input_bg: Color { A: 245, R: 22, G: 22, B: 26 },
+                        ring_idle: Color { A: 105, R: 255, G: 255, B: 255 },
+                        seg_track: Color { A: 20, R: 255, G: 255, B: 255 },
+                        seg_active: Color { A: 235, R: accent[0], G: accent[1], B: accent[2] },
+                        hero_bg: Color { A: 20, R: 255, G: 255, B: 255 },
+                        bubble_bg: Color { A: 24, R: 255, G: 255, B: 255 },
+                        sakura_rgb: accent,
+                    }
+                } else {
+                    Self {
+                        fg,
+                        crystal: false,
+                        shin: show_mascot,
+                        accent,
+                        today_rgb: RED,
+                        event_colors: EVENT_COLORS,
+                        divider: Color { A: 22, R: 0, G: 0, B: 0 },
+                        row_bg: Color { A: 12, R: 0, G: 0, B: 0 },
+                        row_hover: Color { A: 22, R: 0, G: 0, B: 0 },
+                        row_live: Color { A: 24, R: RED[0], G: RED[1], B: RED[2] },
+                        btn_bg: Color { A: 14, R: 0, G: 0, B: 0 },
+                        btn_hover: Color { A: 28, R: 0, G: 0, B: 0 },
+                        today_soft: Color { A: 30, R: RED[0], G: RED[1], B: RED[2] },
+                        input_bg: Color { A: 255, R: 250, G: 250, B: 252 },
+                        ring_idle: Color { A: 72, R: 0, G: 0, B: 0 },
+                        seg_track: Color { A: 14, R: 0, G: 0, B: 0 },
+                        seg_active: Color { A: 240, R: accent[0], G: accent[1], B: accent[2] },
+                        hero_bg: Color { A: 12, R: 0, G: 0, B: 0 },
+                        bubble_bg: Color { A: 240, R: 255, G: 255, B: 255 },
+                        sakura_rgb: accent,
+                    }
                 }
-            } else {
-                Self {
-                    fg,
-                    crystal: false,
-                    shin: false,
-                    accent,
-                    today_rgb: RED,
-                    event_colors: EVENT_COLORS,
-                    divider: Color { A: 22, R: 0, G: 0, B: 0 },
-                    row_bg: Color { A: 12, R: 0, G: 0, B: 0 },
-                    row_hover: Color { A: 22, R: 0, G: 0, B: 0 },
-                    row_live: Color { A: 24, R: RED[0], G: RED[1], B: RED[2] },
-                    btn_bg: Color { A: 14, R: 0, G: 0, B: 0 },
-                    btn_hover: Color { A: 28, R: 0, G: 0, B: 0 },
-                    today_soft: Color { A: 30, R: RED[0], G: RED[1], B: RED[2] },
-                    input_bg: Color { A: 255, R: 250, G: 250, B: 252 },
-                    ring_idle: Color { A: 72, R: 0, G: 0, B: 0 },
-                    seg_track: Color { A: 14, R: 0, G: 0, B: 0 },
-                    seg_active: Color { A: 240, R: accent[0], G: accent[1], B: accent[2] },
-                    hero_bg: Color { A: 12, R: 0, G: 0, B: 0 },
-                    bubble_bg: Color { A: 240, R: 255, G: 255, B: 255 },
-                    sakura_rgb: accent,
-                }
+            }
+        };
+        if s.sched_accent > 0 {
+            if let Some(&custom) = nacre_core::settings::ACCENTS.get((s.sched_accent - 1) as usize) {
+                p.accent = custom;
+                p.today_rgb = custom;
+                p.event_colors[0] = custom;
+                p.seg_active = Color { A: if crystal { 232 } else { 244 }, R: custom[0], G: custom[1], B: custom[2] };
+                p.today_soft = Color { A: if crystal { 82 } else if dark { 58 } else { 36 }, R: custom[0], G: custom[1], B: custom[2] };
+                p.row_live = Color { A: if crystal { 72 } else if dark { 48 } else { 32 }, R: custom[0], G: custom[1], B: custom[2] };
+                p.sakura_rgb = custom;
             }
         }
+        p
     }
 }
 
@@ -345,6 +443,7 @@ struct Mgr {
     agenda_rev: u64,
     editing_widget: Option<HWND>,
     edit_prev: isize,
+    last_default_mode: ViewMode,
 }
 
 thread_local! {
@@ -463,21 +562,63 @@ fn palette(kind: Kind) -> (Option<Color>, [u8; 3]) {
     }
 }
 
+fn card_radius_dp(kind: Kind) -> f32 {
+    if matches!(kind, Kind::Schedule | Kind::ScheduleLarge | Kind::Calendar | Kind::Month) {
+        schedule::radius_from_round(prefs::get().sched_round)
+    } else {
+        RADIUS
+    }
+}
+
+fn sched_monday_first() -> bool {
+    schedule::monday_first_for(prefs::get().sched_week_start, lang())
+}
+
 fn schedule_card_palette(kind: Kind, theme: WidgetTheme) -> (Option<Color>, Option<Color>, [u8; 3]) {
     if theme == WidgetTheme::Classic {
         let (card, fg) = palette(kind);
         return (card, None, fg);
     }
     if style() == 1 {
-        // Rose-quartz translucent veil over ABRA's live Crystal glass
-        return (None, Some(Color { A: 46, R: 255, G: 162, B: 206 }), [255, 255, 255]);
+        let veil = match theme {
+            WidgetTheme::ShinPink => Color { A: 46, R: 255, G: 162, B: 206 },
+            WidgetTheme::Ocean => Color { A: 44, R: 96, G: 185, B: 255 },
+            WidgetTheme::Matcha => Color { A: 44, R: 92, G: 214, B: 152 },
+            WidgetTheme::Lavender => Color { A: 46, R: 188, G: 144, B: 255 },
+            WidgetTheme::Sunset => Color { A: 44, R: 255, G: 168, B: 112 },
+            WidgetTheme::Classic => Color { A: 0, R: 0, G: 0, B: 0 },
+        };
+        return (None, Some(veil), [255, 255, 255]);
     }
     let dark = prefs::look(prefs::Role::Themed).dark;
-    if dark {
-        (Some(Color { A: 246, R: 34, G: 20, B: 29 }), None, [255, 240, 247])
-    } else {
-        (Some(Color { A: 252, R: 255, G: 245, B: 249 }), None, [62, 24, 44])
+    match (theme, dark) {
+        (WidgetTheme::ShinPink, true) => (Some(Color { A: 246, R: 34, G: 20, B: 29 }), None, [255, 240, 247]),
+        (WidgetTheme::ShinPink, false) => (Some(Color { A: 252, R: 255, G: 245, B: 249 }), None, [62, 24, 44]),
+        (WidgetTheme::Ocean, true) => (Some(Color { A: 246, R: 18, G: 28, B: 41 }), None, [234, 246, 255]),
+        (WidgetTheme::Ocean, false) => (Some(Color { A: 252, R: 242, G: 249, B: 255 }), None, [16, 42, 68]),
+        (WidgetTheme::Matcha, true) => (Some(Color { A: 246, R: 20, G: 33, B: 26 }), None, [236, 252, 241]),
+        (WidgetTheme::Matcha, false) => (Some(Color { A: 252, R: 243, G: 251, B: 245 }), None, [22, 50, 34]),
+        (WidgetTheme::Lavender, true) => (Some(Color { A: 246, R: 29, G: 23, B: 41 }), None, [245, 240, 255]),
+        (WidgetTheme::Lavender, false) => (Some(Color { A: 252, R: 248, G: 244, B: 255 }), None, [46, 26, 74]),
+        (WidgetTheme::Sunset, true) => (Some(Color { A: 246, R: 38, G: 26, B: 20 }), None, [255, 244, 236]),
+        (WidgetTheme::Sunset, false) => (Some(Color { A: 252, R: 255, G: 248, B: 242 }), None, [64, 30, 16]),
+        (WidgetTheme::Classic, _) => {
+            let (card, fg) = palette(kind);
+            (card, None, fg)
+        }
     }
+}
+
+pub fn compact_cache() {
+    with(|m| {
+        if m.gallery.is_none() && m.editing_widget.is_none() && !m.cache.is_empty() {
+            m.cache.clear();
+            m.cache.shrink_to_fit();
+        }
+        if m.cal_requested.len() > 12 {
+            m.cal_requested.retain(|_, ts| ts.elapsed().as_secs() < 600);
+        }
+    });
 }
 
 pub fn init(comp: &Compositor) -> windows_core::Result<()> {
@@ -518,6 +659,7 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
                 agenda_rev: 0,
                 editing_widget: None,
                 edit_prev: 0,
+                last_default_mode: prefs::get().sched_default_mode,
             })
         });
         prefs::listen(ctl);
@@ -628,16 +770,35 @@ impl Mgr {
 
     fn rebuild_all(&mut self) {
         self.end_schedule_edit();
-        let placed: Vec<(Kind, (i32, i32), Option<ScheduleView>)> = self.list.iter().map(|w| (w.kind, w.pos, w.sched.clone())).collect();
+        let pref = prefs::get();
+        let pref_theme = pref.sched_theme;
+        let mode_changed = pref.sched_default_mode != self.last_default_mode;
+        self.last_default_mode = pref.sched_default_mode;
+        let placed: Vec<(Kind, (i32, i32), Option<ScheduleView>)> = self
+            .list
+            .iter()
+            .map(|w| {
+                let mut sv = w.sched.clone();
+                if let Some(s) = sv.as_mut() {
+                    s.theme = pref_theme;
+                    if mode_changed {
+                        s.set_mode(pref.sched_default_mode);
+                    }
+                }
+                (w.kind, w.pos, sv)
+            })
+            .collect();
         for w in self.list.drain(..) {
             unsafe {
                 let _ = DestroyWindow(w.popup.hwnd);
             }
         }
         self.cache.clear();
+        self.cache.shrink_to_fit();
         for (k, p, sched) in placed {
             self.spawn_with_state(k, p, false, sched);
         }
+        Gfx::trim_shared();
     }
 
     fn spawn(&mut self, kind: Kind, pos: (i32, i32), pop: bool) -> Option<usize> {
@@ -648,15 +809,16 @@ impl Mgr {
         let d = self.dpi;
         let (w, h) = widgets::size_of(kind, d);
         let m = MARGIN * d;
-        let base = GlassParams::dark((w, h), RADIUS * d);
-        let glass = if style() == 1 { prefs::glass((w, h), RADIUS * d, prefs::Role::Dock) } else { base };
+        let rad = card_radius_dp(kind) * d;
+        let base = GlassParams::dark((w, h), rad);
+        let glass = if style() == 1 { prefs::glass((w, h), rad, prefs::Role::Dock) } else { base };
         let mut popup = Popup::new(&self.comp, w!("AbraWidget"), Some(widget_proc), WINDOW_EX_STYLE(0), glass).ok()?;
         let _ = popup.set_rect(pos.0 - m as i32, pos.1 - m as i32, (w + 2.0 * m) as i32, (h + 2.0 * m) as i32);
         if style() == 1 {
             let c = sys::conditions();
             let _ = popup.panel.set_tier(if !c.transparency || c.battery_saver { Tier::Solid } else { Tier::Full });
             let _ = popup.panel.set_rect(m, m, w, h);
-            let _ = popup.panel.set_radius(RADIUS * d);
+            let _ = popup.panel.set_radius(rad);
         } else {
             let _ = popup.panel.set_rect(0.0, 0.0, 0.0, 0.0);
         }
@@ -666,7 +828,9 @@ impl Mgr {
         }
         popup.show();
         let sched = if kind.interactive() {
-            let mut sv = prev_sched.unwrap_or_else(|| ScheduleView::new(today_date()));
+            let p = prefs::get();
+            let mut sv = prev_sched.unwrap_or_else(|| ScheduleView::with_defaults(today_date(), p.sched_default_mode, p.sched_theme));
+            sv.theme = p.sched_theme;
             sv.adding = None;
             sv.caret = false;
             sv.surrogate = None;
@@ -728,7 +892,7 @@ impl Mgr {
             self.ensure_month_agenda(view.selected.0, view.selected.1, force);
         }
         if view.mode == ViewMode::Week {
-            let monday_first = lang() != nacre_core::i18n::Lang::En;
+            let monday_first = sched_monday_first();
             let wk = view.week_days(monday_first);
             let a = (wk[0].0, wk[0].1);
             let b = (wk[6].0, wk[6].1);
@@ -743,7 +907,7 @@ impl Mgr {
         let Some(a) = &self.agenda else { return };
         let mut changed_months = Vec::new();
         while let Ok((ym, ans)) = a.answers.try_recv() {
-            if self.cal_months.len() >= 18 && !self.cal_months.contains_key(&ym) {
+            if self.cal_months.len() >= 6 && !self.cal_months.contains_key(&ym) {
                 self.cal_months.clear();
             }
             self.cal_months.insert(ym, ans.unwrap_or_default());
@@ -753,7 +917,7 @@ impl Mgr {
             return;
         }
         self.agenda_rev = self.agenda_rev.wrapping_add(1);
-        let monday_first = lang() != nacre_core::i18n::Lang::En;
+        let monday_first = sched_monday_first();
         for i in 0..self.list.len() {
             let needs_paint = self.list[i].sched.as_ref().is_some_and(|sv| {
                 if changed_months.contains(&(sv.view_year, sv.view_month)) || changed_months.contains(&(sv.selected.0, sv.selected.1)) {
@@ -799,8 +963,14 @@ impl Mgr {
         let n = time::local_now();
         let today = (n.year, n.month, n.day);
         let now_min = n.hour * 60 + n.minute;
-        let events = self.cal_items_for(date);
-        crate::tasks::with(|list| schedule::merge_day(date, today, now_min, &events, list))
+        let p = prefs::get();
+        let events = if p.sched_show_events { self.cal_items_for(date) } else { Vec::new() };
+        if p.sched_show_tasks {
+            crate::tasks::with(|list| schedule::merge_day(date, today, now_min, &events, list))
+        } else {
+            let empty = nacre_core::todo::List::default();
+            schedule::merge_day(date, today, now_min, &events, &empty)
+        }
     }
 
     fn center(&self, i: usize) -> Vector3 {
@@ -879,8 +1049,9 @@ impl Mgr {
         let (tw, th) = measure(s, &st);
         let bmp = render(s, &st, tw + 2, th)?;
         let surf = self.gfx.as_ref()?.surface_from_bgra(bmp.w, bmp.h, &recolor(&bmp, rgb)).ok()?;
-        if self.cache.len() > 900 {
+        if self.cache.len() > CACHE_CAP {
             self.cache.clear();
+            self.cache.shrink_to_fit();
         }
         let v = (surf, bmp.w as i32, bmp.h as i32);
         self.cache.insert(key, v.clone());
@@ -895,8 +1066,9 @@ impl Mgr {
         let b = (px as f32 * 1.6) as i32;
         let bmp = render_face(g, &Style { px, weight: 400 }, ICON_FACE, b, b)?;
         let surf = self.gfx.as_ref()?.surface_from_bgra(bmp.w, bmp.h, &recolor(&bmp, rgb)).ok()?;
-        if self.cache.len() > 900 {
+        if self.cache.len() > CACHE_CAP {
             self.cache.clear();
+            self.cache.shrink_to_fit();
         }
         let v = (surf, bmp.w as i32, bmp.h as i32);
         self.cache.insert(key, v.clone());
@@ -912,8 +1084,9 @@ impl Mgr {
         let data = symbols::render(s, n, rgb);
         let (cd, cw, ch) = symbols::crop_ink(&data, n, n)?;
         let surf = self.gfx.as_ref()?.surface_from_bgra(cw, ch, &cd).ok()?;
-        if self.cache.len() > 900 {
+        if self.cache.len() > CACHE_CAP {
             self.cache.clear();
+            self.cache.shrink_to_fit();
         }
         let v = (surf, cw as i32, ch as i32);
         self.cache.insert(key, v.clone());
@@ -928,8 +1101,9 @@ impl Mgr {
         }
         let data = mascot::render_shin(n, mood);
         let surf = self.gfx.as_ref()?.surface_from_bgra(n, n, &data).ok()?;
-        if self.cache.len() > 900 {
+        if self.cache.len() > CACHE_CAP {
             self.cache.clear();
+            self.cache.shrink_to_fit();
         }
         let v = (surf, n as i32, n as i32);
         self.cache.insert(key, v.clone());
@@ -944,8 +1118,9 @@ impl Mgr {
         }
         let data = mascot::render_sakura(n, rgb);
         let surf = self.gfx.as_ref()?.surface_from_bgra(n, n, &data).ok()?;
-        if self.cache.len() > 900 {
+        if self.cache.len() > CACHE_CAP {
             self.cache.clear();
+            self.cache.shrink_to_fit();
         }
         let v = (surf, n as i32, n as i32);
         self.cache.insert(key, v.clone());
@@ -1084,12 +1259,13 @@ impl Mgr {
 
     fn draw(&mut self, p: &ContainerVisual, kind: Kind, w: f32, h: f32, preview: bool, widget_idx: Option<usize>) -> (Vec<Hand>, Vec<HitRegion>, Option<Rect>) {
         let d = self.dpi;
-        let radius = RADIUS * d;
+        let radius = card_radius_dp(kind) * d;
+        let pref = prefs::get();
         let sched_theme = if kind.interactive() {
             widget_idx
                 .and_then(|i| self.list.get(i))
                 .and_then(|wd| wd.sched.as_ref())
-                .map_or(WidgetTheme::ShinPink, |s| s.theme)
+                .map_or(pref.sched_theme, |s| s.theme)
         } else {
             WidgetTheme::Classic
         };
@@ -1105,10 +1281,13 @@ impl Mgr {
                 let _ = self.rr(p, (0.0, 0.0, w, h), radius, c);
             }
             None if preview => {
-                let pc = if sched_theme == WidgetTheme::ShinPink {
-                    Color { A: 92, R: 255, G: 186, B: 218 }
-                } else {
-                    Color { A: 70, R: 255, G: 255, B: 255 }
+                let pc = match sched_theme {
+                    WidgetTheme::ShinPink => Color { A: 92, R: 255, G: 186, B: 218 },
+                    WidgetTheme::Ocean => Color { A: 88, R: 120, G: 196, B: 255 },
+                    WidgetTheme::Matcha => Color { A: 88, R: 112, G: 214, B: 160 },
+                    WidgetTheme::Lavender => Color { A: 92, R: 196, G: 158, B: 255 },
+                    WidgetTheme::Sunset => Color { A: 90, R: 255, G: 178, B: 126 },
+                    WidgetTheme::Classic => Color { A: 70, R: 255, G: 255, B: 255 },
                 };
                 let _ = self.rr(p, (0.0, 0.0, w, h), radius, pc);
             }
@@ -1150,15 +1329,18 @@ impl Mgr {
             }
             Kind::Calendar => {
                 let wd = calendar::weekday(n.year, n.month, n.day);
-                self.text(p, &weekday_label(wd).to_uppercase(), 12.5 * d, 700, RED, 16.0 * d, 14.0 * d, 0, 1.0);
+                let hi = if pref.sched_accent > 0 { nacre_core::settings::ACCENTS.get((pref.sched_accent - 1) as usize).copied().unwrap_or(RED) } else { RED };
+                self.text(p, &weekday_label(wd).to_uppercase(), 12.5 * d, 700, hi, 16.0 * d, 14.0 * d, 0, 1.0);
                 self.text(p, &n.day.to_string(), 52.0 * d, 300, fg, 13.0 * d, 30.0 * d, 0, 1.0);
                 self.text(p, &format!("{} {}", month_label(n.month), n.year), 12.5 * d, 500, fg, 16.0 * d, h - 32.0 * d, 0, 0.6);
             }
             Kind::Month => {
                 let current_lang = lang();
-                let monday_first = current_lang != nacre_core::i18n::Lang::En;
+                let monday_first = sched_monday_first();
                 let g = calendar::grid(n.year, n.month, monday_first);
-                self.text(p, &month_label(n.month).to_uppercase(), 11.0 * d, 700, RED, 14.0 * d, 11.0 * d, 0, 1.0);
+                let hi = if pref.sched_accent > 0 { nacre_core::settings::ACCENTS.get((pref.sched_accent - 1) as usize).copied().unwrap_or(RED) } else { RED };
+                let title_m = if !pref.sched_title.is_empty() { pref.sched_title.as_str().to_uppercase() } else { month_label(n.month).to_uppercase() };
+                self.text(p, &title_m, 11.0 * d, 700, hi, 14.0 * d, 11.0 * d, 0, 1.0);
                 let labels = calendar::weekday_labels(current_lang, monday_first);
                 let (gx, gy) = (10.0 * d, 30.0 * d);
                 let cw = (w - 2.0 * gx) / 7.0;
@@ -1174,7 +1356,7 @@ impl Mgr {
                     let today = day == n.day;
                     if today {
                         let s = ch.min(cw) * 0.92;
-                        let _ = self.rr(p, (cx - s / 2.0, cy - 1.5 * d, s, s), s / 2.0, col(RED, 255));
+                        let _ = self.rr(p, (cx - s / 2.0, cy - 1.5 * d, s, s), s / 2.0, col(hi, 255));
                     }
                     self.text(p, &day.to_string(), 9.5 * d, if today { 700 } else { 500 }, if today { [255, 255, 255] } else { fg }, cx, cy, 1, 1.0);
                 }
@@ -1182,8 +1364,8 @@ impl Mgr {
             Kind::Schedule | Kind::ScheduleLarge => {
                 let today = (n.year, n.month, n.day);
                 let (view, hover_hit) = match widget_idx.and_then(|idx| self.list.get(idx)) {
-                    Some(wd) => (wd.sched.clone().unwrap_or_else(|| ScheduleView::new(today)), wd.hover_hit.clone()),
-                    None => (ScheduleView::new(today), None),
+                    Some(wd) => (wd.sched.clone().unwrap_or_else(|| ScheduleView::with_defaults(today, pref.sched_default_mode, pref.sched_theme)), wd.hover_hit.clone()),
+                    None => (ScheduleView::with_defaults(today, pref.sched_default_mode, pref.sched_theme), None),
                 };
                 let pal = SchedPalette::for_theme(view.theme, fg);
                 self.draw_shin_decor(p, w, h, &pal);
@@ -1200,8 +1382,13 @@ impl Mgr {
                     (schedule::sample_entries(lang()), darr)
                 } else {
                     let ent = self.entries_for_date(view.selected);
-                    let mask = self.month_event_mask(view.view_year, view.view_month);
-                    let dt = crate::tasks::with(|list| schedule::month_dots(view.view_year, view.view_month, today, mask, list));
+                    let mask = if pref.sched_show_events { self.month_event_mask(view.view_year, view.view_month) } else { 0 };
+                    let dt = if pref.sched_show_tasks {
+                        crate::tasks::with(|list| schedule::month_dots(view.view_year, view.view_month, today, mask, list))
+                    } else {
+                        let empty = nacre_core::todo::List::default();
+                        schedule::month_dots(view.view_year, view.view_month, today, mask, &empty)
+                    };
                     (ent, dt)
                 };
                 let visible_cap = visible_cap_for(kind, view.mode, view.adding.is_some());
@@ -1284,8 +1471,13 @@ impl Mgr {
                 _ => schedule::DayDots::default(),
             };
         }
-        let mask = self.month_event_mask(date.0, date.1);
-        let (open_m, done_m) = crate::tasks::with(|list| list.month_day_flags(date.0, date.1, today));
+        let p = prefs::get();
+        let mask = if p.sched_show_events { self.month_event_mask(date.0, date.1) } else { 0 };
+        let (open_m, done_m) = if p.sched_show_tasks {
+            crate::tasks::with(|list| list.month_day_flags(date.0, date.1, today))
+        } else {
+            (0, 0)
+        };
         let bit = 1u32 << date.2.clamp(1, 31);
         schedule::DayDots {
             has_event: (mask & bit) != 0,
@@ -1374,7 +1566,7 @@ impl Mgr {
     ) {
         let d = self.dpi;
         let current_lang = lang();
-        let monday_first = current_lang != nacre_core::i18n::Lang::En;
+        let monday_first = sched_monday_first();
         let days = view.week_days(monday_first);
         let gap = if compact { 3.5 * d } else { 4.5 * d };
         let pw = (area.2 - 6.0 * gap) / 7.0;
@@ -1432,8 +1624,11 @@ impl Mgr {
     ) {
         let d = self.dpi;
         let current_lang = lang();
-        let monday_first = current_lang != nacre_core::i18n::Lang::En;
-        let task_masks = if preview {
+        let monday_first = sched_monday_first();
+        let pref = prefs::get();
+        let task_masks = if !pref.sched_show_tasks {
+            [(0u32, 0u32); 13]
+        } else if preview {
             let mut m = [(0u32, 0u32); 13];
             let tm = today.1.clamp(1, 12) as usize;
             m[tm].0 = (1u32 << today.2.clamp(1, 28)) | (1u32 << ((today.2 % 25) + 2));
@@ -1469,7 +1664,7 @@ impl Mgr {
             let _ = self.rr(p, card, 12.0 * d, bg);
 
             // Month title + subtle count badge
-            let ev_mask = if preview { 0 } else { self.month_event_mask(view.view_year, m) };
+            let ev_mask = if preview || !pref.sched_show_events { 0 } else { self.month_event_mask(view.view_year, m) };
             let (open_m, done_m) = task_masks[m as usize];
             let active_mask = ev_mask | open_m;
             let busy_days = (active_mask | done_m).count_ones();
@@ -1532,7 +1727,10 @@ impl Mgr {
     ) {
         let d = self.dpi;
         let current_lang = lang();
-        let task_masks = if preview {
+        let pref = prefs::get();
+        let task_masks = if !pref.sched_show_tasks {
+            [(0u32, 0u32); 13]
+        } else if preview {
             let mut m = [(0u32, 0u32); 13];
             let tm = today.1.clamp(1, 12) as usize;
             m[tm].0 = (1u32 << today.2.clamp(1, 28)) | (1u32 << ((today.2 % 25) + 2));
@@ -1571,7 +1769,7 @@ impl Mgr {
             let m_lbl = calendar::month_short(m, current_lang);
             self.text_mid(p, m_lbl, 11.0 * d, 700, txt_rgb, cx, card.1 + 19.0 * d, 1, 0.98);
 
-            let ev_mask = if preview { 0 } else { self.month_event_mask(view.view_year, m) };
+            let ev_mask = if preview || !pref.sched_show_events { 0 } else { self.month_event_mask(view.view_year, m) };
             let (open_m, done_m) = task_masks[m as usize];
             let count = (ev_mask | open_m | done_m).count_ones();
             let days = calendar::days_in_month(view.view_year, m);
@@ -1696,7 +1894,7 @@ impl Mgr {
     ) -> Option<Rect> {
         let d = self.dpi;
         let current_lang = lang();
-        let monday_first = current_lang != nacre_core::i18n::Lang::En;
+        let monday_first = sched_monday_first();
         let is_adding = view.adding.is_some();
         let mood = schedule::shin_mood(entries);
 
@@ -1710,23 +1908,29 @@ impl Mgr {
             title_x = 33.5 * d;
         }
 
-        let ctx_title = match view.mode {
-            ViewMode::Day => {
-                if view.is_today(today) {
-                    format!("{} · {}", prefs::tr("Hari ini"), view.selected.2)
-                } else {
-                    format!("{} {}", view.selected.2, calendar::month_short(view.selected.1, current_lang))
+        let pref = prefs::get();
+        let custom_title = pref.sched_title.as_str();
+        let ctx_title = if !custom_title.is_empty() && view.mode != ViewMode::Year {
+            custom_title.to_string()
+        } else {
+            match view.mode {
+                ViewMode::Day => {
+                    if view.is_today(today) {
+                        format!("{} · {}", prefs::tr("Hari ini"), view.selected.2)
+                    } else {
+                        format!("{} {}", view.selected.2, calendar::month_short(view.selected.1, current_lang))
+                    }
                 }
-            }
-            ViewMode::Week => format!("{}{}", prefs::tr("Pekan ke-"), schedule::iso_week_number(view.selected)),
-            ViewMode::Month => {
-                if view.view_year == today.0 {
-                    month_label(view.view_month).to_uppercase()
-                } else {
-                    format!("{} {}", calendar::month_short(view.view_month, current_lang).to_uppercase(), view.view_year)
+                ViewMode::Week => format!("{}{}", prefs::tr("Pekan ke-"), schedule::iso_week_number(view.selected)),
+                ViewMode::Month => {
+                    if view.view_year == today.0 {
+                        month_label(view.view_month).to_uppercase()
+                    } else {
+                        format!("{} {}", calendar::month_short(view.view_month, current_lang).to_uppercase(), view.view_year)
+                    }
                 }
+                ViewMode::Year => view.view_year.to_string(),
             }
-            ViewMode::Year => view.view_year.to_string(),
         };
 
         let nav_x = 114.0 * d;
@@ -1821,11 +2025,13 @@ impl Mgr {
                     let fit_wd = self.fit_text(&wd_full, 11.0 * d, 700, hero_r.2 - 30.0 * d);
                     self.text_mid(p, &fit_wd, 11.0 * d, 700, pal.fg, hero_r.0 + 16.0 * d, hero_r.1 + 56.0 * d, 0, 0.9);
                 }
-                let bub: Rect = (hero_r.0 + 8.0 * d, hero_r.1 + hero_r.3 - 40.0 * d, hero_r.2 - 16.0 * d, 32.0 * d);
-                let _ = self.rr(p, bub, 10.0 * d, pal.bubble_bg);
-                let q = schedule::shin_quote(entries, view.is_today(today), current_lang);
-                let fit_q = self.fit_text(q, 8.8 * d, 600, bub.2 - 12.0 * d);
-                self.text_mid(p, &fit_q, 8.8 * d, 600, if pal.shin && !pal.crystal { pal.accent } else { pal.fg }, bub.0 + bub.2 / 2.0, bub.1 + bub.3 / 2.0, 1, 0.92);
+                if pref.sched_quote {
+                    let bub: Rect = (hero_r.0 + 8.0 * d, hero_r.1 + hero_r.3 - 40.0 * d, hero_r.2 - 16.0 * d, 32.0 * d);
+                    let _ = self.rr(p, bub, 10.0 * d, pal.bubble_bg);
+                    let q = schedule::shin_quote(entries, view.is_today(today), current_lang);
+                    let fit_q = self.fit_text(q, 8.8 * d, 600, bub.2 - 12.0 * d);
+                    self.text_mid(p, &fit_q, 8.8 * d, 600, if pal.shin && !pal.crystal { pal.accent } else { pal.fg }, bub.0 + bub.2 / 2.0, bub.1 + bub.3 / 2.0, 1, 0.92);
+                }
 
                 let list_area: Rect = (162.0 * d, 34.0 * d, w - 174.0 * d, h - 46.0 * d);
                 let mut y = list_area.1;
@@ -1944,7 +2150,7 @@ impl Mgr {
     ) -> Option<Rect> {
         let d = self.dpi;
         let current_lang = lang();
-        let monday_first = current_lang != nacre_core::i18n::Lang::En;
+        let monday_first = sched_monday_first();
         let is_adding = view.adding.is_some();
         let mood = schedule::shin_mood(entries);
         let pad = 16.0 * d;
@@ -1985,18 +2191,30 @@ impl Mgr {
             title_right = tr.0 - 8.0 * d;
         }
 
+        let pref = prefs::get();
+        let custom_title = pref.sched_title.as_str();
         let avail_tw = (title_right - title_x).max(60.0 * d);
-        let (pri_txt, sec_txt) = match view.mode {
-            ViewMode::Day => (
-                format!("{} {}", view.selected.2, calendar::month_short(view.selected.1, current_lang)).to_uppercase(),
-                view.selected.0.to_string(),
-            ),
-            ViewMode::Week => (
-                format!("{}{}", prefs::tr("Pekan ke-"), schedule::iso_week_number(view.selected)),
-                format!("{} {}", calendar::month_short(view.selected.1, current_lang), view.selected.0),
-            ),
-            ViewMode::Month => (month_label(view.view_month).to_uppercase(), view.view_year.to_string()),
-            ViewMode::Year => (view.view_year.to_string(), String::new()),
+        let (pri_txt, sec_txt) = if !custom_title.is_empty() && view.mode != ViewMode::Year {
+            let sub = match view.mode {
+                ViewMode::Day => format!("{} {}", view.selected.2, calendar::month_short(view.selected.1, current_lang)),
+                ViewMode::Week => format!("{}{}", prefs::tr("Pekan ke-"), schedule::iso_week_number(view.selected)),
+                ViewMode::Month => format!("{} {}", calendar::month_short(view.view_month, current_lang), view.view_year),
+                ViewMode::Year => view.view_year.to_string(),
+            };
+            (custom_title.to_string(), sub)
+        } else {
+            match view.mode {
+                ViewMode::Day => (
+                    format!("{} {}", view.selected.2, calendar::month_short(view.selected.1, current_lang)).to_uppercase(),
+                    view.selected.0.to_string(),
+                ),
+                ViewMode::Week => (
+                    format!("{}{}", prefs::tr("Pekan ke-"), schedule::iso_week_number(view.selected)),
+                    format!("{} {}", calendar::month_short(view.selected.1, current_lang), view.selected.0),
+                ),
+                ViewMode::Month => (month_label(view.view_month).to_uppercase(), view.view_year.to_string()),
+                ViewMode::Year => (view.view_year.to_string(), String::new()),
+            }
         };
         let sec_w = if sec_txt.is_empty() { 0.0 } else { self.text_width(&sec_txt, 12.5 * d, 500) + 6.0 * d };
         let fit_pri = self.fit_text(&pri_txt, 13.5 * d, 700, (avail_tw - sec_w).max(40.0 * d));
@@ -2036,12 +2254,14 @@ impl Mgr {
                 let fit_sd = self.fit_text(&sub_date, 10.2 * d, 500, info_w);
                 self.text_mid(p, &fit_sd, 10.2 * d, 500, pal.fg, info_x, hero.1 + 33.0 * d, 0, 0.6);
 
-                // Speech bubble pill
-                let bub: Rect = (hero.0 + 12.0 * d, hero.1 + 45.0 * d, hero.2 - mascot_space - 14.0 * d, 21.0 * d);
-                let _ = self.rr(p, bub, 10.5 * d, pal.bubble_bg);
-                let quote = schedule::shin_quote(entries, view.is_today(today), current_lang);
-                let fit_q = self.fit_text(quote, 9.6 * d, 600, bub.2 - 16.0 * d);
-                self.text_mid(p, &fit_q, 9.6 * d, 600, if pal.shin && !pal.crystal { pal.accent } else { pal.fg }, bub.0 + 9.0 * d, bub.1 + bub.3 / 2.0, 0, 0.95);
+                // Speech bubble pill (optional)
+                if pref.sched_quote {
+                    let bub: Rect = (hero.0 + 12.0 * d, hero.1 + 45.0 * d, hero.2 - mascot_space - 14.0 * d, 21.0 * d);
+                    let _ = self.rr(p, bub, 10.5 * d, pal.bubble_bg);
+                    let quote = schedule::shin_quote(entries, view.is_today(today), current_lang);
+                    let fit_q = self.fit_text(quote, 9.6 * d, 600, bub.2 - 16.0 * d);
+                    self.text_mid(p, &fit_q, 9.6 * d, 600, if pal.shin && !pal.crystal { pal.accent } else { pal.fg }, bub.0 + 9.0 * d, bub.1 + bub.3 / 2.0, 0, 0.95);
+                }
 
                 if pal.shin {
                     self.shin(p, hero.0 + hero.2 - 34.0 * d, hero.1 + hero.3 / 2.0, 52.0 * d, mood, 1.0);
@@ -2732,7 +2952,7 @@ impl Mgr {
 
     fn tick(&mut self) {
         self.ticks = self.ticks.wrapping_add(1);
-        if self.ticks % 2 == 0 {
+        if self.ticks % 2 == 0 && self.list.iter().any(|w| w.kind == Kind::System) {
             if let (Some(prev), Some(now)) = (self.cpu_prev, sys::cpu_times()) {
                 self.cpu = widgets::cpu_percent(prev, now);
                 self.cpu_prev = Some(now);
@@ -2832,9 +3052,10 @@ impl Mgr {
                 let _ = k.RemoveAll();
             }
             let (w, h) = (r.2 as f32, r.3 as f32);
-            let _ = self.rr(&content, (0.0, 0.0, w, h), RADIUS * d, Color { A: 70, R: 255, G: 255, B: 255 });
+            let rad = self.drag.as_ref().and_then(|dg| self.list.get(dg.idx)).map(|w| card_radius_dp(w.kind)).unwrap_or(RADIUS) * d;
+            let _ = self.rr(&content, (0.0, 0.0, w, h), rad, Color { A: 70, R: 255, G: 255, B: 255 });
             let t = 2.0 * d;
-            let _ = self.rr(&content, (t, t, w - 2.0 * t, h - 2.0 * t), RADIUS * d - t, Color { A: 40, R: 120, G: 120, B: 128 });
+            let _ = self.rr(&content, (t, t, w - 2.0 * t, h - 2.0 * t), (rad - t).max(0.0), Color { A: 40, R: 120, G: 120, B: 128 });
         }
         let center = Vector3 { X: m as f32 + r.2 as f32 / 2.0, Y: m as f32 + r.3 as f32 / 2.0, Z: 0.0 };
         if self.slot_at.is_none() {
@@ -2852,8 +3073,10 @@ impl Mgr {
 
     fn hide_slot(&mut self) {
         self.slot_at = None;
-        if let Some(s) = &self.slot {
-            s.hide();
+        if let Some(s) = self.slot.take() {
+            unsafe {
+                let _ = DestroyWindow(s.hwnd);
+            }
         }
     }
 
@@ -2961,6 +3184,10 @@ impl Mgr {
                 let _ = DestroyWindow(w.popup.hwnd);
             }
             self.save();
+            self.cache.clear();
+            self.cache.shrink_to_fit();
+            Gfx::trim_shared();
+            nacre_platform::sys::trim_later(2000);
         }
     }
 
@@ -2985,17 +3212,19 @@ impl Mgr {
             self.menu = Menu::new(&self.comp, self.ctl, d, Tier::Full).ok();
         }
         let mut items = Vec::new();
-        if self.list.get(i).is_some_and(|w| w.kind.interactive()) {
-            let theme_lbl = match self.list[i].sched.as_ref().map(|s| s.theme) {
-                Some(WidgetTheme::ShinPink) => prefs::tr("Tema ABRA Standar"),
-                _ => prefs::tr("Tema Pink Shin"),
-            };
-            items.push(MItem::action(CMD_THEME, theme_lbl, true));
-            let not_today = self.list[i].sched.as_ref().is_some_and(|s| !s.is_today(today_date()));
-            if not_today {
-                items.push(MItem::action(CMD_TODAY, prefs::tr("Kembali ke hari ini"), true));
+        if let Some(w) = self.list.get(i) {
+            if w.kind.interactive() {
+                items.push(MItem::action(CMD_THEME, prefs::tr("Ganti tema jadwal"), true));
+                items.push(MItem::action(CMD_MASCOT, prefs::tr("Tampilkan/Sembunyikan Shin"), true));
+                items.push(MItem::action(CMD_CUSTOMIZE, prefs::tr("Kustomisasi jadwal\u{2026}"), true));
+                let not_today = w.sched.as_ref().is_some_and(|s| !s.is_today(today_date()));
+                if not_today {
+                    items.push(MItem::action(CMD_TODAY, prefs::tr("Kembali ke hari ini"), true));
+                }
+                items.push(MItem::action(CMD_OPEN_CAL, prefs::tr("Buka Kalender"), true));
+            } else if matches!(w.kind, Kind::Calendar | Kind::Month) {
+                items.push(MItem::action(CMD_CUSTOMIZE, prefs::tr("Kustomisasi jadwal\u{2026}"), true));
             }
-            items.push(MItem::action(CMD_OPEN_CAL, prefs::tr("Buka Kalender"), true));
         }
         items.push(MItem::action(CMD_EDIT, prefs::tr("Edit Widget\u{2026}"), true));
         items.push(MItem::action(CMD_REMOVE, prefs::tr("Hapus Widget"), true));
@@ -3081,7 +3310,9 @@ impl Mgr {
                 let _ = DestroyWindow(g.popup.hwnd);
             }
             self.cache.clear();
-            nacre_platform::sys::trim_later(5000);
+            self.cache.shrink_to_fit();
+            Gfx::trim_shared();
+            nacre_platform::sys::trim_later(3000);
         }
     }
 
@@ -3324,10 +3555,14 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 let Some(i) = mg.menu_for.take() else { return };
                 match id {
                     CMD_THEME => {
-                        if let Some(sv) = mg.list.get_mut(i).and_then(|w| w.sched.as_mut()) {
-                            sv.toggle_theme();
-                        }
-                        mg.paint(i);
+                        prefs::update(|s| s.sched_theme = s.sched_theme.next());
+                    }
+                    CMD_MASCOT => {
+                        prefs::update(|s| s.sched_mascot = !s.sched_mascot);
+                    }
+                    CMD_CUSTOMIZE => {
+                        let comp = mg.comp.clone();
+                        crate::settings_win::open_tab(&comp, 8);
                     }
                     CMD_TODAY => {
                         let today = today_date();

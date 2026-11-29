@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BOX, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
     D3D11_SDK_VERSION,
 };
-use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice};
+use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice, IDXGIDevice3};
 use windows::Win32::System::WinRT::Composition::{ICompositionDrawingSurfaceInterop, ICompositorInterop};
 use windows_core::{Interface, Result};
 
@@ -44,6 +44,26 @@ impl Gfx {
 
     pub fn shared_lost() -> bool {
         REPLACED.load(std::sync::atomic::Ordering::Relaxed) || SHARED.with(|c| c.borrow().as_ref().is_some_and(|g| g.lost()))
+    }
+
+    pub fn trim(&self) {
+        unsafe {
+            self.ctx.ClearState();
+            self.ctx.Flush();
+        }
+        if let Ok(d3) = self.device.cast::<IDXGIDevice3>() {
+            unsafe {
+                d3.Trim();
+            }
+        }
+    }
+
+    pub fn trim_shared() {
+        SHARED.with(|c| {
+            if let Some(g) = c.borrow().as_ref() {
+                g.trim();
+            }
+        });
     }
 
     pub fn new(comp: &Compositor) -> Result<Gfx> {

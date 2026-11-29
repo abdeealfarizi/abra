@@ -373,7 +373,9 @@ impl Cc {
                 let _ = DestroyWindow(h);
             }
             self.cache.clear();
-            nacre_platform::sys::trim_later(5000);
+            self.cache.shrink_to_fit();
+            nacre_ui::gfx::Gfx::trim_shared();
+            nacre_platform::sys::trim_later(3000);
         }
     }
 

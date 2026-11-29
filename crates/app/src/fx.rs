@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use windows::core::w;
 use windows::Foundation::TimeSpan;
 use windows::UI::Composition::{
-    AnimationDelayBehavior, CompositionDrawingSurface, CompositionEasingFunction, CompositionObject, CompositionStretch, Compositor, ContainerVisual, SpriteVisual,
+    AnimationDelayBehavior, CompositionBrush, CompositionDrawingSurface, CompositionEasingFunction, CompositionObject, CompositionStretch, Compositor, ContainerVisual, SpriteVisual,
 };
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -78,6 +78,7 @@ struct Fx {
     surface: Surface,
     screen: (i32, i32),
     snap: Option<Snap>,
+    snap_at: Option<std::time::Instant>,
     parked: Vec<Snap>,
     current: isize,
     sprite: Option<SpriteVisual>,
@@ -108,6 +109,34 @@ thread_local! {
 
 fn with_fx<R>(f: impl FnOnce(&mut Fx) -> R) -> Option<R> {
     FX.with(|c| c.try_borrow_mut().ok().and_then(|mut b| b.as_mut().map(f)))
+}
+
+pub fn compact_cache() {
+    with_fx(|fx| {
+        let fg = focus::foreground();
+        fx.parked.retain(|p| focus::is_alive(p.hwnd) && focus::is_minimized(p.hwnd));
+        if fx.parked.len() > 1 {
+            let keep = fx.parked.pop();
+            fx.parked.clear();
+            if let Some(k) = keep {
+                fx.parked.push(k);
+            }
+        }
+        if fx.seen.len() > 128 {
+            fx.seen.retain(|h| focus::is_alive(*h));
+            fx.seen.shrink_to_fit();
+        }
+        if fx.opened.len() > 128 {
+            fx.opened.retain(|h| focus::is_alive(*h));
+            fx.opened.shrink_to_fit();
+        }
+        if let Some(s) = &fx.snap {
+            if !focus::is_alive(s.hwnd) || (s.hwnd != fg && fx.pending_restore.is_none()) {
+                fx.snap = None;
+                fx.snap_at = None;
+            }
+        }
+    });
 }
 
 fn enabled() -> bool {
@@ -161,6 +190,7 @@ pub fn init(host: &Host) -> windows_core::Result<()> {
                 surface,
                 screen,
                 snap: None,
+                snap_at: None,
                 parked: Vec::new(),
                 current: 0,
                 sprite: None,
@@ -179,7 +209,7 @@ pub fn init(host: &Host) -> windows_core::Result<()> {
         tracker::install(noop);
         tracker::install_fx(hook);
         if enabled() {
-            SetTimer(Some(hwnd), T_REFRESH, 4000, None);
+            SetTimer(Some(hwnd), T_REFRESH, 15_000, None);
             let fg = focus::foreground();
             if eligible(fg) {
                 flag(fg);
@@ -485,10 +515,10 @@ impl Fx {
         }
         let w = GRect { x: win.0 as f32, y: win.1 as f32, w: win.2.max(1) as f32, h: win.3.max(1) as f32 };
         let ic = GRect { x: icon.0 as f32, y: icon.1 as f32, w: icon.2.max(1) as f32, h: icon.3.max(1) as f32 };
-        let n = ((w.h / 5.0) as usize).clamp(48, 120);
+        let n = ((w.h / 5.0) as usize).clamp(32, 64);
         let sh = w.h / n as f32;
         let ms = if reverse { Kind::Restore.ms() } else { Kind::Minimize.ms() };
-        let samples = ((ms / 12) as usize).clamp(24, 48);
+        let samples = ((ms / 12) as usize).clamp(16, 28);
         let root = self.comp.CreateContainerVisual()?;
         self.surface.root.Children()?.InsertAtTop(&root)?;
         let (dur, delay) = (span(ms), span(START_DELAY));
@@ -586,7 +616,7 @@ impl Fx {
             }
             return;
         }
-        let shot = snapshot::capture(h, 1).filter(|s| !crate::stage::blank(&s.bmp));
+        let shot = snapshot::capture(h, 2).filter(|s| !crate::stage::blank(&s.bmp));
         match shot {
             Some(shot) => {
                 unsafe {
@@ -599,6 +629,7 @@ impl Fx {
                         }
                         self.play(surface.clone(), target, target, Kind::Open);
                         self.snap = Some(Snap { hwnd: h, rect: target, surface });
+                        self.snap_at = Some(std::time::Instant::now());
                         unsafe {
                             SetTimer(Some(self.hwnd), T_OPEN_END, START_DELAY + Kind::Open.ms() - 16, None);
                         }
@@ -621,17 +652,29 @@ impl Fx {
         }
     }
 
-    fn capture_current(&mut self) {
+    fn capture_current(&mut self, force: bool) {
         let h = self.current;
         if h == 0 || !enabled() || !eligible(h) || focus::is_minimized(h) || park::is_parked(h) {
+            if self.snap.as_ref().is_some_and(|s| s.hwnd == h) {
+                self.snap = None;
+                self.snap_at = None;
+            }
             return;
         }
+        if !force {
+            if let (Some(s), Some(at)) = (&self.snap, self.snap_at) {
+                if s.hwnd == h && at.elapsed().as_secs() < 14 && snapshot::frame_rect(h) == Some(s.rect) {
+                    return;
+                }
+            }
+        }
         let t0 = std::time::Instant::now();
-        let Some(shot) = snapshot::capture(h, 1) else { return };
+        let Some(shot) = snapshot::capture(h, 2) else { return };
         let t_cap = t0.elapsed();
         if let Ok(surface) = self.gfx.surface_from_bgra(shot.bmp.w, shot.bmp.h, &shot.bmp.bgra) {
             log::line("fx", &format!("tangkap hwnd={h} {}x{} (px {}x{}) ambil={}ms unggah={}ms", shot.rect.2, shot.rect.3, shot.bmp.w, shot.bmp.h, t_cap.as_millis(), (t0.elapsed() - t_cap).as_millis()));
             self.snap = Some(Snap { hwnd: h, rect: shot.rect, surface });
+            self.snap_at = Some(std::time::Instant::now());
         }
     }
 
@@ -667,9 +710,9 @@ impl Fx {
                         let icon = self.icon_rect(h);
                         let keep = s.clone();
                         self.play(surface, rect, icon, Kind::Minimize);
-                        self.parked.retain(|p| p.hwnd != h);
+                        self.parked.retain(|p| p.hwnd != h && focus::is_alive(p.hwnd) && focus::is_minimized(p.hwnd));
                         self.parked.push(keep);
-                        if self.parked.len() > 2 {
+                        if self.parked.len() > 1 {
                             self.parked.remove(0);
                         }
                     }
@@ -687,6 +730,7 @@ impl Fx {
                         let (surface, rect) = (s.surface.clone(), s.rect);
                         self.play(surface, rect, rect, Kind::Close);
                         self.snap = None;
+                        self.snap_at = None;
                         if self.current == h {
                             self.current = 0;
                         }
@@ -699,10 +743,12 @@ impl Fx {
 
     fn hide_shadow(&mut self) {
         self.shadow_target = 0;
+        self.shadow_key = (0, 0, 0);
         unsafe {
             let _ = KillTimer(Some(self.hwnd), T_SHADOW_WATCH);
         }
         if let Some(s) = &self.shadow {
+            let _ = s.sprite.SetBrush(None::<&CompositionBrush>);
             unsafe {
                 let _ = ShowWindow(s.hwnd, SW_HIDE);
             }
@@ -848,6 +894,8 @@ impl Fx {
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
+        Gfx::trim_shared();
+        sys::trim_later(1500);
     }
 
     fn apply_prefs(&mut self) {
@@ -859,7 +907,7 @@ impl Fx {
         }
         unsafe {
             if enabled() {
-                SetTimer(Some(self.hwnd), T_REFRESH, 4000, None);
+                SetTimer(Some(self.hwnd), T_REFRESH, 15_000, None);
                 if self.current == 0 {
                     let fg = focus::foreground();
                     if eligible(fg) {
@@ -872,6 +920,8 @@ impl Fx {
                 let _ = KillTimer(Some(self.hwnd), T_REFRESH);
                 self.end_open();
                 self.snap = None;
+                self.snap_at = None;
+                self.parked.clear();
                 self.hide_overlay();
                 restore_all();
             }
@@ -908,7 +958,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 T_SHADOW_WATCH => fx.watch_shadow(),
                 T_OPEN_POLL => fx.poll_open(),
                 T_OPEN_END => fx.end_open(),
-                T_CAPTURE | T_REFRESH => fx.capture_current(),
+                T_CAPTURE => fx.capture_current(true),
+                T_REFRESH => fx.capture_current(false),
                 T_HIDE => {
                     fx.hide_overlay();
                     fx.pending_restore = None;

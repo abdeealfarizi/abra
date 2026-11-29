@@ -115,4 +115,16 @@ impl Tooltip {
             self.popup.hide();
         }
     }
+
+    pub fn is_visible(&self) -> bool {
+        self.popup.is_visible()
+    }
+
+    pub fn clear_cache(&mut self) {
+        if !self.cache.is_empty() {
+            self.cache.clear();
+            self.cache.shrink_to_fit();
+            self.shown = None;
+        }
+    }
 }

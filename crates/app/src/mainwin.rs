@@ -52,6 +52,17 @@ const TRAY_TRIES: u32 = 30;
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static MAIN: AtomicIsize = AtomicIsize::new(0);
 static TRAY_LEFT: AtomicU32 = AtomicU32::new(TRAY_TRIES);
+static TRIM_TICKS: AtomicU32 = AtomicU32::new(0);
+
+pub fn compact_all_caches() {
+    crate::widgets::compact_cache();
+    crate::dock::compact_cache();
+    crate::menubar::compact_cache();
+    crate::notch::compact_cache();
+    crate::fx::compact_cache();
+    nacre_ui::gfx::Gfx::trim_shared();
+    nacre_platform::sys::trim_memory();
+}
 
 thread_local! {
     static COMP: std::cell::RefCell<Option<windows::UI::Composition::Compositor>> = const { std::cell::RefCell::new(None) };
@@ -308,6 +319,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     let _ = std::fs::write(&mark, now.to_string());
                     nacre_platform::log::line("gpu", "perangkat grafis hilang atau diganti, ABRA dibuka ulang");
                     relaunch();
+                }
+            } else {
+                let tick = TRIM_TICKS.fetch_add(1, Ordering::Relaxed) + 1;
+                if tick == 1 || tick % 4 == 0 {
+                    compact_all_caches();
                 }
             }
             LRESULT(0)

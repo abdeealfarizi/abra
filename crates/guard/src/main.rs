@@ -13,6 +13,7 @@ fn main() {
 
     nacre_platform::log::init(marker.with_file_name("abra-guard.log"));
     nacre_platform::log::line("guard", &format!("menunggu pid {pid}"));
+    nacre_platform::sys::trim_memory();
 
     if wait_for_exit(pid) == WaitOutcome::Unknown {
         nacre_platform::log::line("guard", "tidak bisa memastikan proses induk; keluar tanpa tindakan");

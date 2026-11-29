@@ -115,6 +115,15 @@ pub fn refresh_radios() {
     });
 }
 
+pub fn compact_cache() {
+    with_bar(|b| {
+        if b.open.is_none() && !b.cache.is_empty() {
+            b.cache.clear();
+            b.cache.shrink_to_fit();
+        }
+    });
+}
+
 fn current_lang() -> nacre_core::i18n::Lang {
     prefs::get().lang
 }
@@ -765,8 +774,9 @@ impl Bar {
                 let Some(bmp) = render(text, &style, tw, th) else { return };
                 let data = recolor(&bmp, rgb);
                 let Ok(s) = self.gfx.surface_from_bgra(bmp.w, bmp.h, &data) else { return };
-                if self.cache.len() > 120 {
+                if self.cache.len() > 72 {
                     self.cache.clear();
+                    self.cache.shrink_to_fit();
                 }
                 let v = (s, tw, th);
                 self.cache.insert(key, v.clone());

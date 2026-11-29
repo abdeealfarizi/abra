@@ -232,6 +232,40 @@ pub fn tasks_changed() {
     }
 }
 
+pub fn compact_cache() {
+    let h = NOTCH_HWND.load(Ordering::Relaxed);
+    if h == 0 {
+        return;
+    }
+    with(HWND(h as *mut _), |n| {
+        if n.mode == Mode::Rest {
+            n.paint.clear_cache();
+            if let Some(sh) = n.shadow.as_mut() {
+                sh.clear_cache();
+            }
+        }
+        if !n.has_media && n.art.is_some() {
+            n.art = None;
+        }
+        if n.app_icons.len() > 8 {
+            let cur = n.media_app.clone();
+            n.app_icons.retain(|k, _| *k == cur);
+            n.app_icons.shrink_to_fit();
+        }
+        if n.dl_icons.len() > 8 {
+            let a = n.dl.as_ref().map(|d| d.app.clone());
+            let b = n.dl_done.as_ref().map(|d| d.app.clone());
+            n.dl_icons.retain(|k, _| a.as_deref() == Some(k.as_str()) || b.as_deref() == Some(k.as_str()));
+            n.dl_icons.shrink_to_fit();
+        }
+        if n.shelf_icons.len() > 16 {
+            let live: std::collections::HashSet<String> = n.shelf.items().iter().map(|i| i.path.clone()).collect();
+            n.shelf_icons.retain(|k, _| live.contains(k));
+            n.shelf_icons.shrink_to_fit();
+        }
+    });
+}
+
 fn on_windows_changed() {
     let h = NOTCH_HWND.load(Ordering::Relaxed);
     if h != 0 {
