@@ -57,6 +57,8 @@ struct Args {
     glass: Option<Tier>,
     exit_after: Option<u32>,
     after: Option<u32>,
+    toggle: bool,
+    quit: bool,
 }
 
 fn flag_value(v: &[String], name: &str) -> Option<String> {
@@ -87,6 +89,8 @@ fn parse_args() -> Args {
         }),
         exit_after: v.iter().position(|a| a == "--exit-after").and_then(|i| v.get(i + 1)).and_then(|s| s.parse().ok()),
         after: flag_value(&v, "--after").and_then(|s| s.parse().ok()),
+        toggle: v.iter().any(|a| a == "--toggle"),
+        quit: v.iter().any(|a| a == "--quit"),
     }
 }
 
@@ -130,11 +134,18 @@ fn main() {
         log::line("start", &format!("menunggu proses {pid} selesai: {} ms", waited * 100));
     }
 
+    let mode = if args.quit {
+        single_instance::Mode::Quit
+    } else if args.toggle {
+        single_instance::Mode::Toggle
+    } else {
+        single_instance::Mode::Normal
+    };
     let mut tries = if args.after.is_some() { 25 } else { 1 };
-    let (mutex, event) = loop {
+    let (mutex, wake_event, quit_event) = loop {
         tries -= 1;
-        match single_instance::acquire() {
-            single_instance::Role::Primary(m, e) => break (m, e),
+        match single_instance::acquire(mode) {
+            single_instance::Role::Primary(m, w, q) => break (m, w, q),
             single_instance::Role::Secondary if tries > 0 => std::thread::sleep(std::time::Duration::from_millis(200)),
             single_instance::Role::Secondary => return,
         }
@@ -171,7 +182,7 @@ fn main() {
     let Ok(main_hwnd) = mainwin::create() else { return };
     mainwin::set_compositor(&host.compositor);
     mainwin::watch_displays(main_hwnd);
-    single_instance::listen(event, main_hwnd);
+    single_instance::listen(wake_event, quit_event, main_hwnd);
     mainwin::add_tray(main_hwnd);
     if let Some(s) = args.exit_after {
         mainwin::set_exit_timer(main_hwnd, s);

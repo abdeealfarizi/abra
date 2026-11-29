@@ -185,6 +185,9 @@ pub fn relaunch() {
             it.next();
             continue;
         }
+        if a == "--toggle" || a == "--quit" {
+            continue;
+        }
         args.push(a);
     }
     args.push("--after".into());

@@ -36,6 +36,7 @@ CloseApplications=no
 [Tasks]
 Name: "autostart"; Description: "Launch ABRA when I sign in to Windows"; Flags: unchecked
 Name: "startmenu"; Description: "Create a Start menu shortcut"
+Name: "desktopicon"; Description: "Create a Desktop shortcut (click to toggle ABRA <-> Windows)"; Flags: unchecked
 
 [Files]
 Source: "{#SourceDir}\abra.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -46,7 +47,8 @@ Source: "..\LICENSE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\PANDUAN.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: startmenu
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; Parameters: "--toggle"; Comment: "Toggle ABRA <-> Windows"; Tasks: startmenu
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Parameters: "--toggle"; Comment: "Toggle ABRA <-> Windows"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "ABRA"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue; Tasks: autostart

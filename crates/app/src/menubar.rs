@@ -1266,6 +1266,7 @@ impl Bar {
                 a(822, prefs::tr("Keyboard sentuh")),
                 Item::separator(),
                 a(823, prefs::tr("Pengaturan baki sistem…")),
+                a(824, prefs::tr("Kembali ke Windows")).with_accel("Ctrl+Alt+Shift+W"),
             ],
             LOGO => vec![
                 a(100, &prefs::tr("Tentang PC Ini")),
@@ -1274,6 +1275,7 @@ impl Bar {
                 a(102, &prefs::tr("Toko Microsoft…")),
                 Item::separator(),
                 a(103, &prefs::tr("Pengaturan ABRA…")),
+                a(115, &prefs::tr("Kembali ke Windows")).with_accel("Ctrl+Alt+Shift+W"),
                 a(105, &prefs::tr("Apps")).with_accel("Ctrl+Shift+Space"),
                 a(106, &prefs::tr("Overview")).with_accel("Ctrl+↑"),
                 a(104, &prefs::tr("Paksa Keluar…")),
@@ -1397,6 +1399,9 @@ impl Bar {
             112 => confirm_power("Matikan komputer sekarang?", "shutdown.exe", "/s /t 0"),
             113 => launch::run("rundll32.exe", "user32.dll,LockWorkStation"),
             114 => confirm_power("Keluar dari akun sekarang?", "shutdown.exe", "/l"),
+            115 | 824 => {
+                crate::mainwin::request_quit();
+            }
             800 | 801 => {
                 if let Some(rd) = &self.radios {
                     let (k, cur) = if cmd == 800 { (nacre_platform::radio::Kind::Wifi, self.wifi) } else { (nacre_platform::radio::Kind::Bluetooth, self.bt) };

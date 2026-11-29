@@ -14,6 +14,7 @@ const ID_PREV: i32 = 0xAB21;
 const ID_HIDE: i32 = 0xAB22;
 const ID_MIN: i32 = 0xAB23;
 const ID_QUIT: i32 = 0xAB24;
+const ID_WIN_EXIT: i32 = 0xAB25;
 
 static CTL: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 static REGISTERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -112,6 +113,7 @@ pub fn init() -> windows_core::Result<()> {
         let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("abra-mackeys"), WS_POPUP, 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(hi), None)?;
         CTL.store(hwnd.0 as isize, std::sync::atomic::Ordering::Relaxed);
         prefs::listen(hwnd);
+        let _ = RegisterHotKey(Some(hwnd), ID_WIN_EXIT, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 0x57);
         register(hwnd);
     }
     Ok(())
@@ -119,10 +121,13 @@ pub fn init() -> windows_core::Result<()> {
 
 pub fn shutdown() {
     let h = CTL.load(std::sync::atomic::Ordering::Relaxed);
-    if h != 0 && REGISTERED.load(std::sync::atomic::Ordering::Relaxed) {
+    if h != 0 {
         unsafe {
-            for id in [ID_NEXT, ID_PREV, ID_HIDE, ID_MIN, ID_QUIT] {
-                let _ = UnregisterHotKey(Some(HWND(h as *mut _)), id);
+            let _ = UnregisterHotKey(Some(HWND(h as *mut _)), ID_WIN_EXIT);
+            if REGISTERED.load(std::sync::atomic::Ordering::Relaxed) {
+                for id in [ID_NEXT, ID_PREV, ID_HIDE, ID_MIN, ID_QUIT] {
+                    let _ = UnregisterHotKey(Some(HWND(h as *mut _)), id);
+                }
             }
         }
     }
@@ -137,6 +142,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 ID_HIDE => hide_foreground_app(),
                 ID_MIN => minimize_foreground(),
                 ID_QUIT => quit_foreground_app(),
+                ID_WIN_EXIT => {
+                    crate::mainwin::request_quit();
+                }
                 _ => {}
             }
             LRESULT(0)

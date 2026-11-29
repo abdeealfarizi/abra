@@ -56,7 +56,7 @@ pub fn for_command(id: usize) -> Option<Sym> {
         101 | 103 | 810 | 811 | 823 => Some(Sym::Gear),
         102 => Some(Sym::Bag),
         105 | 809 => Some(Sym::Grid),
-        106 | 808 => Some(Sym::Windows),
+        106 | 808 | 115 | 824 => Some(Sym::Windows),
         104 => Some(Sym::XCircle),
         110 => Some(Sym::Moon),
         111 => Some(Sym::Restart),

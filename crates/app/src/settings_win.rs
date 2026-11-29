@@ -166,6 +166,7 @@ enum Action {
     SchedWeekStart(u8),
     SchedShowTasks,
     SchedShowEvents,
+    QuitAbra,
 }
 
 struct Region {
@@ -949,6 +950,7 @@ impl Win {
                         RowDef::Toggle(prefs::tr("Sembunyikan ikon desktop saat ABRA berjalan"), s.hide_desktop_icons, Action::HideIcons),
                         RowDef::Toggle(prefs::tr("Selalu di atas jendela layar penuh"), s.above_fullscreen, Action::AboveFull),
                         RowDef::Toggle(prefs::tr("Pintasan cepat (Alt+` ganti jendela app)"), s.mac_shortcuts, Action::MacKeys),
+                        RowDef::Pick(prefs::tr("Beralih ke antarmuka Windows (Keluar ABRA)"), prefs::tr("Kembali ke Windows").to_string(), Action::QuitAbra),
                     ],
                 ),
                 (
@@ -1883,6 +1885,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::SchedWeekStart(v)) => prefs::update(|s| s.sched_week_start = v),
                 Some(Action::SchedShowTasks) => prefs::update(|s| s.sched_show_tasks = !s.sched_show_tasks),
                 Some(Action::SchedShowEvents) => prefs::update(|s| s.sched_show_events = !s.sched_show_events),
+                Some(Action::QuitAbra) => {
+                    crate::mainwin::request_quit();
+                }
                 Some(Action::BatteryPct(v)) => prefs::update(|s| s.battery_pct = v),
                 Some(Action::WidgetGallery) => crate::widgets::open_gallery(),
                 Some(Action::NotchShape(b)) => prefs::update(|s| s.notch_island = b),

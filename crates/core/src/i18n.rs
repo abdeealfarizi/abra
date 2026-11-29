@@ -586,6 +586,8 @@ const EN: &[(&str, &str)] = &[
     ("Ganti bahasa ketik", "Switch input language"),
     ("Keyboard sentuh", "Touch keyboard"),
     ("Pengaturan baki sistem…", "System tray settings…"),
+    ("Kembali ke Windows", "Switch to Windows"),
+    ("Beralih ke antarmuka Windows (Keluar ABRA)", "Switch back to Windows (Quit ABRA)"),
 ];
 
 const ES: &[(&str, &str)] = &[
@@ -1145,6 +1147,8 @@ const ES: &[(&str, &str)] = &[
 ("Ganti bahasa ketik", "Cambiar idioma de entrada"),
 ("Keyboard sentuh", "Teclado táctil"),
 ("Pengaturan baki sistem…", "Ajustes de la bandeja…"),
+("Kembali ke Windows", "Volver a Windows"),
+("Beralih ke antarmuka Windows (Keluar ABRA)", "Volver a Windows (Salir de ABRA)"),
 ];
 
 const APP_MENU_ES: &[(&str, &str)] = &[
@@ -1788,6 +1792,8 @@ const VI: &[(&str, &str)] = &[
     ("Ganti bahasa ketik", "Đổi ngôn ngữ gõ"),
     ("Keyboard sentuh", "Bàn phím cảm ứng"),
     ("Pengaturan baki sistem…", "Cài đặt khay hệ thống…"),
+    ("Kembali ke Windows", "Về giao diện Windows"),
+    ("Beralih ke antarmuka Windows (Keluar ABRA)", "Chuyển về Windows (Thoát ABRA)"),
 ];
 
 const APP_MENU_VI: &[(&str, &str)] = &[
