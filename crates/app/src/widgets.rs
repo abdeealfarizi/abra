@@ -1,9 +1,13 @@
+mod views;
+
 use crate::dock::menu::{Item as MItem, Menu, MENU_CLOSE, MENU_PICK};
 use crate::popup::Popup;
 use crate::{motion, paths, prefs};
+use nacre_core::desk_data::{HabitStore, StickyStore};
 use nacre_core::island::calendar;
 use nacre_core::schedule::{self, CalItem, Entry, EntryKind, LiveStatus, ScheduleView, ViewMode, WidgetTheme};
 use nacre_core::symbols::{self, Sym};
+use nacre_core::timetable::{RepeatMode, Timetable};
 use nacre_core::widgets::{self, Category, Kind, Placed};
 use nacre_platform::agenda::{self, MonthAgenda, MonthMap};
 use nacre_platform::text::{measure, render, render_face, Style, ICON_FACE};
@@ -39,6 +43,9 @@ const CMD_TODAY: usize = 3;
 const CMD_OPEN_CAL: usize = 4;
 const CMD_THEME: usize = 5;
 const CMD_CUSTOMIZE: usize = 6;
+const CMD_FRAME: usize = 7;
+const CMD_RESET_STYLE: usize = 8;
+const CMD_QUICK_ADD: usize = 9;
 const CACHE_CAP: usize = 200;
 const MARGIN: f32 = 26.0;
 const RADIUS: f32 = 32.0;
@@ -68,8 +75,16 @@ enum HitAction {
     StartAdd,
     CancelAdd,
     AddField,
+    CommitAdd,
     ScrollUp,
     ScrollDown,
+    PickColor(u8),
+    CycleRepeat,
+    CycleBlockColor(u32),
+    DeleteBlock(u32),
+    ToggleHabitDay(u32, i64),
+    CycleHabitColor(u32),
+    DeleteHabit(u32),
 }
 
 #[derive(Clone)]
@@ -81,8 +96,12 @@ struct HitRegion {
 struct SchedPalette {
     fg: [u8; 3],
     crystal: bool,
+    clear: bool,
+    dark: bool,
     accent: [u8; 3],
     today_rgb: [u8; 3],
+    pin_rgb: [u8; 3],
+    border: Option<Color>,
     event_colors: [[u8; 3]; 4],
     divider: Color,
     row_bg: Color,
@@ -100,137 +119,196 @@ struct SchedPalette {
 }
 
 impl SchedPalette {
-    fn for_theme(theme: WidgetTheme, fg: [u8; 3]) -> Self {
+    fn for_theme(theme: WidgetTheme, frame: u8, fg: [u8; 3]) -> Self {
         let s = prefs::get();
-        let crystal = style() == 1;
-        let dark = !crystal && fg[0] > 128;
+        let crystal = frame == 1;
+        let clear = frame == 3;
+        let translucent = crystal || clear;
+        let dark = !translucent && (theme == WidgetTheme::Night || (theme == WidgetTheme::Classic && fg[0] > 128));
         let mut p = match theme {
-            WidgetTheme::Ocean | WidgetTheme::Matcha | WidgetTheme::Lavender | WidgetTheme::Sunset => {
-                let (fg_light, fg_dark, ac_light, ac_dark, hi_rgb, tint, evs): ([u8; 3], [u8; 3], [u8; 3], [u8; 3], [u8; 3], [u8; 3], [[u8; 3]; 4]) = match theme {
-                    WidgetTheme::Ocean => ([16, 42, 68], [234, 246, 255], [10, 132, 255], [56, 189, 248], [2, 132, 199], [56, 189, 248], [[10, 132, 255], [14, 165, 233], [99, 102, 241], [16, 185, 129]]),
-                    WidgetTheme::Matcha => ([22, 50, 34], [236, 252, 241], [22, 163, 74], [52, 211, 153], [16, 185, 129], [52, 211, 153], [[22, 163, 74], [245, 158, 11], [14, 165, 233], [139, 92, 246]]),
-                    WidgetTheme::Lavender => ([46, 26, 74], [245, 240, 255], [139, 92, 246], [192, 132, 252], [168, 85, 247], [192, 132, 252], [[139, 92, 246], [236, 72, 153], [59, 130, 246], [16, 185, 129]]),
-                    _ => ([64, 30, 16], [255, 244, 236], [234, 88, 12], [251, 146, 60], [249, 115, 22], [251, 146, 60], [[249, 115, 22], [244, 63, 94], [168, 85, 247], [20, 184, 166]]),
+            WidgetTheme::Blush | WidgetTheme::Butter | WidgetTheme::Matcha | WidgetTheme::Ocean | WidgetTheme::Lavender | WidgetTheme::Sunset => {
+                let (fg_light, ac_light, ac_dark, hi_rgb, tint, bdr, evs): (
+                    [u8; 3],
+                    [u8; 3],
+                    [u8; 3],
+                    [u8; 3],
+                    [u8; 3],
+                    [u8; 3],
+                    [[u8; 3]; 4],
+                ) = match theme {
+                    WidgetTheme::Blush => (
+                        [84, 34, 56],
+                        [227, 94, 144],
+                        [249, 132, 178],
+                        [232, 74, 130],
+                        [248, 168, 198],
+                        [244, 194, 214],
+                        [[225, 29, 98], [244, 140, 182], [167, 139, 250], [88, 184, 255]],
+                    ),
+                    WidgetTheme::Butter => (
+                        [82, 62, 18],
+                        [208, 138, 16],
+                        [252, 211, 77],
+                        [217, 119, 6],
+                        [252, 224, 132],
+                        [242, 216, 134],
+                        [[217, 119, 6], [236, 72, 153], [59, 130, 246], [34, 197, 94]],
+                    ),
+                    WidgetTheme::Matcha => (
+                        [24, 62, 40],
+                        [34, 156, 92],
+                        [74, 222, 128],
+                        [22, 163, 74],
+                        [134, 224, 168],
+                        [180, 228, 194],
+                        [[22, 163, 74], [245, 158, 11], [14, 165, 233], [139, 92, 246]],
+                    ),
+                    WidgetTheme::Ocean => (
+                        [20, 52, 86],
+                        [34, 126, 228],
+                        [96, 196, 255],
+                        [14, 132, 240],
+                        [124, 198, 255],
+                        [180, 216, 248],
+                        [[10, 132, 255], [14, 165, 233], [99, 102, 241], [16, 185, 129]],
+                    ),
+                    WidgetTheme::Lavender => (
+                        [54, 30, 88],
+                        [139, 92, 246],
+                        [196, 152, 255],
+                        [147, 74, 242],
+                        [194, 156, 255],
+                        [214, 194, 250],
+                        [[139, 92, 246], [236, 72, 153], [59, 130, 246], [16, 185, 129]],
+                    ),
+                    _ => (
+                        [86, 40, 20],
+                        [230, 98, 38],
+                        [253, 164, 108],
+                        [234, 88, 12],
+                        [255, 180, 132],
+                        [248, 206, 178],
+                        [[249, 115, 22], [244, 63, 94], [168, 85, 247], [20, 184, 166]],
+                    ),
                 };
-                if crystal {
+                if translucent {
                     Self {
                         fg: [255, 255, 255],
-                        crystal: true,
+                        crystal,
+                        clear,
+                        dark: true,
                         accent: ac_dark,
                         today_rgb: hi_rgb,
+                        pin_rgb: ac_dark,
+                        border: Some(Color { A: 72, R: tint[0], G: tint[1], B: tint[2] }),
                         event_colors: evs,
-                        divider: Color { A: 62, R: 255, G: 255, B: 255 },
-                        row_bg: Color { A: 38, R: tint[0], G: tint[1], B: tint[2] },
+                        divider: Color { A: 58, R: 255, G: 255, B: 255 },
+                        row_bg: Color { A: if clear { 28 } else { 38 }, R: tint[0], G: tint[1], B: tint[2] },
                         row_hover: Color { A: 68, R: tint[0], G: tint[1], B: tint[2] },
                         row_live: Color { A: 72, R: hi_rgb[0], G: hi_rgb[1], B: hi_rgb[2] },
-                        btn_bg: Color { A: 38, R: 255, G: 255, B: 255 },
-                        btn_hover: Color { A: 72, R: 255, G: 255, B: 255 },
-                        today_soft: Color { A: 82, R: hi_rgb[0], G: hi_rgb[1], B: hi_rgb[2] },
-                        input_bg: Color { A: 84, R: 20, G: 24, B: 34 },
-                        ring_idle: Color { A: 162, R: 255, G: 255, B: 255 },
+                        btn_bg: Color { A: 40, R: 255, G: 255, B: 255 },
+                        btn_hover: Color { A: 76, R: 255, G: 255, B: 255 },
+                        today_soft: Color { A: 86, R: hi_rgb[0], G: hi_rgb[1], B: hi_rgb[2] },
+                        input_bg: Color { A: 112, R: 20, G: 22, B: 30 },
+                        ring_idle: Color { A: 168, R: 255, G: 255, B: 255 },
                         seg_track: Color { A: 42, R: 255, G: 255, B: 255 },
                         seg_active: Color { A: 235, R: hi_rgb[0], G: hi_rgb[1], B: hi_rgb[2] },
-                        hero_bg: Color { A: 48, R: tint[0], G: tint[1], B: tint[2] },
-                        bubble_bg: Color { A: 58, R: 255, G: 255, B: 255 },
-                    }
-                } else if dark {
-                    Self {
-                        fg: fg_dark,
-                        crystal: false,
-                        accent: ac_dark,
-                        today_rgb: ac_dark,
-                        event_colors: evs,
-                        divider: Color { A: 38, R: tint[0], G: tint[1], B: tint[2] },
-                        row_bg: Color { A: 24, R: tint[0], G: tint[1], B: tint[2] },
-                        row_hover: Color { A: 46, R: tint[0], G: tint[1], B: tint[2] },
-                        row_live: Color { A: 50, R: ac_dark[0], G: ac_dark[1], B: ac_dark[2] },
-                        btn_bg: Color { A: 26, R: tint[0], G: tint[1], B: tint[2] },
-                        btn_hover: Color { A: 52, R: tint[0], G: tint[1], B: tint[2] },
-                        today_soft: Color { A: 60, R: ac_dark[0], G: ac_dark[1], B: ac_dark[2] },
-                        input_bg: Color { A: 248, R: 24, G: 28, B: 36 },
-                        ring_idle: Color { A: 125, R: tint[0], G: tint[1], B: tint[2] },
-                        seg_track: Color { A: 26, R: tint[0], G: tint[1], B: tint[2] },
-                        seg_active: Color { A: 240, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
-                        hero_bg: Color { A: 34, R: tint[0], G: tint[1], B: tint[2] },
-                        bubble_bg: Color { A: 42, R: tint[0], G: tint[1], B: tint[2] },
+                        hero_bg: Color { A: 46, R: tint[0], G: tint[1], B: tint[2] },
+                        bubble_bg: Color { A: 64, R: 255, G: 255, B: 255 },
                     }
                 } else {
                     Self {
                         fg: fg_light,
                         crystal: false,
+                        clear: false,
+                        dark: false,
                         accent: ac_light,
                         today_rgb: hi_rgb,
+                        pin_rgb: ac_light,
+                        border: Some(Color { A: 210, R: bdr[0], G: bdr[1], B: bdr[2] }),
                         event_colors: evs,
-                        divider: Color { A: 34, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
-                        row_bg: Color { A: 18, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
-                        row_hover: Color { A: 36, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
-                        row_live: Color { A: 32, R: hi_rgb[0], G: hi_rgb[1], B: hi_rgb[2] },
-                        btn_bg: Color { A: 22, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
-                        btn_hover: Color { A: 44, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
-                        today_soft: Color { A: 34, R: hi_rgb[0], G: hi_rgb[1], B: hi_rgb[2] },
-                        input_bg: Color { A: 255, R: 255, G: 255, B: 255 },
-                        ring_idle: Color { A: 105, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
-                        seg_track: Color { A: 24, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        divider: Color { A: 44, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        row_bg: Color { A: 22, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        row_hover: Color { A: 42, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        row_live: Color { A: 36, R: hi_rgb[0], G: hi_rgb[1], B: hi_rgb[2] },
+                        btn_bg: Color { A: 26, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        btn_hover: Color { A: 50, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        today_soft: Color { A: 42, R: hi_rgb[0], G: hi_rgb[1], B: hi_rgb[2] },
+                        input_bg: Color { A: 248, R: 255, G: 255, B: 255 },
+                        ring_idle: Color { A: 118, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        seg_track: Color { A: 28, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
                         seg_active: Color { A: 245, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
-                        hero_bg: Color { A: 26, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
-                        bubble_bg: Color { A: 238, R: 255, G: 255, B: 255 },
+                        hero_bg: Color { A: 30, R: ac_light[0], G: ac_light[1], B: ac_light[2] },
+                        bubble_bg: Color { A: 242, R: 255, G: 255, B: 255 },
                     }
                 }
             }
-            WidgetTheme::Classic => {
+            WidgetTheme::Night | WidgetTheme::Classic => {
                 let accent = prefs::accent();
-                if crystal {
+                if translucent {
                     Self {
-                        fg,
-                        crystal: true,
+                        fg: [255, 255, 255],
+                        crystal,
+                        clear,
+                        dark: true,
                         accent,
-                        today_rgb: RED,
+                        today_rgb: ORANGE,
+                        pin_rgb: accent,
+                        border: if crystal { Some(Color { A: 46, R: 255, G: 255, B: 255 }) } else { None },
                         event_colors: EVENT_COLORS,
-                        divider: Color { A: 48, R: 255, G: 255, B: 255 },
-                        row_bg: Color { A: 34, R: 255, G: 255, B: 255 },
+                        divider: Color { A: 52, R: 255, G: 255, B: 255 },
+                        row_bg: Color { A: if clear { 24 } else { 34 }, R: 255, G: 255, B: 255 },
                         row_hover: Color { A: 58, R: 255, G: 255, B: 255 },
                         row_live: Color { A: 58, R: RED[0], G: RED[1], B: RED[2] },
-                        btn_bg: Color { A: 30, R: 255, G: 255, B: 255 },
-                        btn_hover: Color { A: 64, R: 255, G: 255, B: 255 },
-                        today_soft: Color { A: 64, R: RED[0], G: RED[1], B: RED[2] },
-                        input_bg: Color { A: 44, R: 18, G: 18, B: 24 },
-                        ring_idle: Color { A: 140, R: 255, G: 255, B: 255 },
-                        seg_track: Color { A: 34, R: 255, G: 255, B: 255 },
+                        btn_bg: Color { A: 36, R: 255, G: 255, B: 255 },
+                        btn_hover: Color { A: 72, R: 255, G: 255, B: 255 },
+                        today_soft: Color { A: 72, R: ORANGE[0], G: ORANGE[1], B: ORANGE[2] },
+                        input_bg: Color { A: 120, R: 20, G: 20, B: 28 },
+                        ring_idle: Color { A: 150, R: 255, G: 255, B: 255 },
+                        seg_track: Color { A: 36, R: 255, G: 255, B: 255 },
                         seg_active: Color { A: 225, R: accent[0], G: accent[1], B: accent[2] },
                         hero_bg: Color { A: 38, R: 255, G: 255, B: 255 },
-                        bubble_bg: Color { A: 40, R: 255, G: 255, B: 255 },
+                        bubble_bg: Color { A: 48, R: 255, G: 255, B: 255 },
                     }
                 } else if dark {
                     Self {
-                        fg,
+                        fg: [244, 244, 248],
                         crystal: false,
+                        clear: false,
+                        dark: true,
                         accent,
                         today_rgb: RED,
+                        pin_rgb: accent,
+                        border: Some(Color { A: 42, R: 255, G: 255, B: 255 }),
                         event_colors: EVENT_COLORS,
                         divider: Color { A: 28, R: 255, G: 255, B: 255 },
                         row_bg: Color { A: 18, R: 255, G: 255, B: 255 },
-                        row_hover: Color { A: 32, R: 255, G: 255, B: 255 },
-                        row_live: Color { A: 40, R: RED[0], G: RED[1], B: RED[2] },
-                        btn_bg: Color { A: 20, R: 255, G: 255, B: 255 },
-                        btn_hover: Color { A: 42, R: 255, G: 255, B: 255 },
-                        today_soft: Color { A: 48, R: RED[0], G: RED[1], B: RED[2] },
-                        input_bg: Color { A: 245, R: 22, G: 22, B: 26 },
-                        ring_idle: Color { A: 105, R: 255, G: 255, B: 255 },
-                        seg_track: Color { A: 20, R: 255, G: 255, B: 255 },
+                        row_hover: Color { A: 34, R: 255, G: 255, B: 255 },
+                        row_live: Color { A: 42, R: RED[0], G: RED[1], B: RED[2] },
+                        btn_bg: Color { A: 22, R: 255, G: 255, B: 255 },
+                        btn_hover: Color { A: 46, R: 255, G: 255, B: 255 },
+                        today_soft: Color { A: 50, R: RED[0], G: RED[1], B: RED[2] },
+                        input_bg: Color { A: 245, R: 22, G: 22, B: 28 },
+                        ring_idle: Color { A: 110, R: 255, G: 255, B: 255 },
+                        seg_track: Color { A: 22, R: 255, G: 255, B: 255 },
                         seg_active: Color { A: 235, R: accent[0], G: accent[1], B: accent[2] },
-                        hero_bg: Color { A: 20, R: 255, G: 255, B: 255 },
-                        bubble_bg: Color { A: 24, R: 255, G: 255, B: 255 },
+                        hero_bg: Color { A: 22, R: 255, G: 255, B: 255 },
+                        bubble_bg: Color { A: 28, R: 255, G: 255, B: 255 },
                     }
                 } else {
                     Self {
                         fg,
                         crystal: false,
+                        clear: false,
+                        dark: false,
                         accent,
                         today_rgb: RED,
+                        pin_rgb: [224, 108, 146],
+                        border: Some(Color { A: 30, R: 0, G: 0, B: 0 }),
                         event_colors: EVENT_COLORS,
                         divider: Color { A: 22, R: 0, G: 0, B: 0 },
                         row_bg: Color { A: 12, R: 0, G: 0, B: 0 },
-                        row_hover: Color { A: 22, R: 0, G: 0, B: 0 },
+                        row_hover: Color { A: 24, R: 0, G: 0, B: 0 },
                         row_live: Color { A: 24, R: RED[0], G: RED[1], B: RED[2] },
                         btn_bg: Color { A: 14, R: 0, G: 0, B: 0 },
                         btn_hover: Color { A: 28, R: 0, G: 0, B: 0 },
@@ -249,10 +327,11 @@ impl SchedPalette {
             if let Some(&custom) = nacre_core::settings::ACCENTS.get((s.sched_accent - 1) as usize) {
                 p.accent = custom;
                 p.today_rgb = custom;
+                p.pin_rgb = custom;
                 p.event_colors[0] = custom;
-                p.seg_active = Color { A: if crystal { 232 } else { 244 }, R: custom[0], G: custom[1], B: custom[2] };
-                p.today_soft = Color { A: if crystal { 82 } else if dark { 58 } else { 36 }, R: custom[0], G: custom[1], B: custom[2] };
-                p.row_live = Color { A: if crystal { 72 } else if dark { 48 } else { 32 }, R: custom[0], G: custom[1], B: custom[2] };
+                p.seg_active = Color { A: if translucent { 232 } else { 244 }, R: custom[0], G: custom[1], B: custom[2] };
+                p.today_soft = Color { A: if translucent { 82 } else if dark { 58 } else { 36 }, R: custom[0], G: custom[1], B: custom[2] };
+                p.row_live = Color { A: if translucent { 72 } else if dark { 48 } else { 32 }, R: custom[0], G: custom[1], B: custom[2] };
             }
         }
         p
@@ -261,10 +340,17 @@ impl SchedPalette {
 
 fn visible_cap_for(kind: Kind, mode: ViewMode, adding: bool) -> usize {
     match (kind, mode) {
-        (Kind::ScheduleLarge, ViewMode::Day | ViewMode::Week) => if adding { 3 } else { 4 },
+        (Kind::ScheduleWide, ViewMode::Week) => if adding { 3 } else { 6 },
+        (Kind::ScheduleWide, ViewMode::Day) => if adding { 4 } else { 6 },
+        (Kind::ScheduleWide, ViewMode::Month) => if adding { 3 } else { 4 },
+        (Kind::ScheduleLarge, ViewMode::Week) => if adding { 3 } else { 5 },
+        (Kind::ScheduleLarge, ViewMode::Day) => if adding { 3 } else { 4 },
         (Kind::ScheduleLarge, ViewMode::Month) => if adding { 2 } else { 3 },
         (Kind::Schedule, ViewMode::Week) => if adding { 1 } else { 2 },
         (Kind::Schedule, ViewMode::Day | ViewMode::Month) => if adding { 2 } else { 3 },
+        (Kind::TodoCard, _) => 7,
+        (Kind::Deadline, _) => if adding { 5 } else { 7 },
+        (Kind::Habit, _) => if adding { 1 } else { 2 },
         (_, ViewMode::Year) => 0,
         _ => 3,
     }
@@ -277,6 +363,7 @@ struct Hand {
 }
 
 struct Widget {
+    id: u32,
     kind: Kind,
     popup: Popup,
     pos: (i32, i32),
@@ -285,10 +372,27 @@ struct Widget {
     sig: String,
     hover: bool,
     tracking: bool,
+    theme_override: Option<WidgetTheme>,
+    frame_override: Option<u8>,
     sched: Option<ScheduleView>,
+    draft: Option<String>,
+    caret: bool,
+    surrogate: Option<u16>,
+    scroll: usize,
+    add_color: u8,
     hits: Vec<HitRegion>,
     list_rect: Option<Rect>,
     hover_hit: Option<HitAction>,
+}
+
+impl Widget {
+    fn effective_theme(&self) -> WidgetTheme {
+        self.theme_override.unwrap_or_else(|| prefs::get().sched_theme)
+    }
+
+    fn effective_frame(&self) -> u8 {
+        self.frame_override.unwrap_or_else(style).min(3)
+    }
 }
 
 struct Drag {
@@ -344,6 +448,13 @@ struct Mgr {
     editing_widget: Option<HWND>,
     edit_prev: isize,
     last_default_mode: ViewMode,
+    timetable: Timetable,
+    stickies: StickyStore,
+    habits: HabitStore,
+    timetable_rev: u64,
+    sticky_rev: u64,
+    habit_rev: u64,
+    next_widget_id: u32,
 }
 
 thread_local! {
@@ -370,6 +481,18 @@ fn today_date() -> schedule::Date {
 
 fn list_file() -> std::path::PathBuf {
     paths::config_dir().join("widgets.txt")
+}
+
+fn timetable_file() -> std::path::PathBuf {
+    paths::config_dir().join("timetable.txt")
+}
+
+fn stickies_file() -> std::path::PathBuf {
+    paths::config_dir().join("stickies.txt")
+}
+
+fn habits_file() -> std::path::PathBuf {
+    paths::config_dir().join("habits.txt")
 }
 
 fn col(rgb: [u8; 3], a: u8) -> Color {
@@ -445,64 +568,61 @@ fn widget_monitor() -> nacre_core::display::Monitor {
 }
 
 fn style() -> u8 {
-    prefs::get().widget_style
+    prefs::get().widget_style.min(3)
 }
 
-fn palette(kind: Kind) -> (Option<Color>, [u8; 3]) {
-    if style() == 1 {
+fn palette_classic(kind: Kind, frame: u8) -> (Option<Color>, [u8; 3]) {
+    if frame == 1 || frame == 3 {
         return (None, [255, 255, 255]);
     }
     let dark = prefs::look(prefs::Role::Themed).dark;
-    if dark || kind.dark_card() {
-        (Some(Color { A: 240, R: 28, G: 28, B: 30 }), [255, 255, 255])
+    if dark || (frame == 0 && kind.dark_card()) {
+        (Some(Color { A: 242, R: 28, G: 28, B: 32 }), [255, 255, 255])
     } else if kind.frosted_card() {
-        (Some(Color { A: 205, R: 246, G: 246, B: 248 }), [22, 22, 24])
+        (Some(Color { A: 215, R: 246, G: 246, B: 248 }), [22, 22, 24])
     } else {
         (Some(Color { A: 248, R: 255, G: 255, B: 255 }), [22, 22, 24])
     }
 }
 
-fn card_radius_dp(kind: Kind) -> f32 {
-    if matches!(kind, Kind::Schedule | Kind::ScheduleLarge | Kind::Calendar | Kind::Month) {
-        schedule::radius_from_round(prefs::get().sched_round)
-    } else {
-        RADIUS
-    }
+fn card_radius_dp(_kind: Kind) -> f32 {
+    schedule::radius_from_round(prefs::get().sched_round)
 }
 
 fn sched_monday_first() -> bool {
     schedule::monday_first_for(prefs::get().sched_week_start, lang())
 }
 
-fn schedule_card_palette(kind: Kind, theme: WidgetTheme) -> (Option<Color>, Option<Color>, [u8; 3]) {
-    if theme == WidgetTheme::Classic {
-        let (card, fg) = palette(kind);
-        return (card, None, fg);
+fn widget_card_palette(kind: Kind, theme: WidgetTheme, frame: u8) -> (Option<Color>, Option<Color>, [u8; 3]) {
+    if frame == 3 {
+        // Clear / Locka transparent mode (Image 2): no opaque card, subtle tint on preview only.
+        return (None, None, [255, 255, 255]);
     }
-    if style() == 1 {
+    if frame == 1 {
         let veil = match theme {
-            WidgetTheme::Ocean => Color { A: 44, R: 96, G: 185, B: 255 },
-            WidgetTheme::Matcha => Color { A: 44, R: 92, G: 214, B: 152 },
-            WidgetTheme::Lavender => Color { A: 46, R: 188, G: 144, B: 255 },
-            WidgetTheme::Sunset => Color { A: 44, R: 255, G: 168, B: 112 },
-            WidgetTheme::Classic => Color { A: 0, R: 0, G: 0, B: 0 },
+            WidgetTheme::Blush => Some(Color { A: 48, R: 248, G: 168, B: 198 }),
+            WidgetTheme::Butter => Some(Color { A: 46, R: 252, G: 224, B: 132 }),
+            WidgetTheme::Matcha => Some(Color { A: 44, R: 120, G: 216, B: 158 }),
+            WidgetTheme::Ocean => Some(Color { A: 44, R: 108, G: 192, B: 255 }),
+            WidgetTheme::Lavender => Some(Color { A: 46, R: 188, G: 148, B: 255 }),
+            WidgetTheme::Sunset => Some(Color { A: 44, R: 255, G: 172, B: 118 }),
+            WidgetTheme::Night => Some(Color { A: 72, R: 18, G: 18, B: 26 }),
+            WidgetTheme::Classic => None,
         };
-        return (None, Some(veil), [255, 255, 255]);
+        return (None, veil, [255, 255, 255]);
     }
-    let dark = prefs::look(prefs::Role::Themed).dark;
-    match (theme, dark) {
-        (WidgetTheme::Ocean, true) => (Some(Color { A: 246, R: 18, G: 28, B: 41 }), None, [234, 246, 255]),
-        (WidgetTheme::Ocean, false) => (Some(Color { A: 252, R: 242, G: 249, B: 255 }), None, [16, 42, 68]),
-        (WidgetTheme::Matcha, true) => (Some(Color { A: 246, R: 20, G: 33, B: 26 }), None, [236, 252, 241]),
-        (WidgetTheme::Matcha, false) => (Some(Color { A: 252, R: 243, G: 251, B: 245 }), None, [22, 50, 34]),
-        (WidgetTheme::Lavender, true) => (Some(Color { A: 246, R: 29, G: 23, B: 41 }), None, [245, 240, 255]),
-        (WidgetTheme::Lavender, false) => (Some(Color { A: 252, R: 248, G: 244, B: 255 }), None, [46, 26, 74]),
-        (WidgetTheme::Sunset, true) => (Some(Color { A: 246, R: 38, G: 26, B: 20 }), None, [255, 244, 236]),
-        (WidgetTheme::Sunset, false) => (Some(Color { A: 252, R: 255, G: 248, B: 242 }), None, [64, 30, 16]),
-        (WidgetTheme::Classic, _) => {
-            let (card, fg) = palette(kind);
+    match theme {
+        WidgetTheme::Classic => {
+            let (card, fg) = palette_classic(kind, frame);
             (card, None, fg)
         }
+        WidgetTheme::Blush => (Some(Color { A: 252, R: 255, G: 245, B: 249 }), None, [84, 34, 56]),
+        WidgetTheme::Butter => (Some(Color { A: 252, R: 254, G: 245, B: 202 }), None, [82, 62, 18]),
+        WidgetTheme::Matcha => (Some(Color { A: 252, R: 227, G: 246, B: 232 }), None, [24, 62, 40]),
+        WidgetTheme::Ocean => (Some(Color { A: 252, R: 225, G: 241, B: 255 }), None, [20, 52, 86]),
+        WidgetTheme::Lavender => (Some(Color { A: 252, R: 241, G: 232, B: 255 }), None, [54, 30, 88]),
+        WidgetTheme::Sunset => (Some(Color { A: 252, R: 255, G: 237, B: 226 }), None, [86, 40, 20]),
+        WidgetTheme::Night => (Some(Color { A: 246, R: 28, G: 29, B: 36 }), None, [244, 244, 248]),
     }
 }
 
@@ -557,6 +677,13 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
                 editing_widget: None,
                 edit_prev: 0,
                 last_default_mode: prefs::get().sched_default_mode,
+                timetable: Timetable::from_text(&std::fs::read_to_string(timetable_file()).unwrap_or_default()),
+                stickies: StickyStore::from_text(&std::fs::read_to_string(stickies_file()).unwrap_or_default()),
+                habits: HabitStore::from_text(&std::fs::read_to_string(habits_file()).unwrap_or_default()),
+                timetable_rev: 0,
+                sticky_rev: 0,
+                habit_rev: 0,
+                next_widget_id: 1,
             })
         });
         prefs::listen(ctl);
@@ -617,14 +744,39 @@ impl Mgr {
         self.slot_kind(skip, kind, pos)
     }
 
+    fn alloc_id(&mut self) -> u32 {
+        let id = self.next_widget_id.max(1);
+        self.next_widget_id = id.saturating_add(1);
+        id
+    }
+
+    fn save_timetable(&self) {
+        let _ = std::fs::create_dir_all(paths::config_dir());
+        let _ = std::fs::write(timetable_file(), self.timetable.to_text());
+    }
+
+    fn save_stickies(&self) {
+        let _ = std::fs::create_dir_all(paths::config_dir());
+        let _ = std::fs::write(stickies_file(), self.stickies.to_text());
+    }
+
+    fn save_habits(&self) {
+        let _ = std::fs::create_dir_all(paths::config_dir());
+        let _ = std::fs::write(habits_file(), self.habits.to_text());
+    }
+
     fn load(&mut self) {
         let placed = widgets::from_text(&std::fs::read_to_string(list_file()).unwrap_or_default());
+        let max_id = placed.iter().map(|p| p.id).max().unwrap_or(0);
+        let max_sticky = self.stickies.notes.iter().map(|n| n.id).max().unwrap_or(0);
+        self.next_widget_id = max_id.max(max_sticky).saturating_add(1).max(1);
         let mut moved = false;
         for p in placed {
             let want = (p.x + self.mon.x, p.y + self.mon.y);
             let at = self.slot_kind(None, p.kind, want);
             moved |= at != want;
-            self.spawn(p.kind, at, false);
+            let id = if p.id != 0 { p.id } else { self.alloc_id() };
+            self.spawn_full(p.kind, at, false, id, p.theme, p.frame, None);
         }
         if moved {
             self.save();
@@ -633,7 +785,18 @@ impl Mgr {
     }
 
     fn save(&self) {
-        let list: Vec<Placed> = self.list.iter().map(|w| Placed { kind: w.kind, x: w.pos.0 - self.mon.x, y: w.pos.1 - self.mon.y }).collect();
+        let list: Vec<Placed> = self
+            .list
+            .iter()
+            .map(|w| Placed {
+                kind: w.kind,
+                x: w.pos.0 - self.mon.x,
+                y: w.pos.1 - self.mon.y,
+                id: w.id,
+                theme: w.theme_override,
+                frame: w.frame_override,
+            })
+            .collect();
         let _ = std::fs::create_dir_all(paths::config_dir());
         let _ = std::fs::write(list_file(), widgets::to_text(&list));
     }
@@ -645,7 +808,11 @@ impl Mgr {
         }
         self.end_schedule_edit();
         let old = self.mon;
-        let rel: Vec<(Kind, (i32, i32), Option<ScheduleView>)> = self.list.iter().map(|w| (w.kind, (w.pos.0 - old.x, w.pos.1 - old.y), w.sched.clone())).collect();
+        let rel: Vec<(Kind, (i32, i32), u32, Option<WidgetTheme>, Option<u8>, Option<ScheduleView>)> = self
+            .list
+            .iter()
+            .map(|w| (w.kind, (w.pos.0 - old.x, w.pos.1 - old.y), w.id, w.theme_override, w.frame_override, w.sched.clone()))
+            .collect();
         for w in self.list.drain(..) {
             unsafe {
                 let _ = DestroyWindow(w.popup.hwnd);
@@ -654,11 +821,9 @@ impl Mgr {
         self.cache.clear();
         self.mon = m.area;
         self.dpi = m.scale();
-        for (k, r, sched) in rel {
+        for (k, r, id, theme, frame, sched) in rel {
             let at = self.slot_kind(None, k, (r.0 + m.area.x, r.1 + m.area.y));
-            if let Some(idx) = self.spawn_with_state(k, at, false, sched) {
-                let _ = idx;
-            }
+            let _ = self.spawn_full(k, at, false, id, theme, frame, sched);
         }
         self.save();
         log::line("widgets", &format!("pindah ke layar {}x{} di ({},{})", m.area.w, m.area.h, m.area.x, m.area.y));
@@ -668,21 +833,20 @@ impl Mgr {
     fn rebuild_all(&mut self) {
         self.end_schedule_edit();
         let pref = prefs::get();
-        let pref_theme = pref.sched_theme;
         let mode_changed = pref.sched_default_mode != self.last_default_mode;
         self.last_default_mode = pref.sched_default_mode;
-        let placed: Vec<(Kind, (i32, i32), Option<ScheduleView>)> = self
+        let placed: Vec<(Kind, (i32, i32), u32, Option<WidgetTheme>, Option<u8>, Option<ScheduleView>)> = self
             .list
             .iter()
             .map(|w| {
                 let mut sv = w.sched.clone();
                 if let Some(s) = sv.as_mut() {
-                    s.theme = pref_theme;
+                    s.theme = w.theme_override.unwrap_or(pref.sched_theme);
                     if mode_changed {
                         s.set_mode(pref.sched_default_mode);
                     }
                 }
-                (w.kind, w.pos, sv)
+                (w.kind, w.pos, w.id, w.theme_override, w.frame_override, sv)
             })
             .collect();
         for w in self.list.drain(..) {
@@ -692,26 +856,58 @@ impl Mgr {
         }
         self.cache.clear();
         self.cache.shrink_to_fit();
-        for (k, p, sched) in placed {
-            self.spawn_with_state(k, p, false, sched);
+        for (k, p, id, theme, frame, sched) in placed {
+            self.spawn_full(k, p, false, id, theme, frame, sched);
         }
         Gfx::trim_shared();
     }
 
     fn spawn(&mut self, kind: Kind, pos: (i32, i32), pop: bool) -> Option<usize> {
-        self.spawn_with_state(kind, pos, pop, None)
+        let id = self.alloc_id();
+        // Give new Sticky Notes distinct pastel colors like Image 1 (Butter -> Blush -> Matcha -> Ocean -> Lavender -> Sunset)
+        let auto_theme = if kind == Kind::Sticky {
+            const STICKY_CYCLE: [WidgetTheme; 6] = [
+                WidgetTheme::Butter,
+                WidgetTheme::Blush,
+                WidgetTheme::Matcha,
+                WidgetTheme::Ocean,
+                WidgetTheme::Lavender,
+                WidgetTheme::Sunset,
+            ];
+            let count = self.list.iter().filter(|w| w.kind == Kind::Sticky).count();
+            Some(STICKY_CYCLE[count % STICKY_CYCLE.len()])
+        } else {
+            None
+        };
+        let auto_frame = if kind == Kind::TodoCard {
+            Some(2) // Paper Pin notebook card by default like Image 1
+        } else {
+            None
+        };
+        self.spawn_full(kind, pos, pop, id, auto_theme, auto_frame, None)
     }
 
-    fn spawn_with_state(&mut self, kind: Kind, pos: (i32, i32), pop: bool, prev_sched: Option<ScheduleView>) -> Option<usize> {
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_full(
+        &mut self,
+        kind: Kind,
+        pos: (i32, i32),
+        pop: bool,
+        id: u32,
+        theme_override: Option<WidgetTheme>,
+        frame_override: Option<u8>,
+        prev_sched: Option<ScheduleView>,
+    ) -> Option<usize> {
         let d = self.dpi;
         let (w, h) = widgets::size_of(kind, d);
         let m = MARGIN * d;
         let rad = card_radius_dp(kind) * d;
+        let eff_frame = frame_override.unwrap_or_else(style).min(3);
         let base = GlassParams::dark((w, h), rad);
-        let glass = if style() == 1 { prefs::glass((w, h), rad, prefs::Role::Dock) } else { base };
+        let glass = if eff_frame == 1 { prefs::glass((w, h), rad, prefs::Role::Dock) } else { base };
         let mut popup = Popup::new(&self.comp, w!("AbraWidget"), Some(widget_proc), WINDOW_EX_STYLE(0), glass).ok()?;
         let _ = popup.set_rect(pos.0 - m as i32, pos.1 - m as i32, (w + 2.0 * m) as i32, (h + 2.0 * m) as i32);
-        if style() == 1 {
+        if eff_frame == 1 {
             let c = sys::conditions();
             let _ = popup.panel.set_tier(if !c.transparency || c.battery_saver { Tier::Solid } else { Tier::Full });
             let _ = popup.panel.set_rect(m, m, w, h);
@@ -724,10 +920,12 @@ impl Mgr {
             let _ = SetWindowPos(popup.hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
         popup.show();
-        let sched = if kind.interactive() {
-            let p = prefs::get();
-            let mut sv = prev_sched.unwrap_or_else(|| ScheduleView::with_defaults(today_date(), p.sched_default_mode, p.sched_theme));
-            sv.theme = p.sched_theme;
+        let p = prefs::get();
+        let eff_theme = theme_override.unwrap_or(p.sched_theme);
+        let sched = if kind.is_schedule() {
+            let def_mode = if kind == Kind::ScheduleWide { ViewMode::Week } else { p.sched_default_mode };
+            let mut sv = prev_sched.unwrap_or_else(|| ScheduleView::with_defaults(today_date(), def_mode, eff_theme));
+            sv.theme = eff_theme;
             sv.adding = None;
             sv.caret = false;
             sv.surrogate = None;
@@ -737,6 +935,7 @@ impl Mgr {
         };
         let req_ym = sched.as_ref().map(|s| (s.view_year, s.view_month));
         self.list.push(Widget {
+            id,
             kind,
             popup,
             pos,
@@ -745,7 +944,14 @@ impl Mgr {
             sig: String::new(),
             hover: false,
             tracking: false,
+            theme_override,
+            frame_override,
             sched,
+            draft: None,
+            caret: false,
+            surrogate: None,
+            scroll: 0,
+            add_color: 4,
             hits: vec![],
             list_rect: None,
             hover_hit: None,
@@ -838,7 +1044,30 @@ impl Mgr {
     fn on_tasks_changed(&mut self) {
         self.tasks_rev = self.tasks_rev.wrapping_add(1);
         for i in 0..self.list.len() {
-            if self.list[i].kind.interactive() {
+            if matches!(
+                self.list[i].kind,
+                Kind::Schedule | Kind::ScheduleLarge | Kind::ScheduleWide | Kind::TodoCard | Kind::Deadline
+            ) {
+                self.paint(i);
+            }
+        }
+    }
+
+    fn on_timetable_changed(&mut self) {
+        self.timetable_rev = self.timetable_rev.wrapping_add(1);
+        self.save_timetable();
+        for i in 0..self.list.len() {
+            if self.list[i].kind.is_schedule() {
+                self.paint(i);
+            }
+        }
+    }
+
+    fn on_habits_changed(&mut self) {
+        self.habit_rev = self.habit_rev.wrapping_add(1);
+        self.save_habits();
+        for i in 0..self.list.len() {
+            if self.list[i].kind == Kind::Habit {
                 self.paint(i);
             }
         }
@@ -853,7 +1082,8 @@ impl Mgr {
     }
 
     fn month_event_mask(&self, year: i32, month: u32) -> u32 {
-        self.cal_months.get(&(year, month)).map_or(0, |m| agenda::event_days_mask(m, year, month))
+        let cal_m = self.cal_months.get(&(year, month)).map_or(0, |m| agenda::event_days_mask(m, year, month));
+        cal_m | self.timetable.month_mask(year, month)
     }
 
     fn entries_for_date(&self, date: schedule::Date) -> Vec<Entry> {
@@ -863,10 +1093,10 @@ impl Mgr {
         let p = prefs::get();
         let events = if p.sched_show_events { self.cal_items_for(date) } else { Vec::new() };
         if p.sched_show_tasks {
-            crate::tasks::with(|list| schedule::merge_day(date, today, now_min, &events, list))
+            crate::tasks::with(|list| schedule::merge_day_full(date, today, now_min, &events, &self.timetable, list))
         } else {
             let empty = nacre_core::todo::List::default();
-            schedule::merge_day(date, today, now_min, &events, &empty)
+            schedule::merge_day_full(date, today, now_min, &events, &self.timetable, &empty)
         }
     }
 
@@ -879,22 +1109,32 @@ impl Mgr {
     fn sig_for(&self, i: usize) -> String {
         let n = time::local_now();
         let w = &self.list[i];
+        let style_tag = format!("{:?}:{:?}", w.theme_override, w.frame_override);
         match w.kind {
-            Kind::Clock => format!("{}", n.day),
-            Kind::WorldClock => format!("{}{}", n.day, n.hour),
-            Kind::Calendar | Kind::Month => format!("{}-{}-{}", n.year, n.month, n.day),
-            Kind::Schedule | Kind::ScheduleLarge => {
+            Kind::Clock => format!("{}|{style_tag}", n.day),
+            Kind::WorldClock => format!("{}{}|{style_tag}", n.day, n.hour),
+            Kind::Calendar | Kind::Month => format!("{}-{}-{}|{style_tag}", n.year, n.month, n.day),
+            Kind::Schedule | Kind::ScheduleLarge | Kind::ScheduleWide => {
                 let s = w.sched.as_ref().map(|v| {
                     format!(
-                        "{:?}:{:?}:{}-{}:{}-{}-{}:{}:{:?}:{:?}",
-                        v.mode, v.theme, v.view_year, v.view_month, v.selected.0, v.selected.1, v.selected.2, v.scroll, v.adding, v.caret
+                        "{:?}:{:?}:{}-{}:{}-{}-{}:{}:{:?}:{}:{:?}:{}",
+                        v.mode, v.theme, v.view_year, v.view_month, v.selected.0, v.selected.1, v.selected.2, v.scroll, v.adding, v.add_color, v.add_repeat, v.caret
                     )
                 }).unwrap_or_default();
-                format!("{}-{}-{}-{}:{}|{}|{}|{}|{:?}", n.year, n.month, n.day, n.hour, n.minute, self.tasks_rev, self.agenda_rev, s, w.hover_hit)
+                format!("{}-{}-{}-{}:{}|{}|{}|{}|{}|{:?}|{style_tag}", n.year, n.month, n.day, n.hour, n.minute, self.tasks_rev, self.agenda_rev, self.timetable_rev, s, w.hover_hit)
             }
-            Kind::Digital => format!("{}{}{}", n.day, n.hour, n.minute),
-            Kind::Battery => format!("{:?}", sys::battery()),
-            Kind::System => format!("{}-{}", self.cpu, self.ram),
+            Kind::TodoCard | Kind::Deadline => {
+                format!("{}-{}-{}|{}|{}|{:?}|{}|{:?}|{style_tag}", n.year, n.month, n.day, self.tasks_rev, w.scroll, w.draft, w.caret, w.hover_hit)
+            }
+            Kind::Sticky => {
+                format!("{}|{}|{:?}|{}|{:?}|{style_tag}", w.id, self.sticky_rev, w.draft, w.caret, w.hover_hit)
+            }
+            Kind::Habit => {
+                format!("{}-{}-{}|{}|{}|{:?}|{}|{}|{:?}|{style_tag}", n.year, n.month, n.day, self.habit_rev, w.scroll, w.draft, w.caret, w.add_color, w.hover_hit)
+            }
+            Kind::Digital => format!("{}{}{}|{style_tag}", n.day, n.hour, n.minute),
+            Kind::Battery => format!("{:?}|{style_tag}", sys::battery()),
+            Kind::System => format!("{}-{}|{style_tag}", self.cpu, self.ram),
         }
     }
 
@@ -1128,32 +1368,65 @@ impl Mgr {
         let d = self.dpi;
         let radius = card_radius_dp(kind) * d;
         let pref = prefs::get();
-        let sched_theme = if kind.interactive() {
-            widget_idx
-                .and_then(|i| self.list.get(i))
-                .and_then(|wd| wd.sched.as_ref())
-                .map_or(pref.sched_theme, |s| s.theme)
-        } else {
-            WidgetTheme::Classic
+        let (eff_theme, eff_frame) = match widget_idx.and_then(|i| self.list.get(i)) {
+            Some(wd) => (wd.effective_theme(), wd.effective_frame()),
+            None => {
+                // Gallery preview defaults: showcase Image 1 pastel cards & Image 2 timetable clearly!
+                let pt = match kind {
+                    Kind::Sticky => WidgetTheme::Butter,
+                    Kind::TodoCard | Kind::Deadline => WidgetTheme::Blush,
+                    Kind::Habit => WidgetTheme::Night,
+                    Kind::ScheduleWide => WidgetTheme::Night,
+                    _ => pref.sched_theme,
+                };
+                let pf = match kind {
+                    Kind::TodoCard | Kind::Deadline => 2,
+                    Kind::ScheduleWide => 3,
+                    _ => style(),
+                };
+                (pt, pf)
+            }
         };
-        let (card, crystal_tint, fg) = if kind.interactive() {
-            schedule_card_palette(kind, sched_theme)
-        } else {
-            let (c, f) = palette(kind);
-            (c, None, f)
-        };
+        let (card, crystal_tint, fg) = widget_card_palette(kind, eff_theme, eff_frame);
+        let pal = SchedPalette::for_theme(eff_theme, eff_frame, fg);
         match card {
             Some(c) => {
                 self.shadow(p, w, h, radius, if preview { 0.22 } else { 0.34 });
                 let _ = self.rr(p, (0.0, 0.0, w, h), radius, c);
+                if eff_frame == 2 {
+                    // Image 1 Paper Pin style: subtle pastel border + cute top push-pin accent
+                    if let Some(bdr) = pal.border {
+                        let t = 1.5 * d;
+                        let _ = self.rr(p, (0.0, 0.0, w, h), radius, bdr);
+                        let _ = self.rr(p, (t, t, w - 2.0 * t, h - 2.0 * t), (radius - t).max(2.0), c);
+                    }
+                    if kind != Kind::TodoCard {
+                        let pin_s = 7.5 * d;
+                        let px = w / 2.0 - pin_s / 2.0;
+                        let py = 4.0 * d;
+                        let _ = self.rr(p, (px + 0.8 * d, py + 1.4 * d, pin_s, pin_s), pin_s / 2.0, Color { A: 55, R: 0, G: 0, B: 0 });
+                        let _ = self.rr(p, (px, py, pin_s, pin_s), pin_s / 2.0, col(pal.pin_rgb, 235));
+                        let hi = 2.4 * d;
+                        let _ = self.rr(p, (px + 1.6 * d, py + 1.4 * d, hi, hi), hi / 2.0, Color { A: 180, R: 255, G: 255, B: 255 });
+                    }
+                }
+            }
+            None if eff_frame == 3 => {
+                // Clear / Locka transparent style (Image 2): subtle scrim only in gallery preview so text stays readable
+                if preview {
+                    let _ = self.rr(p, (0.0, 0.0, w, h), radius, Color { A: 145, R: 74, G: 76, B: 84 });
+                }
             }
             None if preview => {
-                let pc = match sched_theme {
-                    WidgetTheme::Ocean => Color { A: 88, R: 120, G: 196, B: 255 },
-                    WidgetTheme::Matcha => Color { A: 88, R: 112, G: 214, B: 160 },
-                    WidgetTheme::Lavender => Color { A: 92, R: 196, G: 158, B: 255 },
-                    WidgetTheme::Sunset => Color { A: 90, R: 255, G: 178, B: 126 },
-                    WidgetTheme::Classic => Color { A: 70, R: 255, G: 255, B: 255 },
+                let pc = match eff_theme {
+                    WidgetTheme::Blush => Color { A: 112, R: 248, G: 176, B: 204 },
+                    WidgetTheme::Butter => Color { A: 112, R: 252, G: 226, B: 142 },
+                    WidgetTheme::Matcha => Color { A: 96, R: 120, G: 214, B: 160 },
+                    WidgetTheme::Ocean => Color { A: 96, R: 120, G: 196, B: 255 },
+                    WidgetTheme::Lavender => Color { A: 98, R: 196, G: 158, B: 255 },
+                    WidgetTheme::Sunset => Color { A: 96, R: 255, G: 178, B: 126 },
+                    WidgetTheme::Night => Color { A: 150, R: 32, G: 34, B: 44 },
+                    WidgetTheme::Classic => Color { A: 72, R: 255, G: 255, B: 255 },
                 };
                 let _ = self.rr(p, (0.0, 0.0, w, h), radius, pc);
             }
@@ -1188,25 +1461,23 @@ impl Mgr {
                         1 => prefs::tr("Besok"),
                         _ => prefs::tr("Kemarin"),
                     };
-                    self.text(p, city.name, 11.5 * d, 600, fg, cx, cy + r + 7.0 * d, 1, 1.0);
+                    self.text(p, city.name, 11.5 * d, 600, pal.fg, cx, cy + r + 7.0 * d, 1, 1.0);
                     let rel = if diff == 0 { when.to_string() } else { format!("{when} {diff:+}{}", prefs::tr("JAM")) };
-                    self.text(p, &rel, 9.5 * d, 500, fg, cx, cy + r + 23.0 * d, 1, 0.6);
+                    self.text(p, &rel, 9.5 * d, 500, pal.fg, cx, cy + r + 23.0 * d, 1, 0.6);
                 }
             }
             Kind::Calendar => {
                 let wd = calendar::weekday(n.year, n.month, n.day);
-                let hi = if pref.sched_accent > 0 { nacre_core::settings::ACCENTS.get((pref.sched_accent - 1) as usize).copied().unwrap_or(RED) } else { RED };
-                self.text(p, &weekday_label(wd).to_uppercase(), 12.5 * d, 700, hi, 16.0 * d, 14.0 * d, 0, 1.0);
-                self.text(p, &n.day.to_string(), 52.0 * d, 300, fg, 13.0 * d, 30.0 * d, 0, 1.0);
-                self.text(p, &format!("{} {}", month_label(n.month), n.year), 12.5 * d, 500, fg, 16.0 * d, h - 32.0 * d, 0, 0.6);
+                self.text(p, &weekday_label(wd).to_uppercase(), 12.5 * d, 700, pal.today_rgb, 16.0 * d, 14.0 * d, 0, 1.0);
+                self.text(p, &n.day.to_string(), 52.0 * d, 300, pal.fg, 13.0 * d, 30.0 * d, 0, 1.0);
+                self.text(p, &format!("{} {}", month_label(n.month), n.year), 12.5 * d, 500, pal.fg, 16.0 * d, h - 32.0 * d, 0, 0.65);
             }
             Kind::Month => {
                 let current_lang = lang();
                 let monday_first = sched_monday_first();
                 let g = calendar::grid(n.year, n.month, monday_first);
-                let hi = if pref.sched_accent > 0 { nacre_core::settings::ACCENTS.get((pref.sched_accent - 1) as usize).copied().unwrap_or(RED) } else { RED };
                 let title_m = if !pref.sched_title.is_empty() { pref.sched_title.as_str().to_uppercase() } else { month_label(n.month).to_uppercase() };
-                self.text(p, &title_m, 11.0 * d, 700, hi, 14.0 * d, 11.0 * d, 0, 1.0);
+                self.text(p, &title_m, 11.0 * d, 700, pal.today_rgb, 14.0 * d, 11.0 * d, 0, 1.0);
                 let labels = calendar::weekday_labels(current_lang, monday_first);
                 let (gx, gy) = (10.0 * d, 30.0 * d);
                 let cw = (w - 2.0 * gx) / 7.0;
@@ -1214,7 +1485,7 @@ impl Mgr {
                 let ch = (h - gy - 8.0 * d) / (rows + 1.0);
                 for (k, l) in labels.iter().enumerate() {
                     let s: String = l.chars().take(1).collect();
-                    self.text(p, &s, 9.0 * d, 600, fg, gx + cw * (k as f32 + 0.5), gy, 1, 0.5);
+                    self.text(p, &s, 9.0 * d, 600, pal.fg, gx + cw * (k as f32 + 0.5), gy, 1, 0.52);
                 }
                 for day in 1..=g.days {
                     let idx = g.first_col + day - 1;
@@ -1222,19 +1493,26 @@ impl Mgr {
                     let today = day == n.day;
                     if today {
                         let s = ch.min(cw) * 0.92;
-                        let _ = self.rr(p, (cx - s / 2.0, cy - 1.5 * d, s, s), s / 2.0, col(hi, 255));
+                        let _ = self.rr(p, (cx - s / 2.0, cy - 1.5 * d, s, s), s / 2.0, col(pal.today_rgb, 255));
                     }
-                    self.text(p, &day.to_string(), 9.5 * d, if today { 700 } else { 500 }, if today { [255, 255, 255] } else { fg }, cx, cy, 1, 1.0);
+                    self.text(p, &day.to_string(), 9.5 * d, if today { 700 } else { 500 }, if today { [255, 255, 255] } else { pal.fg }, cx, cy, 1, 1.0);
                 }
             }
-            Kind::Schedule | Kind::ScheduleLarge => {
+            Kind::Schedule | Kind::ScheduleLarge | Kind::ScheduleWide => {
                 let today = (n.year, n.month, n.day);
+                let default_m = if kind == Kind::ScheduleWide { ViewMode::Week } else { pref.sched_default_mode };
                 let (view, hover_hit) = match widget_idx.and_then(|idx| self.list.get(idx)) {
-                    Some(wd) => (wd.sched.clone().unwrap_or_else(|| ScheduleView::with_defaults(today, pref.sched_default_mode, pref.sched_theme)), wd.hover_hit.clone()),
-                    None => (ScheduleView::with_defaults(today, pref.sched_default_mode, pref.sched_theme), None),
+                    Some(wd) => (wd.sched.clone().unwrap_or_else(|| ScheduleView::with_defaults(today, default_m, eff_theme)), wd.hover_hit.clone()),
+                    None => (ScheduleView::with_defaults(today, default_m, eff_theme), None),
                 };
-                let pal = SchedPalette::for_theme(view.theme, fg);
                 let (entries, dots) = if preview {
+                    let sample_tb = nacre_core::timetable::sample_preview(lang());
+                    let empty_tasks = nacre_core::todo::List::default();
+                    let ent = if view.mode == ViewMode::Week {
+                        schedule::merge_day_full(view.selected, today, n.hour * 60 + n.minute, &[], &sample_tb, &empty_tasks)
+                    } else {
+                        schedule::sample_entries(lang())
+                    };
                     let mut darr = [schedule::DayDots::default(); 32];
                     let td = today.2.min(31) as usize;
                     darr[td] = schedule::DayDots { has_event: true, has_open_task: true, has_done_task: false };
@@ -1244,10 +1522,10 @@ impl Mgr {
                     if td + 3 <= 31 {
                         darr[td + 3].has_open_task = true;
                     }
-                    (schedule::sample_entries(lang()), darr)
+                    (ent, darr)
                 } else {
                     let ent = self.entries_for_date(view.selected);
-                    let mask = if pref.sched_show_events { self.month_event_mask(view.view_year, view.view_month) } else { 0 };
+                    let mask = if pref.sched_show_events { self.month_event_mask(view.view_year, view.view_month) } else { self.timetable.month_mask(view.view_year, view.view_month) };
                     let dt = if pref.sched_show_tasks {
                         crate::tasks::with(|list| schedule::month_dots(view.view_year, view.view_month, today, mask, list))
                     } else {
@@ -1269,39 +1547,51 @@ impl Mgr {
                     list_rect = self.draw_schedule_large(p, w, h, &pal, &view, today, &entries, scroll, visible_cap, &dots, preview, hover_hit.as_ref(), &mut hits);
                 }
             }
+            Kind::TodoCard => {
+                list_rect = self.draw_todo_card(p, w, h, &pal, widget_idx, preview, &mut hits);
+            }
+            Kind::Sticky => {
+                self.draw_sticky_note(p, w, h, &pal, widget_idx, preview, &mut hits);
+            }
+            Kind::Deadline => {
+                list_rect = self.draw_deadline_card(p, w, h, &pal, widget_idx, preview, &mut hits);
+            }
+            Kind::Habit => {
+                list_rect = self.draw_habit_card(p, w, h, &pal, widget_idx, preview, &mut hits);
+            }
             Kind::Digital => {
                 let wd = calendar::weekday(n.year, n.month, n.day);
-                self.text(p, &hhmm(n.hour, n.minute), 46.0 * d, 600, fg, w / 2.0, h / 2.0 - 40.0 * d, 1, 1.0);
-                self.text(p, &weekday_label(wd), 13.0 * d, 600, ORANGE, w / 2.0, h / 2.0 + 18.0 * d, 1, 1.0);
-                self.text(p, &format!("{} {}", n.day, month_label(n.month)), 12.5 * d, 500, fg, w / 2.0, h / 2.0 + 36.0 * d, 1, 0.6);
+                self.text(p, &hhmm(n.hour, n.minute), 46.0 * d, 600, pal.fg, w / 2.0, h / 2.0 - 40.0 * d, 1, 1.0);
+                self.text(p, &weekday_label(wd), 13.0 * d, 600, pal.today_rgb, w / 2.0, h / 2.0 + 18.0 * d, 1, 1.0);
+                self.text(p, &format!("{} {}", n.day, month_label(n.month)), 12.5 * d, 500, pal.fg, w / 2.0, h / 2.0 + 36.0 * d, 1, 0.65);
             }
             Kind::Battery => match sys::battery() {
                 Some((pct, charging)) => {
                     let n_ring = (58.0 * d).round() as u32;
                     let ring_c = if pct <= 20 && !charging { RED } else { GREEN };
-                    let track = if fg[0] > 128 { [255, 255, 255, 46] } else { [0, 0, 0, 30] };
+                    let track = if pal.dark || pal.crystal || pal.clear { [255, 255, 255, 46] } else { [0, 0, 0, 30] };
                     let data = widgets::ring(n_ring, 5.5 * d, pct as f32 / 100.0, ring_c, track);
                     if let Some(Ok(s)) = self.gfx.as_ref().map(|g| g.surface_from_bgra(n_ring, n_ring, &data)) {
                         self.put(p, &s, 16.0 * d, 16.0 * d, n_ring as f32, n_ring as f32, 1.0);
                     }
                     let c = 16.0 * d + n_ring as f32 / 2.0;
-                    self.glyph(p, if charging { "\u{E83E}" } else { "\u{E7F8}" }, 17.0 * d, fg, c, c, 0.9);
-                    self.text(p, &format!("{pct}%"), 34.0 * d, 600, fg, 16.0 * d, h - 52.0 * d, 0, 1.0);
+                    self.glyph(p, if charging { "\u{E83E}" } else { "\u{E7F8}" }, 17.0 * d, pal.fg, c, c, 0.9);
+                    self.text(p, &format!("{pct}%"), 34.0 * d, 600, pal.fg, 16.0 * d, h - 52.0 * d, 0, 1.0);
                 }
                 None => {
-                    self.glyph(p, "\u{E83F}", 26.0 * d, fg, w / 2.0, h / 2.0 - 14.0 * d, 0.8);
-                    self.text(p, prefs::tr("Tidak ada baterai"), 12.5 * d, 500, fg, w / 2.0, h / 2.0 + 14.0 * d, 1, 0.65);
+                    self.glyph(p, "\u{E83F}", 26.0 * d, pal.fg, w / 2.0, h / 2.0 - 14.0 * d, 0.8);
+                    self.text(p, prefs::tr("Tidak ada baterai"), 12.5 * d, 500, pal.fg, w / 2.0, h / 2.0 + 14.0 * d, 1, 0.65);
                 }
             },
             Kind::System => {
-                self.text(p, prefs::tr("Sistem"), 13.0 * d, 700, fg, 16.0 * d, 14.0 * d, 0, 1.0);
-                let rows = [("CPU", self.cpu, BLUE), ("RAM", self.ram, GREEN)];
+                self.text(p, prefs::tr("Sistem"), 13.0 * d, 700, pal.fg, 16.0 * d, 14.0 * d, 0, 1.0);
+                let rows = [("CPU", self.cpu, pal.accent), ("RAM", self.ram, GREEN)];
                 for (k, (label, v, c)) in rows.iter().enumerate() {
                     let y = 46.0 * d + k as f32 * 52.0 * d;
-                    self.text(p, label, 12.0 * d, 600, fg, 16.0 * d, y, 0, 0.7);
-                    self.text(p, &format!("{v}%"), 15.0 * d, 700, fg, w - 16.0 * d, y - 2.0 * d, 2, 1.0);
+                    self.text(p, label, 12.0 * d, 600, pal.fg, 16.0 * d, y, 0, 0.72);
+                    self.text(p, &format!("{v}%"), 15.0 * d, 700, pal.fg, w - 16.0 * d, y - 2.0 * d, 2, 1.0);
                     let bar = (16.0 * d, y + 22.0 * d, w - 32.0 * d, 8.0 * d);
-                    let track = if fg[0] > 128 { Color { A: 46, R: 255, G: 255, B: 255 } } else { Color { A: 26, R: 0, G: 0, B: 0 } };
+                    let track = if pal.dark || pal.crystal || pal.clear { Color { A: 46, R: 255, G: 255, B: 255 } } else { Color { A: 26, R: 0, G: 0, B: 0 } };
                     let _ = self.rr(p, bar, 4.0 * d, track);
                     let fw = (bar.2 * *v as f32 / 100.0).max(8.0 * d);
                     let _ = self.rr(p, (bar.0, bar.1, fw, bar.3), 4.0 * d, col(*c, 255));
@@ -1990,6 +2280,11 @@ impl Mgr {
         let is_adding = view.adding.is_some();
         let pad = 16.0 * d;
 
+        // In Week mode, render the Image 2 full color-coded timetable layout directly!
+        if view.mode == ViewMode::Week {
+            return self.draw_timetable_week(p, w, h, pal, view, today, entries, scroll, visible_cap, preview, hover_hit, hits);
+        }
+
         // Top header bar (y = 0 .. 42 dp)
         let hdr_cy = 22.0 * d;
         let title_x = pad;
@@ -2363,6 +2658,50 @@ impl Mgr {
                         self.text_mid(p, &sub_str, 10.0 * d, 600, sub_rgb, time_x, cy, 2, sub_op);
                     }
                 }
+                EntryKind::Block { id, end_min, color, live, .. } => {
+                    let is_now = *live == LiveStatus::Now;
+                    let is_past = *live == LiveStatus::Past;
+                    let blk_rgb = nacre_core::timetable::color_rgb(*color);
+                    let txt_rgb = nacre_core::timetable::agenda_text_rgb(*color, pal.dark || pal.crystal || pal.clear);
+                    let cyc_act = HitAction::CycleBlockColor(*id);
+                    let del_act = HitAction::DeleteBlock(*id);
+                    let row_hov = hover_hit == Some(&cyc_act) || hover_hit == Some(&del_act);
+                    let del_hov = hover_hit == Some(&del_act);
+                    let bg = if row_hov { pal.row_hover } else if is_now { col(blk_rgb, if pal.dark || pal.crystal { 54 } else { 32 }) } else { pal.row_bg };
+                    let _ = self.rr(p, rr, 10.0 * d, bg);
+
+                    // Left color pill
+                    let _ = self.rr(p, (rr.0 + 6.0 * d, rr.1 + 5.5 * d, 3.5 * d, rr.3 - 11.0 * d), 1.75 * d, col(blk_rgb, if is_past { 150 } else { 255 }));
+
+                    let del_r: Rect = (rr.0 + rr.2 - 22.0 * d, rr.1 + (rr.3 - 17.5 * d) / 2.0, 17.5 * d, 17.5 * d);
+                    let mut right_edge = rr.0 + rr.2 - 8.0 * d;
+                    if row_hov {
+                        let _ = self.rr(p, del_r, 8.75 * d, if del_hov { col(RED, 235) } else { pal.btn_hover });
+                        self.sym(p, Sym::Close, del_r.0 + del_r.2 / 2.0, del_r.1 + del_r.3 / 2.0, 7.2 * d, if del_hov { [255, 255, 255] } else { pal.fg }, 0.92);
+                        right_edge = del_r.0 - 4.0 * d;
+                    }
+
+                    let tx = rr.0 + 14.5 * d;
+                    let sub_str = nacre_core::timetable::format_agenda_range(entry.minute, *end_min, current_lang);
+                    let op = if is_past { 0.72 } else { 1.0 };
+
+                    if compact {
+                        let avail = (right_edge - tx).max(20.0 * d);
+                        let fit_t = self.fit_text(&entry.title, 10.4 * d, 700, avail);
+                        self.text_mid(p, &fit_t, 10.4 * d, 700, txt_rgb, tx, rr.1 + 10.5 * d, 0, op);
+                        let fit_s = self.fit_text(&sub_str, 8.8 * d, 500, avail);
+                        self.text_mid(p, &fit_s, 8.8 * d, 500, pal.fg, tx, rr.1 + 23.5 * d, 0, 0.7);
+                    } else {
+                        let cy = rr.1 + rr.3 / 2.0;
+                        let sw = self.text_width(&sub_str, 10.0 * d, 600);
+                        let title_max = (right_edge - sw - 10.0 * d - tx).max(36.0 * d);
+                        let fit_t = self.fit_text(&entry.title, 11.2 * d, 700, title_max);
+                        self.text_mid(p, &fit_t, 11.2 * d, 700, txt_rgb, tx, cy, 0, op);
+                        self.text_mid(p, &sub_str, 10.0 * d, 600, pal.fg, right_edge, cy, 2, 0.72);
+                    }
+                    hits.push(HitRegion { rect: rr, action: cyc_act });
+                    hits.push(HitRegion { rect: del_r, action: del_act });
+                }
                 EntryKind::Task { id, done, late } => {
                     let toggle_act = HitAction::ToggleTask(*id);
                     let del_act = HitAction::DeleteTask(*id);
@@ -2456,18 +2795,79 @@ impl Mgr {
         w.hits.iter().rev().find(|h| hit(h.rect, lx, ly)).map(|h| h.action.clone())
     }
 
+    fn push_utf16_draft(draft: &mut String, surrogate: &mut Option<u16>, unit: u16, allow_newline: bool, max_chars: usize) -> bool {
+        match unit {
+            8 => {
+                draft.pop();
+                true
+            }
+            13 if allow_newline => {
+                if draft.chars().count() < max_chars {
+                    draft.push('\n');
+                    return true;
+                }
+                false
+            }
+            0xD800..=0xDBFF => {
+                *surrogate = Some(unit);
+                false
+            }
+            0xDC00..=0xDFFF => {
+                if let Some(hi) = surrogate.take() {
+                    if let Ok(s) = String::from_utf16(&[hi, unit]) {
+                        if draft.chars().count() < max_chars {
+                            draft.push_str(&s);
+                            return true;
+                        }
+                    }
+                }
+                false
+            }
+            c if c >= 32 => {
+                *surrogate = None;
+                if let Some(ch) = char::from_u32(c as u32) {
+                    if draft.chars().count() < max_chars {
+                        draft.push(ch);
+                        return true;
+                    }
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
     fn begin_schedule_edit(&mut self, i: usize) {
-        let Some(hwnd) = self.list.get(i).map(|w| w.popup.hwnd) else { return };
+        let Some((hwnd, kind, wid)) = self.list.get(i).map(|w| (w.popup.hwnd, w.kind, w.id)) else { return };
         let already = self.editing_widget == Some(hwnd);
         if !already {
             self.end_schedule_edit();
         }
-        if let Some(sv) = self.list.get_mut(i).and_then(|w| w.sched.as_mut()) {
-            if sv.adding.is_none() {
-                sv.adding = Some(String::new());
+        if kind.is_schedule() {
+            if let Some(sv) = self.list.get_mut(i).and_then(|w| w.sched.as_mut()) {
+                if sv.adding.is_none() {
+                    sv.adding = Some(String::new());
+                }
+                sv.caret = true;
+                sv.surrogate = None;
             }
-            sv.caret = true;
-            sv.surrogate = None;
+        } else if kind == Kind::Sticky {
+            let existing = self.stickies.text(wid).to_string();
+            if let Some(wd) = self.list.get_mut(i) {
+                if wd.draft.is_none() {
+                    wd.draft = Some(existing);
+                }
+                wd.caret = true;
+                wd.surrogate = None;
+            }
+        } else {
+            if let Some(wd) = self.list.get_mut(i) {
+                if wd.draft.is_none() {
+                    wd.draft = Some(String::new());
+                }
+                wd.caret = true;
+                wd.surrogate = None;
+            }
         }
         self.editing_widget = Some(hwnd);
         unsafe {
@@ -2498,11 +2898,23 @@ impl Mgr {
             }
         }
         if let Some(i) = self.index_of(hwnd) {
+            let kind = self.list[i].kind;
+            let wid = self.list[i].id;
+            if kind == Kind::Sticky {
+                if let Some(text) = self.list[i].draft.take() {
+                    self.stickies.set_text(wid, text);
+                    self.sticky_rev = self.sticky_rev.wrapping_add(1);
+                    self.save_stickies();
+                }
+            }
             if let Some(sv) = self.list[i].sched.as_mut() {
                 sv.adding = None;
                 sv.caret = false;
                 sv.surrogate = None;
             }
+            self.list[i].draft = None;
+            self.list[i].caret = false;
+            self.list[i].surrogate = None;
             self.paint(i);
         }
     }
@@ -2517,8 +2929,78 @@ impl Mgr {
         if let Some(i) = self.index_of(hwnd) {
             if let Some(sv) = self.list[i].sched.as_mut() {
                 sv.caret = !sv.caret;
+            } else {
+                self.list[i].caret = !self.list[i].caret;
             }
             self.paint(i);
+        }
+    }
+
+    fn commit_widget_edit(&mut self, i: usize) {
+        let Some(kind) = self.list.get(i).map(|w| w.kind) else { return };
+        let today = today_date();
+        let now = crate::tasks::now();
+        match kind {
+            Kind::Schedule | Kind::ScheduleLarge | Kind::ScheduleWide => {
+                let (draft, sel, mode, color, repeat) = match self.list[i].sched.as_mut() {
+                    Some(sv) => (
+                        sv.adding.as_mut().map(std::mem::take).unwrap_or_default(),
+                        sv.selected,
+                        sv.mode,
+                        sv.add_color,
+                        sv.add_repeat,
+                    ),
+                    None => (String::new(), today, ViewMode::Week, 0, RepeatMode::Once),
+                };
+                if !draft.trim().is_empty() {
+                    let looks_timetable = mode == ViewMode::Week
+                        || repeat != RepeatMode::Once
+                        || draft.split_whitespace().next().is_some_and(|w| w.contains('-') || w.contains('–'));
+                    if looks_timetable {
+                        if let Some(id) = self.timetable.add_input(&draft, sel, repeat, color) {
+                            log::line("widgets", &format!("jadwal blok #{id} ditambahkan"));
+                            self.on_timetable_changed();
+                        }
+                    } else if let Some(id) = crate::tasks::with(|l| l.add_on_date(&draft, sel, now)) {
+                        log::line("widgets", &format!("jadwal #{id} ditambahkan dari widget"));
+                        crate::tasks::changed();
+                    }
+                }
+                self.end_schedule_edit();
+            }
+            Kind::TodoCard => {
+                let draft = self.list[i].draft.as_mut().map(std::mem::take).unwrap_or_default();
+                if !draft.trim().is_empty() {
+                    if let Some(id) = crate::tasks::with(|l| l.add_on_date(&draft, today, now)) {
+                        log::line("widgets", &format!("tugas #{id} ditambahkan dari kartu to-do"));
+                        crate::tasks::changed();
+                    }
+                }
+                self.end_schedule_edit();
+            }
+            Kind::Deadline => {
+                let draft = self.list[i].draft.as_mut().map(std::mem::take).unwrap_or_default();
+                if let Some((title, date)) = nacre_core::desk_data::parse_deadline_input(&draft, today, now) {
+                    if let Some(id) = crate::tasks::with(|l| l.add_on_date(&title, date, now)) {
+                        log::line("widgets", &format!("tenggat #{id} ditambahkan"));
+                        crate::tasks::changed();
+                    }
+                }
+                self.end_schedule_edit();
+            }
+            Kind::Habit => {
+                let draft = self.list[i].draft.as_mut().map(std::mem::take).unwrap_or_default();
+                let color = self.list[i].add_color;
+                if let Some(id) = self.habits.add(&draft, color) {
+                    log::line("widgets", &format!("kebiasaan #{id} ditambahkan"));
+                    self.on_habits_changed();
+                }
+                self.end_schedule_edit();
+            }
+            Kind::Sticky => {
+                self.end_schedule_edit();
+            }
+            _ => self.end_schedule_edit(),
         }
     }
 
@@ -2527,29 +3009,33 @@ impl Mgr {
             return;
         }
         let Some(i) = self.index_of(hwnd) else { return };
+        let kind = self.list[i].kind;
         match unit {
-            13 => {
-                let (draft, sel) = match self.list[i].sched.as_mut() {
-                    Some(sv) => (sv.adding.as_mut().map(std::mem::take).unwrap_or_default(), sv.selected),
-                    None => (String::new(), today_date()),
-                };
-                if !draft.trim().is_empty() {
-                    if let Some(id) = crate::tasks::with(|l| l.add_on_date(&draft, sel, crate::tasks::now())) {
-                        log::line("widgets", &format!("jadwal #{id} ditambahkan dari widget"));
-                        crate::tasks::changed();
-                    }
-                }
-                self.end_schedule_edit();
-            }
             27 => {
                 self.end_schedule_edit();
             }
+            13 if kind != Kind::Sticky => {
+                self.commit_widget_edit(i);
+            }
             _ => {
-                let changed = self.list[i].sched.as_mut().is_some_and(|sv| {
-                    let c = sv.push_utf16_unit(unit);
-                    sv.caret = true;
-                    c
-                });
+                let changed = if kind.is_schedule() {
+                    self.list[i].sched.as_mut().is_some_and(|sv| {
+                        let c = sv.push_utf16_unit(unit);
+                        sv.caret = true;
+                        c
+                    })
+                } else {
+                    let wd = &mut self.list[i];
+                    let allow_nl = kind == Kind::Sticky;
+                    let cap = if kind == Kind::Sticky { 360 } else { 100 };
+                    if let Some(d) = wd.draft.as_mut() {
+                        let c = Self::push_utf16_draft(d, &mut wd.surrogate, unit, allow_nl, cap);
+                        wd.caret = true;
+                        c
+                    } else {
+                        false
+                    }
+                };
                 if changed {
                     self.paint(i);
                 }
@@ -2639,6 +3125,52 @@ impl Mgr {
             HitAction::AddField => {
                 self.begin_schedule_edit(i);
             }
+            HitAction::CommitAdd => {
+                if self.editing_widget == Some(hwnd) {
+                    self.commit_widget_edit(i);
+                } else {
+                    self.begin_schedule_edit(i);
+                }
+            }
+            HitAction::PickColor(c) => {
+                if let Some(sv) = self.list[i].sched.as_mut() {
+                    sv.add_color = c % 8;
+                } else {
+                    self.list[i].add_color = c % 8;
+                }
+                self.paint(i);
+            }
+            HitAction::CycleRepeat => {
+                if let Some(sv) = self.list[i].sched.as_mut() {
+                    sv.add_repeat = sv.add_repeat.next();
+                }
+                self.paint(i);
+            }
+            HitAction::CycleBlockColor(id) => {
+                if self.timetable.cycle_color(id) {
+                    self.on_timetable_changed();
+                }
+            }
+            HitAction::DeleteBlock(id) => {
+                if self.timetable.remove(id) {
+                    self.on_timetable_changed();
+                }
+            }
+            HitAction::ToggleHabitDay(id, day) => {
+                if self.habits.toggle_day(id, day) {
+                    self.on_habits_changed();
+                }
+            }
+            HitAction::CycleHabitColor(id) => {
+                if self.habits.cycle_color(id) {
+                    self.on_habits_changed();
+                }
+            }
+            HitAction::DeleteHabit(id) => {
+                if self.habits.remove(id) {
+                    self.on_habits_changed();
+                }
+            }
             HitAction::ScrollUp | HitAction::ScrollDown => {
                 let delta = if act == HitAction::ScrollUp { -1 } else { 1 };
                 self.scroll_schedule_list(i, delta);
@@ -2647,14 +3179,37 @@ impl Mgr {
     }
 
     fn scroll_schedule_list(&mut self, i: usize, delta: i32) {
-        let Some((kind, sel, mode, adding)) = self.list.get(i).and_then(|w| {
-            w.sched.as_ref().map(|s| (w.kind, s.selected, s.mode, s.adding.is_some()))
-        }) else { return };
-        let total = self.entries_for_date(sel).len();
-        let visible = visible_cap_for(kind, mode, adding);
-        let moved = self.list[i].sched.as_mut().is_some_and(|s| s.scroll_by(delta, total, visible));
-        if moved {
-            self.paint(i);
+        let Some(kind) = self.list.get(i).map(|w| w.kind) else { return };
+        if kind.is_schedule() {
+            let Some((sel, mode, adding)) = self.list[i].sched.as_ref().map(|s| (s.selected, s.mode, s.adding.is_some())) else { return };
+            let total = self.entries_for_date(sel).len();
+            let visible = visible_cap_for(kind, mode, adding);
+            let moved = self.list[i].sched.as_mut().is_some_and(|s| s.scroll_by(delta, total, visible));
+            if moved {
+                self.paint(i);
+            }
+        } else {
+            let total = match kind {
+                Kind::TodoCard => {
+                    let today = today_date();
+                    crate::tasks::with(|l| l.for_day(today, today).len())
+                }
+                Kind::Deadline => self.upcoming_deadlines().len(),
+                Kind::Habit => self.habits.habits.len(),
+                _ => 0,
+            };
+            let visible = visible_cap_for(kind, ViewMode::Month, self.list[i].draft.is_some());
+            let max = total.saturating_sub(visible);
+            let cur = self.list[i].scroll;
+            let next = if delta < 0 {
+                cur.saturating_sub(delta.unsigned_abs() as usize)
+            } else {
+                (cur + delta as usize).min(max)
+            };
+            if next != cur {
+                self.list[i].scroll = next;
+                self.paint(i);
+            }
         }
     }
 
@@ -2666,6 +3221,10 @@ impl Mgr {
         let m = MARGIN * self.dpi;
         let (lx, ly) = (client_x - m, client_y - m);
         let in_list = self.list[i].list_rect.is_some_and(|r| hit(r, lx, ly));
+        if !self.list[i].kind.is_schedule() {
+            self.scroll_schedule_list(i, step);
+            return;
+        }
         if in_list {
             self.scroll_schedule_list(i, step);
         } else {
@@ -2982,6 +3541,11 @@ impl Mgr {
         let Some(h) = self.pending_remove.take() else { return };
         if let Some(i) = self.list.iter().position(|w| w.popup.hwnd == h) {
             let w = self.list.remove(i);
+            if w.kind == Kind::Sticky {
+                self.stickies.remove(w.id);
+                self.sticky_rev = self.sticky_rev.wrapping_add(1);
+                self.save_stickies();
+            }
             unsafe {
                 let _ = DestroyWindow(w.popup.hwnd);
             }
@@ -3001,7 +3565,8 @@ impl Mgr {
         match kind {
             Kind::Clock | Kind::WorldClock | Kind::Digital => launch::open("ms-clock:"),
             Kind::Calendar | Kind::Month => launch::open("ms-actioncenter:"),
-            Kind::Schedule | Kind::ScheduleLarge => launch::open("outlookcal:"),
+            Kind::Schedule | Kind::ScheduleLarge | Kind::ScheduleWide => launch::open("outlookcal:"),
+            Kind::TodoCard | Kind::Sticky | Kind::Deadline | Kind::Habit => {}
             Kind::Battery => launch::open("ms-settings:batterysaver"),
             Kind::System => launch::show("taskmgr.exe", ""),
         }
@@ -3015,17 +3580,29 @@ impl Mgr {
         }
         let mut items = Vec::new();
         if let Some(w) = self.list.get(i) {
-            if w.kind.interactive() {
-                items.push(MItem::action(CMD_THEME, prefs::tr("Ganti tema jadwal"), true));
-                items.push(MItem::action(CMD_CUSTOMIZE, prefs::tr("Kustomisasi jadwal\u{2026}"), true));
+            // Per-widget customization (Image 1 & Image 2): every card can pick its own pastel color & frame!
+            items.push(MItem::action(CMD_THEME, prefs::tr("Ganti warna kartu ini"), true));
+            items.push(MItem::action(CMD_FRAME, prefs::tr("Ganti bingkai kartu ini"), true));
+            if w.theme_override.is_some() || w.frame_override.is_some() {
+                items.push(MItem::action(CMD_RESET_STYLE, prefs::tr("Reset gaya kartu ini"), true));
+            }
+            if w.kind.is_schedule() {
+                items.push(MItem::action(CMD_QUICK_ADD, prefs::tr("Tambah jadwal baru"), true));
                 let not_today = w.sched.as_ref().is_some_and(|s| !s.is_today(today_date()));
                 if not_today {
                     items.push(MItem::action(CMD_TODAY, prefs::tr("Kembali ke hari ini"), true));
                 }
                 items.push(MItem::action(CMD_OPEN_CAL, prefs::tr("Buka Kalender"), true));
-            } else if matches!(w.kind, Kind::Calendar | Kind::Month) {
-                items.push(MItem::action(CMD_CUSTOMIZE, prefs::tr("Kustomisasi jadwal\u{2026}"), true));
+            } else if w.kind == Kind::Sticky {
+                items.push(MItem::action(CMD_QUICK_ADD, prefs::tr("Edit catatan"), true));
+            } else if w.kind == Kind::TodoCard {
+                items.push(MItem::action(CMD_QUICK_ADD, prefs::tr("Tambah tugas…"), true));
+            } else if w.kind == Kind::Deadline {
+                items.push(MItem::action(CMD_QUICK_ADD, prefs::tr("Tambah tenggat"), true));
+            } else if w.kind == Kind::Habit {
+                items.push(MItem::action(CMD_QUICK_ADD, prefs::tr("Tambah kebiasaan"), true));
             }
+            items.push(MItem::action(CMD_CUSTOMIZE, prefs::tr("Kustomisasi widget\u{2026}"), true));
         }
         items.push(MItem::action(CMD_EDIT, prefs::tr("Edit Widget\u{2026}"), true));
         items.push(MItem::action(CMD_REMOVE, prefs::tr("Hapus Widget"), true));
@@ -3144,6 +3721,7 @@ impl Mgr {
             let (gl, cc) = match c {
                 Category::Clock => ("\u{E121}", ORANGE),
                 Category::Calendar => ("\u{E787}", RED),
+                Category::Notes => ("\u{E70B}", [232, 108, 152]),
                 Category::Battery => ("\u{E83F}", GREEN),
                 Category::System => ("\u{E950}", BLUE),
             };
@@ -3356,7 +3934,34 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 let Some(i) = mg.menu_for.take() else { return };
                 match id {
                     CMD_THEME => {
-                        prefs::update(|s| s.sched_theme = s.sched_theme.next());
+                        if let Some(w) = mg.list.get_mut(i) {
+                            let next = w.effective_theme().next();
+                            w.theme_override = Some(next);
+                            if let Some(sv) = w.sched.as_mut() {
+                                sv.theme = next;
+                            }
+                            mg.save();
+                            mg.paint(i);
+                        }
+                    }
+                    CMD_FRAME => {
+                        if let Some(w) = mg.list.get_mut(i) {
+                            let next = (w.effective_frame() + 1) % 4;
+                            w.frame_override = Some(next);
+                            mg.save();
+                            mg.rebuild_all();
+                        }
+                    }
+                    CMD_RESET_STYLE => {
+                        if let Some(w) = mg.list.get_mut(i) {
+                            w.theme_override = None;
+                            w.frame_override = None;
+                            mg.save();
+                            mg.rebuild_all();
+                        }
+                    }
+                    CMD_QUICK_ADD => {
+                        mg.begin_schedule_edit(i);
                     }
                     CMD_CUSTOMIZE => {
                         let comp = mg.comp.clone();

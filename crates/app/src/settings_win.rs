@@ -166,6 +166,7 @@ enum Action {
     SchedWeekStart(u8),
     SchedShowTasks,
     SchedShowEvents,
+    SchedShowLunar,
     QuitAbra,
 }
 
@@ -184,6 +185,7 @@ enum RowDef {
     Slider(&'static str, u8, u8),
     Pick(&'static str, String, Action),
     Swatches(&'static str, usize),
+    ThemeSwatches(&'static str, usize),
     SchedSwatches(&'static str, usize),
     Thumbs(&'static str, Vec<(&'static str, Thumb, Action)>, usize),
     Radios(Vec<(&'static str, Action)>, usize),
@@ -204,7 +206,7 @@ const ACCENT_NAMES: [&str; 9] = ["Multiwarna", "Biru", "Ungu", "Merah Muda", "Me
 
 fn row_label(r: &RowDef) -> &'static str {
     match r {
-        RowDef::Toggle(l, ..) | RowDef::Seg(l, ..) | RowDef::Slider(l, ..) | RowDef::Pick(l, ..) | RowDef::Swatches(l, ..) | RowDef::SchedSwatches(l, ..) | RowDef::Thumbs(l, ..) | RowDef::Text(l, ..) | RowDef::Order(l, ..) => l,
+        RowDef::Toggle(l, ..) | RowDef::Seg(l, ..) | RowDef::Slider(l, ..) | RowDef::Pick(l, ..) | RowDef::Swatches(l, ..) | RowDef::ThemeSwatches(l, ..) | RowDef::SchedSwatches(l, ..) | RowDef::Thumbs(l, ..) | RowDef::Text(l, ..) | RowDef::Order(l, ..) => l,
         RowDef::Radios(..) | RowDef::Theme(..) => "",
     }
 }
@@ -576,7 +578,7 @@ impl Win {
             RowDef::Slider(..) => 50.0,
             RowDef::Thumbs(..) => 96.0,
             RowDef::Radios(..) => 34.0,
-            RowDef::Swatches(..) | RowDef::SchedSwatches(..) => 58.0,
+            RowDef::Swatches(..) | RowDef::ThemeSwatches(..) | RowDef::SchedSwatches(..) => 58.0,
             _ => 44.0,
         }
     }
@@ -689,6 +691,27 @@ impl Win {
                         }
                         let v = if i == 0 { nacre_core::settings::ACCENT_MULTI } else if i > nacre_core::settings::ACCENTS.len() { ACCENT_KEEP } else { (i - 1) as u8 };
                         self.region(sx - 2.0 * d, y, dia + 4.0 * d, rh, Action::Accent(v));
+                        sx += dia + gap;
+                    }
+                }
+                RowDef::ThemeSwatches(label, sel) => {
+                    use nacre_core::schedule::WidgetTheme;
+                    self.text(c, label, lx, y + 13.0 * d, 13.5, 400, look.fg, 0.95, 0);
+                    let (dia, gap) = (19.0 * d, 10.0 * d);
+                    let all = WidgetTheme::ALL;
+                    let total_w = all.len() as f32 * (dia + gap) - gap;
+                    let mut sx = rx - total_w;
+                    let cy = y + 12.0 * d;
+                    for (i, theme) in all.into_iter().enumerate() {
+                        let rgb = theme.swatch_rgb();
+                        self.rect(c, sx - 1.0 * d, cy - 1.0 * d, dia + 2.0 * d, dia + 2.0 * d, (dia + 2.0 * d) / 2.0, col(look.fg, 48));
+                        self.rect(c, sx, cy, dia, dia, dia / 2.0, col(rgb, 255));
+                        if i == *sel {
+                            let dot_c = if theme == WidgetTheme::Night { Color { A: 255, R: 255, G: 255, B: 255 } } else { Color { A: 220, R: 40, G: 40, B: 48 } };
+                            self.rect(c, sx + dia * 0.32, cy + dia * 0.32, dia * 0.36, dia * 0.36, dia * 0.18, dot_c);
+                            self.text(c, prefs::tr(theme.title()), sx + dia / 2.0, cy + dia + 5.0 * d, 10.5, 500, look.fg, 0.72, 1);
+                        }
+                        self.region(sx - 2.0 * d, y, dia + 4.0 * d, rh, Action::SchedTheme(theme));
                         sx += dia + gap;
                     }
                 }
@@ -1294,30 +1317,39 @@ impl Win {
             }
             8 => {
                 use nacre_core::schedule::{ViewMode, WidgetTheme};
-                let theme_opts: Vec<(&'static str, Action)> = WidgetTheme::ALL.into_iter().map(|t| (prefs::tr(t.title()), Action::SchedTheme(t))).collect();
                 let theme_sel = WidgetTheme::ALL.iter().position(|t| *t == s.sched_theme).unwrap_or(0);
                 let mode_opts: Vec<(&'static str, Action)> = ViewMode::ALL.into_iter().map(|m| (m.label(s.lang), Action::SchedMode(m))).collect();
-                let mode_sel = ViewMode::ALL.iter().position(|m| *m == s.sched_default_mode).unwrap_or(2);
+                let mode_sel = ViewMode::ALL.iter().position(|m| *m == s.sched_default_mode).unwrap_or(1);
                 vec![
                     (
                         None,
                         vec![
-                            RowDef::Seg(prefs::tr("Material widget"), vec![(prefs::tr("Original"), Action::WidgetStyle(0)), (prefs::tr("Crystal"), Action::WidgetStyle(1))], s.widget_style.min(1) as usize),
+                            RowDef::Seg(
+                                prefs::tr("Gaya kartu widget"),
+                                vec![
+                                    (prefs::tr("Original"), Action::WidgetStyle(0)),
+                                    (prefs::tr("Crystal"), Action::WidgetStyle(1)),
+                                    (prefs::tr("Kertas Pin"), Action::WidgetStyle(2)),
+                                    (prefs::tr("Transparan"), Action::WidgetStyle(3)),
+                                ],
+                                s.widget_style.min(3) as usize,
+                            ),
+                            RowDef::ThemeSwatches(prefs::tr("Tema widget bawaan"), theme_sel),
+                            RowDef::SchedSwatches(prefs::tr("Aksen jadwal"), (s.sched_accent as usize).min(nacre_core::settings::ACCENTS.len())),
+                            RowDef::Slider(prefs::tr("Kelengkungan kartu"), s.sched_round, 14),
                             RowDef::Pick(prefs::tr("Widget desktop"), prefs::tr("Tambah widget").to_string(), Action::WidgetGallery),
                         ],
                     ),
                     (
                         Some(prefs::tr("Kustomisasi widget jadwal")),
                         vec![
-                            RowDef::Seg(prefs::tr("Tema jadwal"), theme_opts, theme_sel),
-                            RowDef::SchedSwatches(prefs::tr("Aksen jadwal"), (s.sched_accent as usize).min(nacre_core::settings::ACCENTS.len())),
                             RowDef::Seg(prefs::tr("Tampilan awal"), mode_opts, mode_sel),
+                            RowDef::Toggle(prefs::tr("Tampilkan tanggal Imlek"), s.sched_show_lunar, Action::SchedShowLunar),
                             RowDef::Seg(
                                 prefs::tr("Awal minggu"),
                                 vec![(prefs::tr("Otomatis"), Action::SchedWeekStart(0)), (prefs::tr("Senin"), Action::SchedWeekStart(1)), (prefs::tr("Minggu"), Action::SchedWeekStart(2))],
                                 (s.sched_week_start as usize).min(2),
                             ),
-                            RowDef::Slider(prefs::tr("Kelengkungan kartu"), s.sched_round, 14),
                             RowDef::Text(prefs::tr("Judul jadwal kustom"), s.sched_title.as_str().to_string(), prefs::tr("Bawaan (Bulan / Pekan)").to_string(), 3),
                             RowDef::Toggle(prefs::tr("Tampilkan tugas di jadwal"), s.sched_show_tasks, Action::SchedShowTasks),
                             RowDef::Toggle(prefs::tr("Tampilkan acara kalender"), s.sched_show_events, Action::SchedShowEvents),
@@ -1885,6 +1917,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::SchedWeekStart(v)) => prefs::update(|s| s.sched_week_start = v),
                 Some(Action::SchedShowTasks) => prefs::update(|s| s.sched_show_tasks = !s.sched_show_tasks),
                 Some(Action::SchedShowEvents) => prefs::update(|s| s.sched_show_events = !s.sched_show_events),
+                Some(Action::SchedShowLunar) => prefs::update(|s| s.sched_show_lunar = !s.sched_show_lunar),
                 Some(Action::QuitAbra) => {
                     crate::mainwin::request_quit();
                 }

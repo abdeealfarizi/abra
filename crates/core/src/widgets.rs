@@ -1,3 +1,5 @@
+use crate::schedule::WidgetTheme;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Clock,
@@ -6,6 +8,11 @@ pub enum Kind {
     Month,
     Schedule,
     ScheduleLarge,
+    ScheduleWide,
+    TodoCard,
+    Sticky,
+    Deadline,
+    Habit,
     Digital,
     Battery,
     System,
@@ -15,17 +22,19 @@ pub enum Kind {
 pub enum Category {
     Clock,
     Calendar,
+    Notes,
     Battery,
     System,
 }
 
 impl Category {
-    pub const ALL: [Category; 4] = [Category::Clock, Category::Calendar, Category::Battery, Category::System];
+    pub const ALL: [Category; 5] = [Category::Clock, Category::Calendar, Category::Notes, Category::Battery, Category::System];
 
     pub fn title(self) -> &'static str {
         match self {
             Category::Clock => "Jam",
             Category::Calendar => "Kalender",
+            Category::Notes => "Catatan & Tugas",
             Category::Battery => "Baterai",
             Category::System => "Sistem",
         }
@@ -33,14 +42,19 @@ impl Category {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 9] = [
+    pub const ALL: [Kind; 14] = [
+        Kind::ScheduleWide,
+        Kind::ScheduleLarge,
+        Kind::Schedule,
+        Kind::TodoCard,
+        Kind::Sticky,
+        Kind::Deadline,
+        Kind::Habit,
+        Kind::Calendar,
+        Kind::Month,
         Kind::Clock,
         Kind::WorldClock,
         Kind::Digital,
-        Kind::Calendar,
-        Kind::Month,
-        Kind::Schedule,
-        Kind::ScheduleLarge,
         Kind::Battery,
         Kind::System,
     ];
@@ -53,6 +67,11 @@ impl Kind {
             Kind::Month => "month",
             Kind::Schedule => "schedule",
             Kind::ScheduleLarge => "schedule_large",
+            Kind::ScheduleWide => "schedule_wide",
+            Kind::TodoCard => "todo_card",
+            Kind::Sticky => "sticky",
+            Kind::Deadline => "deadline",
+            Kind::Habit => "habit",
             Kind::Digital => "digital",
             Kind::Battery => "battery",
             Kind::System => "system",
@@ -65,8 +84,10 @@ impl Kind {
 
     pub fn cells(self) -> (u32, u32) {
         match self {
-            Kind::WorldClock | Kind::Schedule => (2, 1),
-            Kind::ScheduleLarge => (2, 2),
+            Kind::WorldClock | Kind::Schedule | Kind::Habit => (2, 1),
+            Kind::TodoCard => (1, 2),
+            Kind::ScheduleLarge | Kind::Deadline => (2, 2),
+            Kind::ScheduleWide => (3, 2),
             _ => (1, 1),
         }
     }
@@ -74,7 +95,8 @@ impl Kind {
     pub fn category(self) -> Category {
         match self {
             Kind::Clock | Kind::WorldClock | Kind::Digital => Category::Clock,
-            Kind::Calendar | Kind::Month | Kind::Schedule | Kind::ScheduleLarge => Category::Calendar,
+            Kind::Calendar | Kind::Month | Kind::Schedule | Kind::ScheduleLarge | Kind::ScheduleWide => Category::Calendar,
+            Kind::TodoCard | Kind::Sticky | Kind::Deadline | Kind::Habit => Category::Notes,
             Kind::Battery => Category::Battery,
             Kind::System => Category::System,
         }
@@ -88,6 +110,11 @@ impl Kind {
             Kind::Month => "Bulan",
             Kind::Schedule => "Jadwal",
             Kind::ScheduleLarge => "Jadwal Besar",
+            Kind::ScheduleWide => "Jadwal Mingguan",
+            Kind::TodoCard => "Daftar Tugas",
+            Kind::Sticky => "Catatan Tempel",
+            Kind::Deadline => "Tenggat",
+            Kind::Habit => "Kebiasaan",
             Kind::Digital => "Jam Digital",
             Kind::Battery => "Status",
             Kind::System => "Monitor Sistem",
@@ -102,6 +129,11 @@ impl Kind {
             Kind::Month => "Lihat kalender bulan ini.",
             Kind::Schedule => "Kalender dan jadwal interaktif.",
             Kind::ScheduleLarge => "Kalender penuh dan agenda interaktif.",
+            Kind::ScheduleWide => "Jadwal mingguan warna-warni & agenda.",
+            Kind::TodoCard => "Kartu tugas pastel dengan tambah cepat.",
+            Kind::Sticky => "Catatan tempel pastel bisa diketik.",
+            Kind::Deadline => "Hitung mundur tenggat dan jadwal penting.",
+            Kind::Habit => "Pelacak kebiasaan harian & streak.",
             Kind::Digital => "Lihat jam dan tanggal dalam angka.",
             Kind::Battery => "Lihat status baterai perangkat.",
             Kind::System => "Lihat pemakaian CPU dan memori.",
@@ -117,7 +149,14 @@ impl Kind {
     }
 
     pub fn interactive(self) -> bool {
-        matches!(self, Kind::Schedule | Kind::ScheduleLarge)
+        matches!(
+            self,
+            Kind::Schedule | Kind::ScheduleLarge | Kind::ScheduleWide | Kind::TodoCard | Kind::Sticky | Kind::Deadline | Kind::Habit
+        )
+    }
+
+    pub fn is_schedule(self) -> bool {
+        matches!(self, Kind::Schedule | Kind::ScheduleLarge | Kind::ScheduleWide)
     }
 }
 
@@ -129,15 +168,38 @@ pub fn size_of(k: Kind, dpi: f32) -> (f32, f32) {
     ((cw as f32 * CELL + (cw - 1) as f32 * GAP) * dpi, (ch as f32 * CELL + (ch - 1) as f32 * GAP) * dpi)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Placed {
     pub kind: Kind,
     pub x: i32,
     pub y: i32,
+    pub id: u32,
+    pub theme: Option<WidgetTheme>,
+    pub frame: Option<u8>,
+}
+
+impl Placed {
+    pub fn simple(kind: Kind, x: i32, y: i32) -> Self {
+        Self { kind, x, y, id: 0, theme: None, frame: None }
+    }
 }
 
 pub fn to_text(list: &[Placed]) -> String {
-    list.iter().map(|p| format!("{} {} {}\n", p.kind.key(), p.x, p.y)).collect()
+    let mut out = String::new();
+    for p in list {
+        out.push_str(&format!("{} {} {}", p.kind.key(), p.x, p.y));
+        if p.id != 0 {
+            out.push_str(&format!(" id={}", p.id));
+        }
+        if let Some(t) = p.theme {
+            out.push_str(&format!(" theme={}", t.key()));
+        }
+        if let Some(f) = p.frame {
+            out.push_str(&format!(" frame={}", f.min(3)));
+        }
+        out.push('\n');
+    }
+    out
 }
 
 pub fn from_text(t: &str) -> Vec<Placed> {
@@ -148,7 +210,20 @@ pub fn from_text(t: &str) -> Vec<Placed> {
             let kind = Kind::parse(it.next()?)?;
             let x = it.next()?.parse().ok()?;
             let y = it.next()?.parse().ok()?;
-            Some(Placed { kind, x, y })
+            let mut id = 0u32;
+            let mut theme = None;
+            let mut frame = None;
+            for tok in it {
+                if let Some((k, v)) = tok.split_once('=') {
+                    match k {
+                        "id" => id = v.parse().unwrap_or(id),
+                        "theme" => theme = WidgetTheme::parse(v),
+                        "frame" => frame = v.parse::<u8>().ok().map(|n| n.min(3)),
+                        _ => {}
+                    }
+                }
+            }
+            Some(Placed { kind, x, y, id, theme, frame })
         })
         .collect()
 }
@@ -324,9 +399,12 @@ mod tests {
 
     #[test]
     fn placed_round_trips_and_skips_junk() {
-        let list = vec![Placed { kind: Kind::Clock, x: 10, y: -20 }, Placed { kind: Kind::WorldClock, x: 300, y: 40 }];
+        let list = vec![
+            Placed::simple(Kind::Clock, 10, -20),
+            Placed { kind: Kind::Sticky, x: 300, y: 40, id: 7, theme: Some(WidgetTheme::Butter), frame: Some(2) },
+        ];
         assert_eq!(from_text(&to_text(&list)), list);
-        assert_eq!(from_text("nope 1 2\nclock x 3\nbattery 5 6\n"), vec![Placed { kind: Kind::Battery, x: 5, y: 6 }]);
+        assert_eq!(from_text("nope 1 2\nclock x 3\nbattery 5 6\n"), vec![Placed::simple(Kind::Battery, 5, 6)]);
     }
 
     #[test]
@@ -405,16 +483,30 @@ mod tests {
     #[test]
     fn schedule_kinds_round_trip_and_size() {
         let list = vec![
-            Placed { kind: Kind::Schedule, x: 0, y: 0 },
-            Placed { kind: Kind::ScheduleLarge, x: 360, y: 0 },
+            Placed::simple(Kind::Schedule, 0, 0),
+            Placed::simple(Kind::ScheduleLarge, 360, 0),
+            Placed::simple(Kind::ScheduleWide, 0, 360),
+            Placed::simple(Kind::TodoCard, 540, 0),
+            Placed::simple(Kind::Sticky, 540, 360),
+            Placed::simple(Kind::Deadline, 720, 0),
+            Placed::simple(Kind::Habit, 720, 360),
         ];
         assert_eq!(from_text(&to_text(&list)), list);
         assert_eq!(Kind::Schedule.cells(), (2, 1));
         assert_eq!(Kind::ScheduleLarge.cells(), (2, 2));
+        assert_eq!(Kind::ScheduleWide.cells(), (3, 2));
+        assert_eq!(Kind::TodoCard.cells(), (1, 2));
+        assert_eq!(Kind::Sticky.cells(), (1, 1));
+        assert_eq!(Kind::Deadline.cells(), (2, 2));
+        assert_eq!(Kind::Habit.cells(), (2, 1));
         assert!(Kind::Schedule.interactive());
         assert!(Kind::ScheduleLarge.interactive());
+        assert!(Kind::ScheduleWide.interactive());
+        assert!(Kind::Sticky.interactive());
         assert!(!Kind::Month.interactive());
         assert_eq!(size_of(Kind::Schedule, 1.0), (344.0, 164.0));
         assert_eq!(size_of(Kind::ScheduleLarge, 1.0), (344.0, 344.0));
+        assert_eq!(size_of(Kind::ScheduleWide, 1.0), (524.0, 344.0));
+        assert_eq!(size_of(Kind::TodoCard, 1.0), (164.0, 344.0));
     }
 }

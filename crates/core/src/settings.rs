@@ -422,6 +422,7 @@ pub struct Settings {
     pub sched_round: u8,
     pub sched_show_tasks: bool,
     pub sched_show_events: bool,
+    pub sched_show_lunar: bool,
     pub sched_title: ShortText,
 }
 
@@ -524,11 +525,12 @@ impl Default for Settings {
             accent_rgb: None,
             sched_theme: WidgetTheme::Classic,
             sched_accent: 0,
-            sched_default_mode: ViewMode::Month,
+            sched_default_mode: ViewMode::Week,
             sched_week_start: 0,
             sched_round: 85,
             sched_show_tasks: true,
             sched_show_events: true,
+            sched_show_lunar: true,
             sched_title: ShortText::EMPTY,
         }
     }
@@ -737,7 +739,7 @@ impl Settings {
                         s.notch_island = b;
                     }
                 }
-                "widget_style" => s.widget_style = v.parse::<u8>().map(|n| n.min(1)).unwrap_or(s.widget_style),
+                "widget_style" => s.widget_style = v.parse::<u8>().map(|n| n.min(3)).unwrap_or(s.widget_style),
                 "battery_pct" => s.battery_pct = v.parse::<u8>().map(|n| n.min(2)).unwrap_or(s.battery_pct),
                 "rail" => s.rail = Behavior::parse(v).unwrap_or(s.rail),
                 "dock_reveal" => s.dock_reveal = Reveal::parse(v).unwrap_or(s.dock_reveal),
@@ -775,6 +777,7 @@ impl Settings {
                 "sched_round" => s.sched_round = v.parse::<i32>().map(|n| n.clamp(0, 100) as u8).unwrap_or(s.sched_round),
                 "sched_show_tasks" => s.sched_show_tasks = parse_bool(v).unwrap_or(s.sched_show_tasks),
                 "sched_show_events" => s.sched_show_events = parse_bool(v).unwrap_or(s.sched_show_events),
+                "sched_show_lunar" => s.sched_show_lunar = parse_bool(v).unwrap_or(s.sched_show_lunar),
                 "sched_title" => s.sched_title = ShortText::new(v),
                 "autostart" => {
                     if let Some(b) = parse_bool(v) {
@@ -792,7 +795,7 @@ impl Settings {
 
     pub fn serialize(&self) -> String {
         format!(
-            "# ABRA settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\nrefraction={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nover_fullscreen={}\nclipboard_history={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nrail={}\nnotch_scale={}\nisland_gap={}\nupdate_check={}\nnotch_glow={}\npill_devices={}\npill_notices={}\npill_reminders={}\ntodo_hotkey={}\ndeck_screen={}\nrail_screen={}\nnotch_screen={}\nwidget_screen={}\npreset={}\nvisualizer={}\nfont={}\nreduce_motion={}\nfocus_cat={}\nfocus_mins={}\nbreak_mins={}\nfocus_name={}\nmeeting_companion={}\ncapsule={}\ncapsule_layout={}\ncapsule_decor={}\naccent_rgb={}\ndock_reveal={}\nrail_reveal={}\nnotch_reveal={}\nsched_theme={}\nsched_accent={}\nsched_default_mode={}\nsched_week_start={}\nsched_round={}\nsched_show_tasks={}\nsched_show_events={}\nsched_title={}\nmenubar_tray={}\n",
+            "# ABRA settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\nrefraction={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nover_fullscreen={}\nclipboard_history={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nrail={}\nnotch_scale={}\nisland_gap={}\nupdate_check={}\nnotch_glow={}\npill_devices={}\npill_notices={}\npill_reminders={}\ntodo_hotkey={}\ndeck_screen={}\nrail_screen={}\nnotch_screen={}\nwidget_screen={}\npreset={}\nvisualizer={}\nfont={}\nreduce_motion={}\nfocus_cat={}\nfocus_mins={}\nbreak_mins={}\nfocus_name={}\nmeeting_companion={}\ncapsule={}\ncapsule_layout={}\ncapsule_decor={}\naccent_rgb={}\ndock_reveal={}\nrail_reveal={}\nnotch_reveal={}\nsched_theme={}\nsched_accent={}\nsched_default_mode={}\nsched_week_start={}\nsched_round={}\nsched_show_tasks={}\nsched_show_events={}\nsched_show_lunar={}\nsched_title={}\nmenubar_tray={}\n",
             self.takeover,
             self.dock.key(),
             self.notch.key(),
@@ -896,6 +899,7 @@ impl Settings {
             self.sched_round,
             self.sched_show_tasks,
             self.sched_show_events,
+            self.sched_show_lunar,
             self.sched_title.as_str(),
             self.menubar_tray
         )
@@ -1268,20 +1272,21 @@ menubar_material=true
         let d = Settings::default();
         assert_eq!(d.sched_theme, WidgetTheme::Classic);
         assert_eq!(d.sched_accent, 0);
-        assert!(d.sched_show_tasks && d.sched_show_events);
-        assert_eq!(d.sched_default_mode, ViewMode::Month);
+        assert!(d.sched_show_tasks && d.sched_show_events && d.sched_show_lunar);
+        assert_eq!(d.sched_default_mode, ViewMode::Week);
         assert_eq!(d.sched_week_start, 0);
         assert_eq!(d.sched_round, 85);
         assert!(d.sched_title.is_empty());
 
-        let raw = "sched_theme=ocean\nsched_accent=3\nsched_default_mode=week\nsched_week_start=1\nsched_round=42\nsched_show_tasks=true\nsched_show_events=0\nsched_title=Lich Hoc\n";
+        let raw = "sched_theme=blush\nsched_accent=3\nsched_default_mode=month\nsched_week_start=1\nsched_round=42\nsched_show_tasks=true\nsched_show_events=0\nsched_show_lunar=0\nwidget_style=2\nsched_title=Lich Hoc\n";
         let f = Settings::parse(&Settings::parse(raw).serialize());
-        assert_eq!(f.sched_theme, WidgetTheme::Ocean);
+        assert_eq!(f.sched_theme, WidgetTheme::Blush);
         assert_eq!(f.sched_accent, 3);
-        assert!(f.sched_show_tasks && !f.sched_show_events);
-        assert_eq!(f.sched_default_mode, ViewMode::Week);
+        assert!(f.sched_show_tasks && !f.sched_show_events && !f.sched_show_lunar);
+        assert_eq!(f.sched_default_mode, ViewMode::Month);
         assert_eq!(f.sched_week_start, 1);
         assert_eq!(f.sched_round, 42);
+        assert_eq!(f.widget_style, 2);
         assert_eq!(f.sched_title.as_str(), "Lich Hoc");
         assert!(d.menubar_tray);
         assert!(!Settings::parse(&Settings::parse("menubar_tray=0\n").serialize()).menubar_tray);

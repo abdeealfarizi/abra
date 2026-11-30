@@ -82,28 +82,37 @@ impl ViewMode {
 pub enum WidgetTheme {
     #[default]
     Classic,
-    Ocean,
+    Blush,
+    Butter,
     Matcha,
+    Ocean,
     Lavender,
     Sunset,
+    Night,
 }
 
 impl WidgetTheme {
-    pub const ALL: [WidgetTheme; 5] = [
+    pub const ALL: [WidgetTheme; 8] = [
         WidgetTheme::Classic,
-        WidgetTheme::Ocean,
+        WidgetTheme::Blush,
+        WidgetTheme::Butter,
         WidgetTheme::Matcha,
+        WidgetTheme::Ocean,
         WidgetTheme::Lavender,
         WidgetTheme::Sunset,
+        WidgetTheme::Night,
     ];
 
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "classic" | "macos" | "default" | "standar" | "shin" | "shin_pink" | "pink" | "sakura" => Some(Self::Classic),
-            "ocean" | "laut" | "blue" | "biru" => Some(Self::Ocean),
+            "classic" | "macos" | "default" | "standar" | "shin" | "shin_pink" => Some(Self::Classic),
+            "blush" | "rose" | "pastel" | "pink" | "sakura" => Some(Self::Blush),
+            "butter" | "cream" | "yellow" | "kuning" => Some(Self::Butter),
             "matcha" | "green" | "hijau" | "mint" => Some(Self::Matcha),
+            "ocean" | "laut" | "blue" | "biru" | "sky" => Some(Self::Ocean),
             "lavender" | "lavendel" | "purple" | "ungu" | "lilac" => Some(Self::Lavender),
             "sunset" | "senja" | "orange" | "amber" | "peach" => Some(Self::Sunset),
+            "night" | "malam" | "dark" | "gelap" => Some(Self::Night),
             _ => None,
         }
     }
@@ -111,20 +120,39 @@ impl WidgetTheme {
     pub fn key(self) -> &'static str {
         match self {
             Self::Classic => "classic",
-            Self::Ocean => "ocean",
+            Self::Blush => "blush",
+            Self::Butter => "butter",
             Self::Matcha => "matcha",
+            Self::Ocean => "ocean",
             Self::Lavender => "lavender",
             Self::Sunset => "sunset",
+            Self::Night => "night",
         }
     }
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Classic => "macOS",
-            Self::Ocean => "Laut",
+            Self::Blush => "Pastel Merah Muda",
+            Self::Butter => "Krim Mentega",
             Self::Matcha => "Matcha",
+            Self::Ocean => "Laut",
             Self::Lavender => "Lavendel",
             Self::Sunset => "Senja",
+            Self::Night => "Malam",
+        }
+    }
+
+    pub fn swatch_rgb(self) -> [u8; 3] {
+        match self {
+            Self::Classic => [236, 236, 240],
+            Self::Blush => [246, 178, 204],
+            Self::Butter => [252, 224, 132],
+            Self::Matcha => [156, 224, 178],
+            Self::Ocean => [144, 206, 255],
+            Self::Lavender => [198, 172, 252],
+            Self::Sunset => [255, 184, 140],
+            Self::Night => [44, 44, 54],
         }
     }
 
@@ -170,6 +198,13 @@ pub enum EntryKind {
         live: LiveStatus,
         color_idx: u8,
     },
+    Block {
+        id: u32,
+        end_min: Option<u32>,
+        color: u8,
+        live: LiveStatus,
+        weekly: bool,
+    },
     Task {
         id: u32,
         done: bool,
@@ -207,6 +242,8 @@ pub struct ScheduleView {
     pub theme: WidgetTheme,
     pub scroll: usize,
     pub adding: Option<String>,
+    pub add_color: u8,
+    pub add_repeat: crate::timetable::RepeatMode,
     pub caret: bool,
     pub surrogate: Option<u16>,
     pub last_today: Date,
@@ -226,6 +263,8 @@ impl ScheduleView {
             theme,
             scroll: 0,
             adding: None,
+            add_color: 0,
+            add_repeat: crate::timetable::RepeatMode::Once,
             caret: false,
             surrogate: None,
             last_today: today,
@@ -450,7 +489,7 @@ pub fn day_summary(entries: &[Entry], lang: Lang) -> String {
     let mut done_tasks = 0usize;
     for e in entries {
         match &e.kind {
-            EntryKind::Event { .. } => events += 1,
+            EntryKind::Event { .. } | EntryKind::Block { .. } => events += 1,
             EntryKind::Task { done: false, .. } => open_tasks += 1,
             EntryKind::Task { done: true, .. } => done_tasks += 1,
         }
@@ -508,6 +547,18 @@ pub fn live_status(date: Date, today: Date, now_min: u32, start_min: u32, durati
 }
 
 pub fn merge_day(date: Date, today: Date, now_min: u32, events: &[CalItem], tasks: &todo::List) -> Vec<Entry> {
+    let empty_tb = crate::timetable::Timetable::default();
+    merge_day_full(date, today, now_min, events, &empty_tb, tasks)
+}
+
+pub fn merge_day_full(
+    date: Date,
+    today: Date,
+    now_min: u32,
+    events: &[CalItem],
+    timetable: &crate::timetable::Timetable,
+    tasks: &todo::List,
+) -> Vec<Entry> {
     let now_epoch = days_from_civil(today.0, today.1, today.2) * 1440 + now_min as i64;
     let mut items: Vec<(u8, u32, u32, Entry)> = Vec::new();
 
@@ -535,6 +586,40 @@ pub fn merge_day(date: Date, today: Date, now_min: u32, events: &[CalItem], task
                     link: ev.link.clone(),
                     live,
                     color_idx: (idx % 4) as u8,
+                },
+            },
+        ));
+    }
+
+    for blk in timetable.for_date(date) {
+        let all_day = blk.start_min.is_none();
+        let dur = match (blk.start_min, blk.end_min) {
+            (Some(s), Some(e)) if e > s => e - s,
+            _ => 45,
+        };
+        let live = match blk.start_min {
+            Some(m) => live_status(date, today, now_min, m, dur),
+            None => {
+                let d_target = days_from_civil(date.0, date.1, date.2);
+                let d_today = days_from_civil(today.0, today.1, today.2);
+                if d_target < d_today { LiveStatus::Past } else { LiveStatus::Upcoming }
+            }
+        };
+        let sort_min = blk.start_min.map_or(0, |m| m + 2);
+        items.push((
+            0,
+            sort_min,
+            5_000 + blk.id,
+            Entry {
+                title: blk.title.clone(),
+                minute: blk.start_min,
+                all_day,
+                kind: EntryKind::Block {
+                    id: blk.id,
+                    end_min: blk.end_min,
+                    color: blk.color,
+                    live,
+                    weekly: matches!(blk.recur, crate::timetable::Recur::Weekly(_)),
                 },
             },
         ));
@@ -718,10 +803,11 @@ mod tests {
         assert_eq!(v.selected, (2027, 4, 1));
 
         v.toggle_theme();
-        assert_eq!(v.theme, WidgetTheme::Ocean);
+        assert_eq!(v.theme, WidgetTheme::Blush);
         v.toggle_theme();
-        assert_eq!(v.theme, WidgetTheme::Matcha);
+        assert_eq!(v.theme, WidgetTheme::Butter);
         assert_eq!(WidgetTheme::parse("shin"), Some(WidgetTheme::Classic));
+        assert_eq!(WidgetTheme::parse("blush"), Some(WidgetTheme::Blush));
         for t in WidgetTheme::ALL {
             assert_eq!(WidgetTheme::parse(t.key()), Some(t));
         }
