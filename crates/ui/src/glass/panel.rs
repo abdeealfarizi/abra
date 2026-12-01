@@ -152,7 +152,7 @@ impl GlassPanel {
             rim_geo,
         };
         panel.paint_rim(p.size.0, p.size.1)?;
-        panel.set_tier(Tier::Full)?;
+        panel.set_tier(if p.blur_sigma <= 0.0 { Tier::Solid } else { Tier::Full })?;
         panel.set_rect(0.0, 0.0, p.size.0, p.size.1)?;
         Ok(panel)
     }

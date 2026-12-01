@@ -651,6 +651,26 @@ pub fn compact_cache() {
             m.cal_requested.retain(|_, ts| ts.elapsed().as_secs() < 600);
             m.cal_requested.shrink_to_fit();
         }
+        // Automatically lighten DWM Gaussian blur on Crystal widgets when system RAM is tight.
+        let ram = sys::memory_load().unwrap_or(0);
+        if ram >= 82 || ram <= 74 {
+            let c = sys::conditions();
+            for w in &m.list {
+                if w.effective_frame() != 1 {
+                    continue;
+                }
+                let want = if !c.transparency || c.battery_saver {
+                    Tier::Solid
+                } else if ram >= 82 {
+                    Tier::Light
+                } else {
+                    Tier::Full
+                };
+                if w.popup.panel.tier() != want {
+                    let _ = w.popup.panel.set_tier(want);
+                }
+            }
+        }
     });
 }
 
@@ -920,16 +940,26 @@ impl Mgr {
         let m = MARGIN * d;
         let rad = card_radius_dp(kind) * d;
         let eff_frame = frame_override.unwrap_or_else(style).min(3);
-        let base = GlassParams::dark((w, h), rad);
+        let mut base = GlassParams::dark((w, h), rad);
+        base.blur_sigma = 0.0;
         let glass = if eff_frame == 1 { prefs::glass((w, h), rad, prefs::Role::Dock) } else { base };
         let mut popup = Popup::new(&self.comp, w!("AbraWidget"), Some(widget_proc), WINDOW_EX_STYLE(0), glass).ok()?;
         let _ = popup.set_rect(pos.0 - m as i32, pos.1 - m as i32, (w + 2.0 * m) as i32, (h + 2.0 * m) as i32);
         if eff_frame == 1 {
             let c = sys::conditions();
-            let _ = popup.panel.set_tier(if !c.transparency || c.battery_saver { Tier::Solid } else { Tier::Full });
+            let high_ram = sys::memory_load().unwrap_or(0) >= 82;
+            let tier = if !c.transparency || c.battery_saver {
+                Tier::Solid
+            } else if high_ram {
+                Tier::Light
+            } else {
+                Tier::Full
+            };
+            let _ = popup.panel.set_tier(tier);
             let _ = popup.panel.set_rect(m, m, w, h);
             let _ = popup.panel.set_radius(rad);
         } else {
+            let _ = popup.panel.set_tier(Tier::Solid);
             let _ = popup.panel.set_rect(0.0, 0.0, 0.0, 0.0);
         }
         let _ = popup.content.SetOffset(Vector3 { X: m, Y: m, Z: 0.0 });
@@ -3442,7 +3472,8 @@ impl Mgr {
         let d = self.dpi;
         let m = (MARGIN * d) as i32;
         if self.slot.is_none() {
-            let base = GlassParams::dark((10.0, 10.0), 0.0);
+            let mut base = GlassParams::dark((10.0, 10.0), 0.0);
+            base.blur_sigma = 0.0;
             self.slot = Popup::new(&self.comp, w!("AbraWidgetSlot"), Some(slot_proc), WS_EX_TRANSPARENT, base).ok();
         }
         let resized = self.slot_at.map(|s| (s.2, s.3)) != Some((r.2, r.3));

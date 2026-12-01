@@ -576,7 +576,8 @@ impl St {
         let Some(gfx) = self.gfx.as_ref() else { return };
         let (sw, sh) = nacre_platform::sys::screen_size();
         let go = || -> windows_core::Result<Popup> {
-            let base = nacre_ui::glass::GlassParams::dark((10.0, 10.0), 0.0);
+            let mut base = nacre_ui::glass::GlassParams::dark((10.0, 10.0), 0.0);
+            base.blur_sigma = 0.0;
             let mut popup = Popup::new(&comp, w!("AbraStageFly"), Some(fly_proc), WS_EX_TRANSPARENT, base)?;
             popup.set_rect(0, 0, sw, sh)?;
             popup.panel.set_rect(0.0, 0.0, 0.0, 0.0)?;

@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use windows::Foundation::{IPropertyValue, PropertyValue};
 use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectSource_Impl, IGraphicsEffect_Impl};
 use windows::Win32::Foundation::{E_INVALIDARG, E_NOTIMPL};
@@ -7,9 +8,14 @@ use windows::Win32::System::WinRT::Graphics::Direct2D::{
     IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl, GRAPHICS_EFFECT_PROPERTY_MAPPING,
 };
 use windows::UI::Composition::{
-    CompositionEffectBrush, CompositionEffectSourceParameter, Compositor,
+    CompositionBackdropBrush, CompositionEffectBrush, CompositionEffectSourceParameter, Compositor,
 };
 use windows_core::{implement, Interface, Result, GUID, HSTRING, PCWSTR};
+
+thread_local! {
+    static SHARED_BACKDROP: RefCell<Option<CompositionBackdropBrush>> = const { RefCell::new(None) };
+    static BLUR_CACHE: RefCell<HashMap<(u16, u16), CompositionEffectBrush>> = RefCell::new(HashMap::new());
+}
 
 #[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
 struct D2dEffect {
@@ -67,11 +73,31 @@ fn prop_u32(v: u32) -> Result<IPropertyValue> {
 pub fn backdrop_blur_brush(comp: &Compositor, blur_sigma: f32, saturation: f32) -> Result<CompositionEffectBrush> {
     let blur_sigma = blur_sigma.clamp(0.5, 100.0);
     let saturation = saturation.clamp(0.0, 2.0);
+    let key = ((blur_sigma * 10.0).round() as u16, (saturation * 100.0).round() as u16);
+    if let Some(cached) = BLUR_CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return Ok(cached);
+    }
     const SRC: &str = "backdrop";
     let source: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(&HSTRING::from(SRC))?.cast()?;
     let blur = D2dEffect::make(CLSID_D2D1GaussianBlur, vec![prop_f32(blur_sigma)?, prop_u32(0)?, prop_u32(1)?], vec![source]);
     let sat = D2dEffect::make(CLSID_D2D1Saturation, vec![prop_f32(saturation)?], vec![blur.cast()?]);
     let brush = comp.CreateEffectFactory(&sat)?.CreateBrush()?;
-    brush.SetSourceParameter(&HSTRING::from(SRC), &comp.CreateBackdropBrush()?)?;
+    let backdrop = SHARED_BACKDROP.with(|c| -> Result<CompositionBackdropBrush> {
+        let mut g = c.borrow_mut();
+        if let Some(b) = g.as_ref() {
+            return Ok(b.clone());
+        }
+        let b = comp.CreateBackdropBrush()?;
+        *g = Some(b.clone());
+        Ok(b)
+    })?;
+    brush.SetSourceParameter(&HSTRING::from(SRC), &backdrop)?;
+    BLUR_CACHE.with(|c| {
+        let mut m = c.borrow_mut();
+        if m.len() >= 12 {
+            m.clear();
+        }
+        m.insert(key, brush.clone());
+    });
     Ok(brush)
 }
