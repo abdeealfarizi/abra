@@ -269,6 +269,26 @@ pub fn refresh_radios() {
     });
 }
 
+pub fn compact_cache() {
+    with(|c| {
+        if c.panel.is_none() && c.gallery.is_none() && !c.closing {
+            if !c.cache.is_empty() {
+                c.cache.clear();
+                c.cache.shrink_to_fit();
+            }
+            c.art = None;
+            c.media = None;
+            c.radios = None;
+            c.gfx = None;
+            if c.menu.as_ref().is_some_and(|m| !m.is_open()) {
+                if let Some(m) = c.menu.take() {
+                    m.destroy();
+                }
+            }
+        }
+    });
+}
+
 fn recolor(b: &Bitmap, rgb: [u8; 3]) -> Vec<u8> {
     let mut out = b.bgra.clone();
     for px in out.chunks_exact_mut(4) {
@@ -374,8 +394,15 @@ impl Cc {
             }
             self.cache.clear();
             self.cache.shrink_to_fit();
+            self.art = None;
+            self.media = None;
+            self.radios = None;
+            self.gfx = None;
+            if let Some(m) = self.menu.take() {
+                m.destroy();
+            }
             nacre_ui::gfx::Gfx::trim_shared();
-            nacre_platform::sys::trim_later(3000);
+            nacre_platform::sys::trim_later(2000);
         }
     }
 

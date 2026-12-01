@@ -42,7 +42,7 @@ fn snapshot(radios: &[Radio]) -> Snapshot {
 pub fn spawn(notify: impl Fn() + Send + 'static) -> Radios {
     let (cmd_tx, cmd_rx) = channel::<Cmd>();
     let (snap_tx, snap_rx) = channel::<Snapshot>();
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().name("abra-radio".into()).stack_size(256 * 1024).spawn(move || {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }

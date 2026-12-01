@@ -110,7 +110,7 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> Watcher {
     let (tx, rx) = channel::<Cmd>();
     let (list_tx, list_rx) = channel::<Vec<Device>>();
     let fake_mode = std::env::var_os("NACRE_FAKE_WIFI").is_some();
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().name("abra-bt".into()).stack_size(256 * 1024).spawn(move || {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }

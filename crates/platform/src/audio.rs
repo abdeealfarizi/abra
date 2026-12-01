@@ -144,7 +144,7 @@ pub fn spawn(notify: impl Fn() + Send + Sync + 'static) -> Audio {
     let (tx, rx) = channel::<Cmd>();
     let tx_dev = tx.clone();
     let notify: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(notify);
-    std::thread::spawn(move || unsafe {
+    let _ = std::thread::Builder::new().name("abra-audio".into()).stack_size(256 * 1024).spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let Ok(enumerator) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else {
             crate::log::line("audio", "enumerator gagal");

@@ -498,10 +498,25 @@ impl Menu {
         unsafe {
             let _ = KillTimer(Some(self.popup.hwnd), T_HIDE);
         }
+        if let Ok(kids) = self.content.Children() {
+            let _ = kids.RemoveAll();
+        }
+        LIVE.with(|c| {
+            *c.borrow_mut() = None;
+        });
         self.popup.hide();
     }
 
     pub fn is_open(&self) -> bool {
         self.popup.is_visible() && !self.closing
+    }
+
+    pub fn destroy(self) {
+        self.hide();
+        let h = self.popup.hwnd;
+        drop(self);
+        unsafe {
+            let _ = DestroyWindow(h);
+        }
     }
 }

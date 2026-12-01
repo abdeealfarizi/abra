@@ -156,8 +156,10 @@ impl Ctl {
             unsafe {
                 let _ = DestroyWindow(h);
             }
+            self.gfx = None;
             Gfx::trim_shared();
-            nacre_platform::sys::trim_later(2000);
+            nacre_platform::sys::trim_later(1500);
+            crate::dock::notify_focus_settled();
         }
     }
 
@@ -202,7 +204,7 @@ impl Ctl {
             let shots: Vec<Option<Bitmap>> = entries
                 .iter()
                 .map(|e| {
-                    let live = nacre_platform::wins::snapshot::capture(e.hwnd, 2).map(|s| s.bmp).filter(|b| !crate::stage::blank(b));
+                    let live = nacre_platform::wins::snapshot::capture(e.hwnd, 3).map(|s| s.bmp).filter(|b| !crate::stage::blank(b));
                     live.or_else(|| crate::stage::shot_for(&e.path))
                 })
                 .collect();
@@ -301,6 +303,11 @@ impl Ctl {
                 OPEN.store(true, Ordering::Relaxed);
                 self.ui = Some(ui);
                 self.select(self.ui.as_ref().map(|u| u.sel).unwrap_or(1), false);
+                // If Alt was already released during thumbnail capture (rapid Alt+Tab tap), commit immediately!
+                let alt_held = unsafe { GetAsyncKeyState(VK_LMENU.0 as i32) < 0 || GetAsyncKeyState(VK_RMENU.0 as i32) < 0 };
+                if !alt_held {
+                    self.commit();
+                }
             }
             Err(e) => nacre_platform::log::line("switcher", &format!("gagal: {e}")),
         }
@@ -350,6 +357,7 @@ impl Ctl {
         self.close();
         if let Some(p) = path {
             crate::stage::bring_app(&p);
+            crate::dock::notify_focus_settled();
         }
     }
 }

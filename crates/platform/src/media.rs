@@ -130,7 +130,7 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> Media {
     let (cmd_tx, cmd_rx) = channel::<Command>();
     let (snap_tx, snap_rx) = channel::<Snapshot>();
     let tx_for_events = cmd_tx.clone();
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().name("abra-media".into()).stack_size(256 * 1024).spawn(move || {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }

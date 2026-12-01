@@ -61,6 +61,7 @@ const TIMER_REGION: usize = 109;
 const TIMER_RECONF: usize = 110;
 const TIMER_TRASH: usize = 111;
 const TIMER_REVEAL: usize = 112;
+const TIMER_SETTLE: usize = 113;
 const TRASH_POLL_MS: u32 = 4000;
 const WM_DISPLAYCHANGE: u32 = 0x007E;
 const WM_DPICHANGED: u32 = 0x02E0;
@@ -189,6 +190,7 @@ pub struct Dock {
     starting: bool,
     revealing: bool,
     overlap: Overlap,
+    last_eval_fg: isize,
     grace: bool,
     edge_armed: bool,
     menu_open: bool,
@@ -239,12 +241,23 @@ pub fn request_appbar_resync() {
 static PENDING_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 static LAST_FG: AtomicIsize = AtomicIsize::new(0);
 
+pub fn notify_focus_settled() {
+    let h = DOCK_HWND.load(Ordering::Relaxed);
+    if h != 0 {
+        timer(HWND(h as *mut _), TIMER_WINDOWS, 40);
+    }
+}
+
 fn on_windows_changed() {
     let h = DOCK_HWND.load(Ordering::Relaxed);
     if h == 0 {
         return;
     }
-    let fg = tracker::external_foreground();
+    let (fg, transient) = tracker::live_external_foreground(std::process::id());
+    if transient {
+        timer(HWND(h as *mut _), TIMER_WINDOWS, 160);
+        return;
+    }
     let switched = LAST_FG.swap(fg, Ordering::Relaxed) != fg;
     let mut g = PENDING_AT.lock().unwrap_or_else(|e| e.into_inner());
     let since = *g.get_or_insert_with(std::time::Instant::now);
@@ -289,9 +302,19 @@ pub fn compact_cache() {
         }
         d.requested.retain(|k| keep.contains(k));
         if !d.menu_open && !d.preview_hover {
-            if let Some(t) = d.tooltip.as_mut() {
-                if !t.is_visible() {
-                    t.clear_cache();
+            if d.tooltip.as_ref().is_some_and(|t| !t.is_visible()) {
+                if let Some(t) = d.tooltip.take() {
+                    t.destroy();
+                }
+            }
+            if d.preview.as_ref().is_some_and(|p| !p.is_visible()) {
+                if let Some(p) = d.preview.take() {
+                    p.destroy();
+                }
+            }
+            if d.menu.as_ref().is_some_and(|m| !m.is_open()) {
+                if let Some(m) = d.menu.take() {
+                    m.destroy();
                 }
             }
         }
@@ -363,7 +386,7 @@ impl Dock {
 
             let gfx = Gfx::shared(&host.compositor)?;
             let hw = hwnd.0 as isize;
-            let px = ((m.icon * m.max_scale * 1.15) as i32).clamp(64, 256);
+            let px = ((m.icon * m.max_scale * 1.15) as i32).clamp(48, 128);
             let worker = icons::spawn_worker(px, move || {
                 let _ = PostMessageW(Some(HWND(hw as *mut _)), WM_ICONS, WPARAM(0), LPARAM(0));
             });
@@ -445,6 +468,7 @@ impl Dock {
                 starting: true,
                 revealing: false,
                 overlap: Overlap::default(),
+                last_eval_fg: 0,
                 grace: false,
                 edge_armed: false,
                 menu_open: false,
@@ -563,7 +587,7 @@ impl Dock {
         }
         self.hide_popups();
         self.m = m;
-        let px = ((m.icon * m.max_scale * 1.15) as i32).clamp(64, 256);
+        let px = ((m.icon * m.max_scale * 1.15) as i32).clamp(48, 128);
         if px != self.icon_px {
             self.icon_px = px;
             let hw = self.hwnd.0 as isize;
@@ -661,6 +685,7 @@ impl Dock {
         self.sync_strip();
         if hide && self.shown {
             self.shown = false;
+            kill(self.hwnd, TIMER_SETTLE);
             self.hide_popups();
             self.animate_stage(self.win.1 as f32 + 8.0);
             timer(self.hwnd, TIMER_HIDEWIN, 500);
@@ -675,6 +700,68 @@ impl Dock {
             self.animate_stage(0.0);
             log::line("dock", "tampil");
         }
+        if self.shown && !self.off && self.opts.mode != Mode::Always {
+            timer(self.hwnd, TIMER_SETTLE, 450);
+        } else {
+            kill(self.hwnd, TIMER_SETTLE);
+        }
+    }
+
+    fn cursor_near_dock(&self) -> bool {
+        let mut pt = POINT::default();
+        if unsafe { GetCursorPos(&mut pt) }.is_err() {
+            return false;
+        }
+        let r = self.card_screen_rect();
+        let pad = (8.0 * self.dpi) as i32;
+        let in_card = pt.x >= r.0 - pad && pt.x <= r.2 + pad && pt.y >= r.1 - pad && pt.y <= self.area.bottom() + 2;
+        let in_strip = pt.x >= self.win_pos.0 && pt.x <= self.win_pos.0 + self.win.0 && pt.y >= self.area.bottom() - 4 && pt.y <= self.area.bottom() + 2;
+        in_card || in_strip
+    }
+
+    fn eval_overlap_and_heal(&mut self, from_watchdog: bool) {
+        let (fg, transient) = tracker::live_external_foreground(std::process::id());
+        if transient {
+            // Windows Alt+Tab / shell overlay is active — preserve current overlap state and re-check shortly.
+            timer(self.hwnd, TIMER_WINDOWS, 160);
+            return;
+        }
+        let mut ov = overlap::evaluate(fg, std::process::id(), self.card_screen_rect(), self.area);
+        if ov.fullscreen && crate::prefs::get().above_fullscreen {
+            ov = overlap::Overlap { overlapped: false, fullscreen: false };
+        }
+        let switched = fg != 0 && fg != self.last_eval_fg;
+        self.last_eval_fg = fg;
+        self.overlap = ov;
+
+        // Recover if Windows dropped WM_MOUSELEAVE or STRIP_LEAVE during rapid Alt+Tab switches.
+        if (switched || from_watchdog) && self.shown && self.opts.mode != Mode::Always && !self.menu_open && self.dragging.is_none() {
+            if !self.cursor_near_dock() {
+                if self.tracking {
+                    self.tracking = false;
+                    self.cursor = None;
+                    self.hover = None;
+                    kill(self.hwnd, TIMER_TIP);
+                    kill(self.hwnd, TIMER_PREVIEW);
+                    if self.exprs_ok {
+                        self.set_influence(false);
+                        self.layout = layout(&self.slots, None, self.win.0 as f32, &self.m);
+                    } else {
+                        self.apply(None, true);
+                    }
+                    self.set_region(false);
+                }
+                if self.edge_armed || self.grace || self.preview_hover {
+                    self.edge_armed = false;
+                    self.grace = false;
+                    self.preview_hover = false;
+                    kill(self.hwnd, TIMER_GRACE);
+                    kill(self.hwnd, TIMER_DWELL);
+                    kill(self.hwnd, TIMER_PCLOSE);
+                }
+            }
+        }
+        self.update_visibility();
     }
 
     fn start_grace(&mut self) {
@@ -697,11 +784,7 @@ impl Dock {
             self.signature = sig;
             self.rebuild();
         }
-        self.overlap = overlap::evaluate(tracker::external_foreground(), std::process::id(), self.card_screen_rect(), self.area);
-        if self.overlap.fullscreen && crate::prefs::get().above_fullscreen {
-            self.overlap = overlap::Overlap { overlapped: false, fullscreen: false };
-        }
-        self.update_visibility();
+        self.eval_overlap_and_heal(false);
     }
 
     fn rebuild(&mut self) {
@@ -738,7 +821,7 @@ impl Dock {
         self.views.clear();
         let icon = self.m.icon;
         if !icons::is_themed(LAUNCHPAD_KEY) && !self.surfaces.contains_key(LAUNCHPAD_KEY) {
-            let px = ((self.m.icon * self.m.max_scale * 1.15) as i32).clamp(64, 256) as u32;
+            let px = ((self.m.icon * self.m.max_scale * 1.15) as i32).clamp(48, 128) as u32;
             let p = crate::prefs::get();
             let data = nacre_core::iconplate::style_icon_v(&nacre_core::iconplate::launchpad_icon(px), p.icon_style, p.icon_tint, crate::prefs::icon_dark());
             if let Ok(s) = self.gfx.surface_from_bgra(px, px, &data) {
@@ -894,7 +977,7 @@ impl Dock {
     }
 
     fn make_trash_surface(&mut self) {
-        let px = ((self.m.icon * self.m.max_scale * 1.15) as i32).clamp(64, 256) as u32;
+        let px = ((self.m.icon * self.m.max_scale * 1.15) as i32).clamp(48, 128) as u32;
         let p = crate::prefs::get();
         let raw = nacre_core::iconplate::free(&nacre_core::trash::icon(px, self.trash_full), px);
         let data = nacre_core::iconplate::style_icon_v(&raw, p.icon_style, p.icon_tint, crate::prefs::icon_dark());
@@ -1757,7 +1840,10 @@ impl Dock {
             }
             TIMER_REVEAL => {
                 self.revealing = false;
-                self.update_visibility();
+                self.eval_overlap_and_heal(true);
+            }
+            TIMER_SETTLE => {
+                self.eval_overlap_and_heal(true);
             }
             TIMER_REGION => {
                 if !self.tracking {

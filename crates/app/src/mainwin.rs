@@ -59,6 +59,7 @@ pub fn compact_all_caches() {
     crate::dock::compact_cache();
     crate::menubar::compact_cache();
     crate::notch::compact_cache();
+    crate::controlcenter::compact_cache();
     crate::fx::compact_cache();
     nacre_platform::clipboard::compact_cache();
     nacre_platform::wins::tracker::prune(nacre_platform::wins::focus::is_alive);
@@ -328,7 +329,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
             } else {
                 let tick = TRIM_TICKS.fetch_add(1, Ordering::Relaxed) + 1;
-                if tick == 1 || tick % 4 == 0 {
+                if tick == 1 || tick % 2 == 0 {
                     compact_all_caches();
                 }
             }

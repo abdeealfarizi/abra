@@ -570,7 +570,10 @@ impl Bar {
     }
 
     fn check_fullscreen(&mut self) {
-        let fg = tracker::external_foreground();
+        let (fg, transient) = tracker::live_external_foreground(std::process::id());
+        if transient {
+            return;
+        }
         let full = fg != 0 && is_fullscreen(fg, self.area) && !prefs::get().above_fullscreen;
         if full != self.fullscreen {
             self.fullscreen = full;
@@ -604,7 +607,10 @@ impl Bar {
         let smart = prefs::get().rail == Behavior::Smart;
         let mut hide_smart = false;
         if smart && !self.fullscreen {
-            let fg = tracker::external_foreground();
+            let (fg, transient) = tracker::live_external_foreground(std::process::id());
+            if transient {
+                return;
+            }
             let ov = nacre_platform::wins::overlap::evaluate(fg, std::process::id(), (self.area.x, self.area.y, self.area.right(), self.area.y + self.h), self.area);
             let busy = self.open.is_some() || shell::tray::is_open() || self.tracking || self.edge;
             hide_smart = ov.overlapped && !busy;

@@ -127,4 +127,14 @@ impl Tooltip {
             self.shown = None;
         }
     }
+
+    pub fn destroy(mut self) {
+        self.clear_cache();
+        self.tail_surface = None;
+        let h = self.popup.hwnd;
+        drop(self);
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(h);
+        }
+    }
 }

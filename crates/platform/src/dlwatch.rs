@@ -232,7 +232,7 @@ fn fake(kind: &str, t: f32) -> Snapshot {
 
 pub fn spawn(notify: impl Fn() + Send + 'static) -> Watch {
     let (tx, rx) = channel::<Snapshot>();
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().name("abra-dlwatch".into()).stack_size(192 * 1024).spawn(move || {
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
         }

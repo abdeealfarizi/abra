@@ -156,42 +156,20 @@ pub fn render(text: &str, style: &Style, w: i32, h: i32) -> Option<Bitmap> {
     render_face(text, style, text_face(), w, h)
 }
 
+const SS: i32 = 2;
+
 pub fn render_face(text: &str, style: &Style, face: &str, w: i32, h: i32) -> Option<Bitmap> {
     if w <= 0 || h <= 0 || text.is_empty() {
         return None;
     }
-    let big = render_raw(text, &Style { px: style.px * SS, weight: style.weight }, face, w * SS, h * SS)?;
-    let (w, h, s) = (w as usize, h as usize, SS as usize);
-    let mut out = vec![0u8; w * h * 4];
-    for y in 0..h {
-        for x in 0..w {
-            let mut sum = 0u32;
-            for dy in 0..s {
-                let row = ((y * s + dy) * w * s + x * s) * 4;
-                for dx in 0..s {
-                    sum += big.bgra[row + dx * 4 + 3] as u32;
-                }
-            }
-            let a = (sum / (s * s) as u32) as u8;
-            out[(y * w + x) * 4..(y * w + x) * 4 + 4].copy_from_slice(&[a, a, a, a]);
-        }
-    }
-    Some(Bitmap { w: w as u32, h: h as u32, bgra: out })
-}
-
-const SS: i32 = 3;
-
-fn render_raw(text: &str, style: &Style, face: &str, w: i32, h: i32) -> Option<Bitmap> {
-    if w <= 0 || h <= 0 || text.is_empty() {
-        return None;
-    }
+    let (bw, bh) = (w * SS, h * SS);
     unsafe {
         let dc = CreateCompatibleDC(None);
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h,
+                biWidth: bw,
+                biHeight: -bh,
                 biPlanes: 1,
                 biBitCount: 32,
                 biCompression: BI_RGB.0,
@@ -206,26 +184,41 @@ fn render_raw(text: &str, style: &Style, face: &str, w: i32, h: i32) -> Option<B
             return None;
         }
         let old_bmp = SelectObject(dc, HGDIOBJ(dib.0));
-        let f = font(style, face);
+        let f = font(&Style { px: style.px * SS, weight: style.weight }, face);
         let old_font = SelectObject(dc, HGDIOBJ(f.0));
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, COLORREF(0x00FF_FFFF));
         let mut wide: Vec<u16> = text.encode_utf16().collect();
-        let mut rc = RECT { left: 0, top: 0, right: w, bottom: h };
+        let mut rc = RECT { left: 0, top: 0, right: bw, bottom: bh };
         DrawTextW(dc, &mut wide, &mut rc, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 
-        let src = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize);
-        let mut out = vec![0u8; src.len()];
-        for (s, d) in src.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
-            let a = s[0].max(s[1]).max(s[2]);
-            d.copy_from_slice(&[a, a, a, a]);
+        // Downsample directly from the GDI DIB buffer (no intermediate supersampled Vec allocation).
+        let src = std::slice::from_raw_parts(bits as *const u8, (bw * bh * 4) as usize);
+        let (wu, hu, su) = (w as usize, h as usize, SS as usize);
+        let stride = bw as usize * 4;
+        let div = (su * su) as u32;
+        let mut out = vec![0u8; wu * hu * 4];
+        for y in 0..hu {
+            for x in 0..wu {
+                let mut sum = 0u32;
+                for dy in 0..su {
+                    let row = (y * su + dy) * stride + x * su * 4;
+                    for dx in 0..su {
+                        let p = row + dx * 4;
+                        sum += src[p].max(src[p + 1]).max(src[p + 2]) as u32;
+                    }
+                }
+                let a = (sum / div) as u8;
+                let dst = (y * wu + x) * 4;
+                out[dst..dst + 4].copy_from_slice(&[a, a, a, a]);
+            }
         }
         SelectObject(dc, old_font);
         SelectObject(dc, old_bmp);
         let _ = DeleteObject(HGDIOBJ(f.0));
         let _ = DeleteObject(HGDIOBJ(dib.0));
         let _ = DeleteDC(dc);
-        Some(Bitmap { w: w as u32, h: h as u32, bgra: out })
+        Some(Bitmap { w: wu as u32, h: hu as u32, bgra: out })
     }
 }
 

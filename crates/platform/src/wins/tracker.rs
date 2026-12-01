@@ -4,9 +4,10 @@ use std::sync::{Mutex, MutexGuard};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED,
-    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND,
-    GetForegroundWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    EVENT_OBJECT_CLOAKED, EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE,
+    EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
+    EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, GetForegroundWindow, GetWindowThreadProcessId, IsWindow,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
 static FOCUS: Mutex<Option<HashMap<isize, i64>>> = Mutex::new(None);
@@ -17,6 +18,32 @@ static EXTERNAL_FG: AtomicIsize = AtomicIsize::new(0);
 
 pub fn external_foreground() -> isize {
     EXTERNAL_FG.load(Ordering::Relaxed)
+}
+
+/// Queries live `GetForegroundWindow()` first so fast Alt+Tab switches never get stuck
+/// on a stale cached `EXTERNAL_FG`. Returns `(hwnd, is_transient_overlay)`.
+pub fn live_external_foreground(own_pid: u32) -> (isize, bool) {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if !fg.0.is_null() && IsWindow(Some(fg)).as_bool() {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(fg, Some(&mut pid));
+            if pid != own_pid {
+                if super::overlap::is_transient_switcher(fg) {
+                    return (EXTERNAL_FG.load(Ordering::Relaxed), true);
+                }
+                let raw = fg.0 as isize;
+                EXTERNAL_FG.store(raw, Ordering::Relaxed);
+                return (raw, false);
+            }
+        }
+        let cached = EXTERNAL_FG.load(Ordering::Relaxed);
+        if cached != 0 && IsWindow(Some(HWND(cached as *mut _))).as_bool() && !super::overlap::is_transient_hwnd(cached) {
+            (cached, false)
+        } else {
+            (0, false)
+        }
+    }
 }
 
 fn focus_map() -> MutexGuard<'static, Option<HashMap<isize, i64>>> {
@@ -73,12 +100,20 @@ unsafe extern "system" fn callback(
     if event == EVENT_OBJECT_UNCLOAKED {
         return;
     }
+    if event == EVENT_OBJECT_CLOAKED {
+        // When Windows 11 Alt+Tab overlay cloaks/dismisses, notify listeners so Dock/Rail re-evaluate live foreground!
+        if !super::overlap::is_transient_switcher(hwnd) {
+            return;
+        }
+    }
     if event == EVENT_OBJECT_LOCATIONCHANGE && hwnd != GetForegroundWindow() {
         return;
     }
     if event == EVENT_SYSTEM_FOREGROUND {
-        focus_map().get_or_insert_with(HashMap::new).insert(hwnd.0 as isize, now_ms());
-        EXTERNAL_FG.store(hwnd.0 as isize, Ordering::Relaxed);
+        if !super::overlap::is_transient_switcher(hwnd) {
+            focus_map().get_or_insert_with(HashMap::new).insert(hwnd.0 as isize, now_ms());
+            EXTERNAL_FG.store(hwnd.0 as isize, Ordering::Relaxed);
+        }
     }
     let list: Vec<fn()> = CALLBACKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     for f in list {
@@ -122,6 +157,7 @@ pub fn install(on_change: fn()) {
         EVENT_SYSTEM_FOREGROUND,
         EVENT_SYSTEM_MINIMIZESTART,
         EVENT_SYSTEM_MINIMIZEEND,
+        EVENT_OBJECT_CLOAKED,
         EVENT_OBJECT_UNCLOAKED,
     ] {
         unsafe {

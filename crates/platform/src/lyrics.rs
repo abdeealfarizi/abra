@@ -119,7 +119,7 @@ pub fn spawn(dir: PathBuf, notify: impl Fn() + Send + 'static) -> Lyrics {
     let (req_tx, req_rx) = channel::<Request>();
     let (ans_tx, ans_rx) = channel::<Answer>();
     let _ = std::fs::create_dir_all(&dir);
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().name("abra-lyrics".into()).stack_size(256 * 1024).spawn(move || {
         let com = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED).is_ok() };
         while let Ok(mut req) = req_rx.recv() {
             while let Ok(newer) = req_rx.try_recv() {

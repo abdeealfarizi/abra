@@ -168,4 +168,13 @@ impl Preview {
             self.popup.hide();
         }
     }
+
+    pub fn destroy(mut self) {
+        self.clear();
+        let h = self.popup.hwnd;
+        drop(self);
+        unsafe {
+            let _ = DestroyWindow(h);
+        }
+    }
 }

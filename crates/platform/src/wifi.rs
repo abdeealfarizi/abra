@@ -169,7 +169,7 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> Scanner {
     let (cmd_tx, cmd_rx) = channel::<Cmd>();
     let (res_tx, res_rx) = channel::<Scan>();
     let fake_mode = std::env::var_os("NACRE_FAKE_WIFI").is_some();
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().name("abra-wifi".into()).stack_size(256 * 1024).spawn(move || {
         let mut h = HANDLE::default();
         let mut ver = 0u32;
         let open = fake_mode || unsafe { WlanOpenHandle(2, None, &mut ver, &mut h) } == 0;

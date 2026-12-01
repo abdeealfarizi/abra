@@ -46,7 +46,7 @@ const CMD_CUSTOMIZE: usize = 6;
 const CMD_FRAME: usize = 7;
 const CMD_RESET_STYLE: usize = 8;
 const CMD_QUICK_ADD: usize = 9;
-const CACHE_CAP: usize = 200;
+const CACHE_CAP: usize = 72;
 const MARGIN: f32 = 26.0;
 const RADIUS: f32 = 32.0;
 const PREVIEW: f32 = 0.6;
@@ -455,6 +455,7 @@ struct Mgr {
     sticky_rev: u64,
     habit_rev: u64,
     next_widget_id: u32,
+    last_tick_key: (i32, u32, u32, u32, u32, u64, u64, u64, u64, u64),
 }
 
 thread_local! {
@@ -632,8 +633,23 @@ pub fn compact_cache() {
             m.cache.clear();
             m.cache.shrink_to_fit();
         }
-        if m.cal_requested.len() > 12 {
+        if m.menu.as_ref().is_some_and(|mn| !mn.is_open()) {
+            if let Some(mn) = m.menu.take() {
+                mn.destroy();
+            }
+        }
+        if m.cal_months.len() > 2 {
+            let active: std::collections::HashSet<(i32, u32)> = m
+                .list
+                .iter()
+                .filter_map(|w| w.sched.as_ref().map(|s| (s.view_year, s.view_month)))
+                .collect();
+            m.cal_months.retain(|ym, _| active.contains(ym));
+            m.cal_months.shrink_to_fit();
+        }
+        if m.cal_requested.len() > 8 {
             m.cal_requested.retain(|_, ts| ts.elapsed().as_secs() < 600);
+            m.cal_requested.shrink_to_fit();
         }
     });
 }
@@ -684,6 +700,7 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
                 sticky_rev: 0,
                 habit_rev: 0,
                 next_widget_id: 1,
+                last_tick_key: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
             })
         });
         prefs::listen(ctl);
@@ -1159,6 +1176,12 @@ impl Mgr {
         let sig = self.sig_for(i);
         self.list[i].sig = sig;
         self.turn_hands(i, false);
+        // Active SpriteVisual brushes already own COM references to painted surfaces;
+        // release stale lookup cache entries promptly when idle so WARP RAM stays flat.
+        if self.gallery.is_none() && self.editing_widget.is_none() && self.cache.len() > 56 {
+            self.cache.clear();
+            self.cache.shrink_to_fit();
+        }
     }
 
     fn badge(&self, c: &ContainerVisual) {
@@ -3320,8 +3343,25 @@ impl Mgr {
             }
             self.ram = sys::memory_load().unwrap_or(self.ram);
         }
-        let today = today_date();
+        let n = time::local_now();
+        let today = (n.year, n.month, n.day);
+        let tick_key = (
+            n.year,
+            n.month,
+            n.day,
+            n.hour,
+            n.minute,
+            self.tasks_rev,
+            self.agenda_rev,
+            self.timetable_rev,
+            self.sticky_rev,
+            self.habit_rev,
+        );
+        let state_changed = tick_key != self.last_tick_key;
+        self.last_tick_key = tick_key;
         let refresh_cal = self.ticks % 300 == 0;
+        let poll_sys = self.ticks % 2 == 0;
+        let poll_batt = self.ticks % 10 == 0;
         for i in 0..self.list.len() {
             let need_agenda = self.list[i].sched.as_mut().and_then(|sv| {
                 if sv.sync_rollover(today) || refresh_cal {
@@ -3333,10 +3373,16 @@ impl Mgr {
             if let Some(sv) = need_agenda {
                 self.ensure_view_agenda(&sv, refresh_cal);
             }
-            if self.sig_for(i) != self.list[i].sig && self.drag.as_ref().map(|d| d.idx) != Some(i) {
+            let kind = self.list[i].kind;
+            let check_sig = state_changed
+                || (kind == Kind::System && poll_sys)
+                || (kind == Kind::Battery && poll_batt);
+            if check_sig && self.drag.as_ref().map(|d| d.idx) != Some(i) && self.sig_for(i) != self.list[i].sig {
                 self.paint(i);
             }
-            self.turn_hands(i, true);
+            if !self.list[i].hands.is_empty() {
+                self.turn_hands(i, true);
+            }
         }
     }
 

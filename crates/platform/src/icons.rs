@@ -189,7 +189,7 @@ pub fn spawn_thumb_worker(px: i32, notify: impl Fn() + Send + 'static) -> Worker
 fn spawn_worker_with(px: i32, thumbs: bool, notify: impl Fn() + Send + 'static) -> Worker {
     let (req_tx, req_rx) = channel::<String>();
     let (res_tx, res_rx) = channel();
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().name("abra-icons".into()).stack_size(256 * 1024).spawn(move || {
         let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
         while let Ok(path) = req_rx.recv() {
             let bmp = if thumbs { thumbnail(&path, px).or_else(|| load(&path, px)) } else { load(&path, px) };

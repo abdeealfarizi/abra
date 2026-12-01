@@ -44,8 +44,44 @@ fn class_of(h: HWND) -> String {
 fn is_shell_class(c: &str) -> bool {
     matches!(
         c,
-        "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Windows.UI.Core.CoreWindow" | "SimpleWindow"
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "Windows.UI.Core.CoreWindow"
+            | "SimpleWindow"
+            | "XamlExplorerHostIslandWindow"
+            | "MultitaskingViewFrame"
+            | "TaskSwitcherWnd"
+            | "TaskSwitcherOverlayWnd"
+            | "ForegroundStaging"
+            | "TopLevelWindowForOverflowXamlIsland"
+            | "NotifyIconOverflowWindow"
     )
+}
+
+/// True when `h` is a transient Windows switcher / shell overlay (such as Win11 Alt+Tab).
+pub fn is_transient_switcher(h: HWND) -> bool {
+    if h.0.is_null() {
+        return false;
+    }
+    let c = class_of(h);
+    matches!(
+        c.as_str(),
+        "XamlExplorerHostIslandWindow"
+            | "MultitaskingViewFrame"
+            | "TaskSwitcherWnd"
+            | "TaskSwitcherOverlayWnd"
+            | "ForegroundStaging"
+            | "TopLevelWindowForOverflowXamlIsland"
+            | "NotifyIconOverflowWindow"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+    )
+}
+
+pub fn is_transient_hwnd(fg: isize) -> bool {
+    fg != 0 && is_transient_switcher(HWND(fg as *mut _))
 }
 
 fn frame_rect(h: HWND) -> Option<RECT> {

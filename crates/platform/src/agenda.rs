@@ -103,7 +103,7 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> Agenda {
     let (req_tx, req_rx) = channel::<Date>();
     let (ans_tx, ans_rx) = channel::<(Date, Option<Vec<Event>>)>();
     let fake_mode = std::env::var_os("NACRE_FAKE_CAL").is_some();
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().name("abra-agenda".into()).stack_size(256 * 1024).spawn(move || {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
@@ -228,7 +228,7 @@ pub fn spawn_month(notify: impl Fn() + Send + 'static) -> MonthAgenda {
     let (req_tx, req_rx) = channel::<(i32, u32)>();
     let (ans_tx, ans_rx) = channel::<((i32, u32), Option<MonthMap>)>();
     let fake_mode = std::env::var_os("NACRE_FAKE_CAL").is_some();
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().name("abra-agenda".into()).stack_size(256 * 1024).spawn(move || {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
