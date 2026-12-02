@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 use windows::core::w;
 use windows::UI::Color;
-use windows::UI::Composition::{CompositionDrawingSurface, CompositionStretch, Compositor, ContainerVisual, SpriteVisual};
+use windows::UI::Composition::{CompositionDrawingSurface, CompositionStretch, Compositor, ContainerVisual, ShapeVisual, SpriteVisual};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -41,6 +41,7 @@ struct Mc {
     done: bool,
     hover: Option<usize>,
     highlight: SpriteVisual,
+    highlight_rim: ShapeVisual,
     label: Option<SpriteVisual>,
     desks: Vec<(Rect, usize)>,
     plus: Option<Rect>,
@@ -173,9 +174,12 @@ fn create(comp: &Compositor) -> windows_core::Result<Option<Box<Mc>>> {
     }
     let highlight = comp.CreateSpriteVisual()?;
     highlight.SetOpacity(0.0)?;
+    let highlight_rim = comp.CreateShapeVisual()?;
+    highlight_rim.SetOpacity(0.0)?;
     popup.content.Children()?.InsertAtTop(&highlight)?;
+    popup.content.Children()?.InsertAtTop(&highlight_rim)?;
     let gfx = Gfx::shared(comp)?;
-    Ok(Some(Box::new(Mc { popup, gfx, comp: comp.clone(), dpi, tiles, t0: Instant::now(), done: false, hover: None, highlight, label: None, desks: vec![], plus: None, cur_desk: 0, text_cache: HashMap::new() })))
+    Ok(Some(Box::new(Mc { popup, gfx, comp: comp.clone(), dpi, tiles, t0: Instant::now(), done: false, hover: None, highlight, highlight_rim, label: None, desks: vec![], plus: None, cur_desk: 0, text_cache: HashMap::new() })))
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -307,22 +311,57 @@ impl Mc {
         match i.map(|i| self.tiles[i].to) {
             Some(r) if self.done => {
                 let pad = 7.0 * self.dpi;
+                let (hw, hh, rad) = (r.w + 2.0 * pad, r.h + 2.0 * pad, 12.0 * self.dpi);
+                let acc = crate::prefs::accent();
+                let mix = |a: u8, t: f32| Color {
+                    A: a,
+                    R: (255.0 * (1.0 - t) + acc[0] as f32 * t).round() as u8,
+                    G: (255.0 * (1.0 - t) + acc[1] as f32 * t).round() as u8,
+                    B: (255.0 * (1.0 - t) + acc[2] as f32 * t).round() as u8,
+                };
                 let go = || -> windows_core::Result<()> {
-                    self.highlight.SetSize(Vector2 { X: r.w + 2.0 * pad, Y: r.h + 2.0 * pad })?;
+                    self.highlight.SetSize(Vector2 { X: hw, Y: hh })?;
                     self.highlight.SetOffset(Vector3 { X: r.x - pad, Y: r.y - pad, Z: 0.0 })?;
-                    self.highlight.SetBrush(&self.comp.CreateColorBrushWithColor(crate::prefs::accent_c(235))?)?;
+                    let gb = self.comp.CreateLinearGradientBrush()?;
+                    gb.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+                    gb.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+                    let stops = gb.ColorStops()?;
+                    stops.Append(&self.comp.CreateColorGradientStopWithOffsetAndColor(0.0, mix(78, 0.35))?)?;
+                    stops.Append(&self.comp.CreateColorGradientStopWithOffsetAndColor(1.0, mix(38, 0.55))?)?;
+                    self.highlight.SetBrush(&gb)?;
                     let g = self.comp.CreateRoundedRectangleGeometry()?;
-                    g.SetSize(Vector2 { X: r.w + 2.0 * pad, Y: r.h + 2.0 * pad })?;
-                    g.SetCornerRadius(Vector2 { X: 10.0 * self.dpi, Y: 10.0 * self.dpi })?;
+                    g.SetSize(Vector2 { X: hw, Y: hh })?;
+                    g.SetCornerRadius(Vector2 { X: rad, Y: rad })?;
                     let clip = self.comp.CreateGeometricClip()?;
                     clip.SetGeometry(&g)?;
                     self.highlight.SetClip(&clip)?;
-                    self.highlight.SetOpacity(1.0)
+                    self.highlight.SetOpacity(1.0)?;
+
+                    self.highlight_rim.SetSize(Vector2 { X: hw, Y: hh })?;
+                    self.highlight_rim.SetOffset(Vector3 { X: r.x - pad, Y: r.y - pad, Z: 0.0 })?;
+                    let shapes = self.highlight_rim.Shapes()?;
+                    shapes.Clear()?;
+                    let rg = self.comp.CreateRoundedRectangleGeometry()?;
+                    rg.SetOffset(Vector2 { X: 0.75, Y: 0.75 })?;
+                    rg.SetSize(Vector2 { X: (hw - 1.5).max(0.0), Y: (hh - 1.5).max(0.0) })?;
+                    rg.SetCornerRadius(Vector2 { X: (rad - 0.75).max(0.0), Y: (rad - 0.75).max(0.0) })?;
+                    let shape = self.comp.CreateSpriteShapeWithGeometry(&rg)?;
+                    let rgb = self.comp.CreateLinearGradientBrush()?;
+                    rgb.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+                    rgb.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+                    let rstops = rgb.ColorStops()?;
+                    rstops.Append(&self.comp.CreateColorGradientStopWithOffsetAndColor(0.0, mix(210, 0.25))?)?;
+                    rstops.Append(&self.comp.CreateColorGradientStopWithOffsetAndColor(1.0, mix(96, 0.55))?)?;
+                    shape.SetStrokeBrush(&rgb)?;
+                    shape.SetStrokeThickness(1.5)?;
+                    shapes.Append(&shape)?;
+                    self.highlight_rim.SetOpacity(1.0)
                 };
                 let _ = go();
             }
             _ => {
                 let _ = self.highlight.SetOpacity(0.0);
+                let _ = self.highlight_rim.SetOpacity(0.0);
             }
         }
     }

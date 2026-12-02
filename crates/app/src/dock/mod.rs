@@ -19,7 +19,7 @@ use nacre_ui::gfx::Gfx;
 use nacre_ui::glass::{GlassPanel, GlassParams, Tier};
 use nacre_ui::host::{Host, Surface};
 use menu::{Menu, MENU_CLOSE, MENU_PICK};
-use preview::{Preview, PREVIEW_CLICK, PREVIEW_ENTER, PREVIEW_LEAVE};
+use preview::{Preview, PREVIEW_CLICK, PREVIEW_ENTER, PREVIEW_LEAVE, PREVIEW_MOVE};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
@@ -1080,11 +1080,13 @@ impl Dock {
         let _ = self.panel.set_params(crate::prefs::apply(base, &themed));
         let _ = self.panel.set_radius(22.0 * self.dpi * crate::prefs::round(crate::prefs::Role::Dock));
         let pd = crate::prefs::apply(base, &dark);
+        let (tip_glass, tip_ink, tip_dark) = crate::prefs::hover_glass((10.0, 10.0), 10.0);
         if let Some(t) = self.tooltip.as_mut() {
-            t.apply_look(pd);
+            t.apply_look(tip_glass, tip_ink, tip_dark);
         }
+        let (prev_glass, prev_ink, prev_dark) = crate::prefs::hover_glass((10.0, 10.0), 18.0 * self.dpi);
         if let Some(p) = self.preview.as_mut() {
-            let _ = p.panel_mut().set_params(pd);
+            p.apply_look(prev_glass, prev_ink, prev_dark);
         }
         if let Some(m) = self.menu.as_mut() {
             m.apply_look(pd);
@@ -1100,7 +1102,7 @@ impl Dock {
                 tt.set_tier(t);
             }
             if let Some(p) = self.preview.as_mut() {
-                let _ = p.panel_mut().set_tier(t);
+                p.set_tier(t);
             }
             if let Some(m) = self.menu.as_mut() {
                 m.set_tier(t);
@@ -1167,9 +1169,17 @@ impl Dock {
         if self.dragging.is_some() {
             return;
         }
-        let Some(Entry::App(i)) = self.entries.get(slot).copied() else { return };
+        let Some(Entry::App(i)) = self.entries.get(slot).copied() else {
+            if let Some(p) = self.preview.as_mut() {
+                p.hide();
+            }
+            return;
+        };
         let Some(it) = self.items.get(i) else { return };
         if !it.running() {
+            if let Some(p) = self.preview.as_mut() {
+                p.hide();
+            }
             return;
         }
         let wins: Vec<(isize, String, bool)> =
@@ -1178,7 +1188,7 @@ impl Dock {
         let Some((cx, top)) = self.icon_anchor(slot) else { return };
         if self.preview.is_none() {
             self.preview = Preview::new(&self.comp, self.hwnd, self.dpi).ok().map(|mut p| {
-                let _ = p.panel_mut().set_tier(self.tier);
+                p.set_tier(self.tier);
                 p
             });
         }
@@ -1213,23 +1223,30 @@ impl Dock {
         }
         let slot = self.entry_at(x).map(|(i, _)| i);
         if slot != self.hover {
+            let tip_was_up = self.tooltip.as_ref().is_some_and(|t| t.is_visible());
             self.hover = slot;
-            if let Some(t) = &self.tooltip {
-                t.hide();
-            }
             kill(self.hwnd, TIMER_TIP);
             kill(self.hwnd, TIMER_PREVIEW);
             if slot.is_some() {
                 let preview_up = self.preview.as_ref().is_some_and(|p| p.is_visible());
                 if preview_up {
+                    if let Some(t) = &self.tooltip {
+                        t.hide();
+                    }
                     self.show_preview();
                     if !self.preview.as_ref().is_some_and(|p| p.is_visible()) {
-                        timer(self.hwnd, TIMER_TIP, 250);
+                        self.show_tooltip();
                     }
                 } else {
-                    timer(self.hwnd, TIMER_TIP, 250);
+                    if tip_was_up {
+                        self.show_tooltip();
+                    } else {
+                        timer(self.hwnd, TIMER_TIP, 110);
+                    }
                     timer(self.hwnd, TIMER_PREVIEW, 450);
                 }
+            } else if let Some(t) = &self.tooltip {
+                t.hide();
             }
         }
         if self.cursor.is_some_and(|c| (c - x).abs() < 0.5) || (!self.exprs_ok && self.last_apply.elapsed() < Duration::from_millis(10)) {
@@ -2004,9 +2021,21 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             });
             LRESULT(0)
         }
+        PREVIEW_MOVE => {
+            let x = wp.0 as isize as i32;
+            with_dock(hwnd, |d| {
+                if let Some(p) = d.preview.as_mut() {
+                    p.set_hover_x(x);
+                }
+            });
+            LRESULT(0)
+        }
         PREVIEW_LEAVE => {
             with_dock(hwnd, |d| {
                 d.preview_hover = false;
+                if let Some(p) = d.preview.as_mut() {
+                    p.clear_hover();
+                }
                 timer(hwnd, TIMER_PCLOSE, 200);
             });
             LRESULT(0)

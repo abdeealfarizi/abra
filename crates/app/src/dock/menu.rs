@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::core::w;
 use windows::UI::Color;
-use windows::UI::Composition::{CompositionStretch, Compositor, SpriteVisual};
+use windows::UI::Composition::{CompositionStretch, Compositor, ShapeVisual, SpriteVisual};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -84,6 +84,8 @@ struct Live {
     size: (f32, f32),
     hover: Option<usize>,
     highlight: SpriteVisual,
+    highlight_rim: ShapeVisual,
+    dark: bool,
     boxes: Vec<windows::UI::Composition::ContainerVisual>,
     pad: f32,
     hl_max: Option<f32>,
@@ -92,6 +94,49 @@ struct Live {
 
 thread_local! {
     static LIVE: RefCell<Option<Live>> = const { RefCell::new(None) };
+}
+
+fn mix_c(a: Color, b: [u8; 3], t: f32) -> Color {
+    let l = |x: u8, y: u8| -> u8 { (x as f32 * (1.0 - t) + y as f32 * t).round().clamp(0.0, 255.0) as u8 };
+    Color { A: a.A, R: l(a.R, b[0]), G: l(a.G, b[1]), B: l(a.B, b[2]) }
+}
+
+fn style_glass_highlight(comp: &Compositor, bg: &SpriteVisual, rim: &ShapeVisual, dark: bool) -> Result<()> {
+    let acc = crate::prefs::accent();
+    let (ft, fb, rt, rb) = crate::prefs::glass_pill_colors(dark);
+    let top = mix_c(ft, acc, if dark { 0.22 } else { 0.14 });
+    let bot = mix_c(fb, acc, if dark { 0.34 } else { 0.24 });
+    let gb = comp.CreateLinearGradientBrush()?;
+    gb.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+    gb.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+    let stops = gb.ColorStops()?;
+    stops.Append(&comp.CreateColorGradientStopWithOffsetAndColor(0.0, top)?)?;
+    stops.Append(&comp.CreateColorGradientStopWithOffsetAndColor(1.0, bot)?)?;
+    bg.SetBrush(&gb)?;
+    let _ = (rim, rt, rb);
+    Ok(())
+}
+
+fn set_rim_rect(comp: &Compositor, rim: &ShapeVisual, w: f32, h: f32, r: f32, dark: bool) -> Result<()> {
+    let (_, _, rt, rb) = crate::prefs::glass_pill_colors(dark);
+    rim.SetSize(Vector2 { X: w, Y: h })?;
+    let shapes = rim.Shapes()?;
+    shapes.Clear()?;
+    let g = comp.CreateRoundedRectangleGeometry()?;
+    g.SetOffset(Vector2 { X: 0.5, Y: 0.5 })?;
+    g.SetSize(Vector2 { X: (w - 1.0).max(0.0), Y: (h - 1.0).max(0.0) })?;
+    g.SetCornerRadius(Vector2 { X: (r - 0.5).max(0.0), Y: (r - 0.5).max(0.0) })?;
+    let shape = comp.CreateSpriteShapeWithGeometry(&g)?;
+    let rgb = comp.CreateLinearGradientBrush()?;
+    rgb.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+    rgb.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+    let rstops = rgb.ColorStops()?;
+    rstops.Append(&comp.CreateColorGradientStopWithOffsetAndColor(0.0, rt)?)?;
+    rstops.Append(&comp.CreateColorGradientStopWithOffsetAndColor(1.0, rb)?)?;
+    shape.SetStrokeBrush(&rgb)?;
+    shape.SetStrokeThickness(1.0)?;
+    shapes.Append(&shape)?;
+    Ok(())
 }
 
 fn tint(src: &[u8], rgb: [u8; 3]) -> Vec<u8> {
@@ -126,31 +171,38 @@ fn set_hover(live: &mut Live, hit: Option<usize>) {
             let _ = crate::motion::hover_pop(comp, b, row_center(new), k);
         }
         let _ = live.highlight.SetScale(Vector3 { X: 1.0, Y: 1.0, Z: 1.0 });
+        let _ = live.highlight_rim.SetScale(Vector3 { X: 1.0, Y: 1.0, Z: 1.0 });
         let hc = Vector3 { X: live.size.0 / 2.0 - live.pad, Y: live.rows[new].1 / 2.0, Z: 0.0 };
         let _ = crate::motion::hover_pop(comp, &live.highlight, hc, k);
+        let _ = crate::motion::hover_pop(comp, &live.highlight_rim, hc, k);
     }
     live.hover = hit;
     match hit {
         Some(i) => {
             let (ry, rh, _) = &live.rows[i];
+            let hw = live.size.0 - 2.0 * live.pad;
             let _ = live.highlight.SetOffset(Vector3 { X: live.pad, Y: *ry, Z: 0.0 });
-            let _ = live.highlight.SetSize(Vector2 { X: live.size.0 - 2.0 * live.pad, Y: *rh });
+            let _ = live.highlight.SetSize(Vector2 { X: hw, Y: *rh });
+            let _ = live.highlight_rim.SetOffset(Vector3 { X: live.pad, Y: *ry, Z: 0.0 });
             if let Ok(comp) = live.highlight.Compositor() {
+                let r = match live.hl_max {
+                    Some(m) => (*rh / 2.0).min(m),
+                    None => (*rh / 3.0).clamp(6.0, 9.0),
+                };
                 if let (Ok(g), Ok(clip)) = (comp.CreateRoundedRectangleGeometry(), comp.CreateGeometricClip()) {
-                    let r = match live.hl_max {
-                        Some(m) => (*rh / 2.0).min(m),
-                        None => (*rh / 3.0).clamp(6.0, 9.0),
-                    };
-                    let _ = g.SetSize(Vector2 { X: live.size.0 - 2.0 * live.pad, Y: *rh });
+                    let _ = g.SetSize(Vector2 { X: hw, Y: *rh });
                     let _ = g.SetCornerRadius(Vector2 { X: r, Y: r });
                     let _ = clip.SetGeometry(&g);
                     let _ = live.highlight.SetClip(&clip);
                 }
+                let _ = set_rim_rect(&comp, &live.highlight_rim, hw, *rh, r, live.dark);
             }
             let _ = live.highlight.SetOpacity(1.0);
+            let _ = live.highlight_rim.SetOpacity(1.0);
         }
         None => {
             let _ = live.highlight.SetOpacity(0.0);
+            let _ = live.highlight_rim.SetOpacity(0.0);
         }
     }
 }
@@ -227,6 +279,7 @@ pub struct Menu {
     popup: Popup,
     content: windows::UI::Composition::ContainerVisual,
     highlight: SpriteVisual,
+    highlight_rim: ShapeVisual,
     dpi: f32,
     card: Option<Card>,
     closing: bool,
@@ -238,15 +291,16 @@ impl Menu {
         let mut popup = Popup::new(comp, w!("NacreMenu"), Some(proc), WINDOW_EX_STYLE(0), crate::prefs::glass((10.0, 10.0), 12.0 * dpi, crate::prefs::Role::Dark))?;
         let _ = popup.panel.set_tier(tier);
         let highlight = comp.CreateSpriteVisual()?;
-        highlight.SetBrush(&comp.CreateColorBrushWithColor(crate::prefs::accent_c(235))?)?;
         highlight.SetOpacity(0.0)?;
-        let clip = comp.CreateRoundedRectangleGeometry()?;
-        clip.SetCornerRadius(Vector2 { X: 7.0 * dpi, Y: 7.0 * dpi })?;
+        let highlight_rim = comp.CreateShapeVisual()?;
+        highlight_rim.SetOpacity(0.0)?;
+        let _ = style_glass_highlight(comp, &highlight, &highlight_rim, true);
         let _ = &mut popup;
         let content = comp.CreateContainerVisual()?;
         popup.content.Children()?.InsertAtTop(&highlight)?;
+        popup.content.Children()?.InsertAtTop(&highlight_rim)?;
         popup.content.Children()?.InsertAtTop(&content)?;
-        Ok(Menu { target: dock_hwnd, popup, content, highlight, dpi, card: None, closing: false, pop_at: Vector3 { X: 0.0, Y: 0.0, Z: 0.0 } })
+        Ok(Menu { target: dock_hwnd, popup, content, highlight, highlight_rim, dpi, card: None, closing: false, pop_at: Vector3 { X: 0.0, Y: 0.0, Z: 0.0 } })
     }
 
     pub fn set_card(&mut self, card: Option<Card>) {
@@ -455,9 +509,21 @@ impl Menu {
         self.popup.set_rect(px, py, wi, hi)?;
         self.popup.panel.set_radius(radius)?;
         self.highlight.SetOpacity(0.0)?;
-        self.highlight.SetBrush(&comp.CreateColorBrushWithColor(crate::prefs::accent_c(235))?)?;
+        self.highlight_rim.SetOpacity(0.0)?;
+        let _ = style_glass_highlight(comp, &self.highlight, &self.highlight_rim, look.dark);
         LIVE.with(|c| {
-            *c.borrow_mut() = Some(Live { rows, size: (w, h), hover: None, highlight: self.highlight.clone(), boxes: boxes.iter().map(|b| b.0.clone()).collect(), pad, hl_max: card.map(|_| (radius - pad).max(6.0 * d)), owner_hides: card.is_some() });
+            *c.borrow_mut() = Some(Live {
+                rows,
+                size: (w, h),
+                hover: None,
+                highlight: self.highlight.clone(),
+                highlight_rim: self.highlight_rim.clone(),
+                dark: look.dark,
+                boxes: boxes.iter().map(|b| b.0.clone()).collect(),
+                pad,
+                hl_max: card.map(|_| (radius - pad).max(6.0 * d)),
+                owner_hides: card.is_some(),
+            });
         });
         if refresh {
             let mut pt = windows::Win32::Foundation::POINT::default();

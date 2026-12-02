@@ -954,6 +954,51 @@ impl Spot {
         let _ = go();
     }
 
+    fn glass_pill(&self, parent: &ContainerVisual, r: Rect, radius: f32) {
+        let (ft, fb, rt, rb) = prefs::glass_pill_colors(self.look().dark);
+        let go = || -> windows_core::Result<()> {
+            let v = self.comp.CreateSpriteVisual()?;
+            v.SetSize(Vector2 { X: r.2, Y: r.3 })?;
+            v.SetOffset(Vector3 { X: r.0, Y: r.1, Z: 0.0 })?;
+            let gb = self.comp.CreateLinearGradientBrush()?;
+            gb.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            gb.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+            let stops = gb.ColorStops()?;
+            stops.Append(&self.comp.CreateColorGradientStopWithOffsetAndColor(0.0, ft)?)?;
+            stops.Append(&self.comp.CreateColorGradientStopWithOffsetAndColor(1.0, fb)?)?;
+            v.SetBrush(&gb)?;
+            if radius > 0.0 {
+                let g = self.comp.CreateRoundedRectangleGeometry()?;
+                g.SetSize(Vector2 { X: r.2, Y: r.3 })?;
+                g.SetCornerRadius(Vector2 { X: radius, Y: radius })?;
+                let clip = self.comp.CreateGeometricClip()?;
+                clip.SetGeometry(&g)?;
+                v.SetClip(&clip)?;
+            }
+            parent.Children()?.InsertAtTop(&v)?;
+
+            let rim = self.comp.CreateShapeVisual()?;
+            rim.SetSize(Vector2 { X: r.2, Y: r.3 })?;
+            rim.SetOffset(Vector3 { X: r.0, Y: r.1, Z: 0.0 })?;
+            let rg = self.comp.CreateRoundedRectangleGeometry()?;
+            rg.SetOffset(Vector2 { X: 0.5, Y: 0.5 })?;
+            rg.SetSize(Vector2 { X: (r.2 - 1.0).max(0.0), Y: (r.3 - 1.0).max(0.0) })?;
+            rg.SetCornerRadius(Vector2 { X: (radius - 0.5).max(0.0), Y: (radius - 0.5).max(0.0) })?;
+            let shape = self.comp.CreateSpriteShapeWithGeometry(&rg)?;
+            let rgb = self.comp.CreateLinearGradientBrush()?;
+            rgb.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            rgb.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+            let rstops = rgb.ColorStops()?;
+            rstops.Append(&self.comp.CreateColorGradientStopWithOffsetAndColor(0.0, rt)?)?;
+            rstops.Append(&self.comp.CreateColorGradientStopWithOffsetAndColor(1.0, rb)?)?;
+            shape.SetStrokeBrush(&rgb)?;
+            shape.SetStrokeThickness(1.0)?;
+            rim.Shapes()?.Append(&shape)?;
+            parent.Children()?.InsertAtTop(&rim)
+        };
+        let _ = go();
+    }
+
     fn icon_surface(&mut self, path: &str, px: i32) -> Option<CompositionDrawingSurface> {
         let key = format!("{px}|{path}");
         if let Some(c) = self.icon_cache.get(&key) {
@@ -1105,7 +1150,7 @@ impl Spot {
                     self.circles.push(gp);
                 }
                 if self.hover_mode == Some(m) {
-                    self.rect(&cv, r, g.btn / 2.0, Color { A: 36, R: fg[0], G: fg[1], B: fg[2] });
+                    self.glass_pill(&cv, r, g.btn / 2.0);
                 }
                 self.mode_icon(&cv, m, r.0 + g.btn / 2.0, r.1 + g.btn / 2.0, 21.0 * d, fg, 0.9);
                 if self.buttons_intro {
@@ -1299,7 +1344,7 @@ impl Spot {
                     area
                 };
                 if idx == self.sel {
-                    self.rect(area, (cx - cw / 2.0 + 4.0 * d, y0, cw - 8.0 * d, ch - 4.0 * d), 14.0 * d, Color { A: 26, R: fg[0], G: fg[1], B: fg[2] });
+                    self.glass_pill(area, (cx - cw / 2.0 + 4.0 * d, y0, cw - 8.0 * d, ch - 4.0 * d), 14.0 * d);
                 }
                 let iy = y0 + 6.0 * d;
                 if thumbs {
@@ -1359,7 +1404,7 @@ impl Spot {
                 content
             };
             if idx == self.sel {
-                self.rect(content, (cx - cw / 2.0 + 4.0 * d, cy0, cw - 8.0 * d, ch - 4.0 * d), 14.0 * d, Color { A: 26, R: fg[0], G: fg[1], B: fg[2] });
+                self.glass_pill(content, (cx - cw / 2.0 + 4.0 * d, cy0, cw - 8.0 * d, ch - 4.0 * d), 14.0 * d);
             }
             if let Some(s) = self.icon_surface(&row.path, (icon * 1.6) as i32) {
                 self.sprite(content, &s, cx - icon / 2.0, cy0 + 8.0 * d, icon, icon, 1.0);
@@ -1421,7 +1466,7 @@ impl Spot {
                 area
             };
             if i == self.sel {
-                self.rect(area, (8.0 * d, ry, w - 16.0 * d, row_h - 2.0 * d), 12.0 * d, Color { A: 28, R: fg[0], G: fg[1], B: fg[2] });
+                self.glass_pill(area, (8.0 * d, ry, w - 16.0 * d, row_h - 2.0 * d), 12.0 * d);
             }
             let ic = 32.0 * d;
             let (icx, icy) = (22.0 * d + ic / 2.0, ry + (row_h - 2.0 * d) / 2.0);

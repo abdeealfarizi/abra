@@ -124,6 +124,60 @@ pub fn glass(size: (f32, f32), radius: f32, role: Role) -> GlassParams {
     apply(GlassParams::dark(size, radius), &look(role))
 }
 
+/// Frosted translucent macOS-style glass used for app hover popovers (Dock tooltip & window preview).
+/// Returns `(GlassParams, text_fg_rgb, is_dark)`.
+pub fn hover_glass(size: (f32, f32), radius: f32) -> (GlassParams, [u8; 3], bool) {
+    let s = get();
+    let l = look(Role::Themed);
+    let dark = l.dark || s.dock_material == settings::Material::Black;
+    let mut gp = apply(GlassParams::dark(size, radius), &l);
+    gp.blur_sigma = gp.blur_sigma.clamp(15.0, 22.0);
+    gp.saturation = gp.saturation.max(1.45);
+    gp.liquify = s.refraction;
+    if dark {
+        let a = if s.dock_material == settings::Material::Black { 165 } else { 108 };
+        gp.tint = Color { A: a, R: 26, G: 28, B: 36 };
+        gp.rim = Color { A: 122, R: 255, G: 255, B: 255 };
+        gp.solid = Color { A: 215, R: 32, G: 34, B: 42 };
+        gp.highlight = 0.55;
+        (gp, [255, 255, 255], true)
+    } else {
+        gp.tint = Color { A: 132, R: 246, G: 248, B: 254 };
+        gp.rim = Color { A: 196, R: 255, G: 255, B: 255 };
+        gp.solid = Color { A: 224, R: 240, G: 242, B: 248 };
+        gp.highlight = 0.65;
+        (gp, [22, 24, 30], false)
+    }
+}
+
+/// Automatically lighten blur on hover popovers when system RAM is tight (>= 82%).
+pub fn hover_tier(base: nacre_ui::glass::Tier) -> nacre_ui::glass::Tier {
+    if base == nacre_ui::glass::Tier::Full && sys::memory_load().unwrap_or(0) >= 82 {
+        nacre_ui::glass::Tier::Light
+    } else {
+        base
+    }
+}
+
+/// Translucent macOS Liquid Glass hover pill palette: `(fill_top, fill_bot, rim_top, rim_bot)`.
+pub fn glass_pill_colors(dark: bool) -> (Color, Color, Color, Color) {
+    if dark {
+        (
+            Color { A: 66, R: 255, G: 255, B: 255 },
+            Color { A: 28, R: 225, G: 235, B: 255 },
+            Color { A: 145, R: 255, G: 255, B: 255 },
+            Color { A: 38, R: 255, G: 255, B: 255 },
+        )
+    } else {
+        (
+            Color { A: 168, R: 255, G: 255, B: 255 },
+            Color { A: 92, R: 235, G: 241, B: 252 },
+            Color { A: 220, R: 255, G: 255, B: 255 },
+            Color { A: 72, R: 120, G: 135, B: 165 },
+        )
+    }
+}
+
 pub fn tr(src: &'static str) -> &'static str {
     let lang = get().lang;
     if lang != nacre_core::i18n::Lang::Id && !nacre_core::i18n::is_known(src) {
