@@ -1,5 +1,5 @@
 pub const BODY: f32 = 0.86;
-const GLYPH: f32 = 0.60;
+const GLYPH: f32 = 0.64;
 const POWER: f32 = 5.0;
 
 fn alpha(b: &[u8], n: u32, x: u32, y: u32) -> u8 {
@@ -203,6 +203,48 @@ pub fn style_icon_v(bgra: &[u8], style: crate::settings::IconStyle, tint_index: 
     out
 }
 
+fn draw_glass_squircle(canvas: &mut [u8], n: u32, half: f32) {
+    let c = n as f32 / 2.0;
+    let rim_w = (n as f32 * 0.028).clamp(1.25, 2.2);
+    for y in 0..n {
+        let ty = ((y as f32 + 0.5 - (c - half)) / (2.0 * half)).clamp(0.0, 1.0);
+        let top_sheen = (1.0 - ty * 2.4).clamp(0.0, 1.0).powi(2);
+        let bot_sheen = ((ty - 0.65) / 0.35).clamp(0.0, 1.0).powi(2);
+        let body_a = (44.0 + 54.0 * top_sheen + 20.0 * bot_sheen) / 255.0;
+        let br = 242.0 + 13.0 * top_sheen;
+        let bg = 246.0 + 9.0 * top_sheen;
+        let bb = 255.0;
+        let rim_peak = (68.0 + 112.0 * (1.0 - ty).powf(1.4)) / 255.0;
+        for x in 0..n {
+            let cov = squircle_cov(n, half, x, y);
+            if cov <= 0.0 {
+                continue;
+            }
+            let px = (x as f32 + 0.5 - c).abs() / half;
+            let py = (y as f32 + 0.5 - c).abs() / half;
+            let d_pow = (px.powf(POWER) + py.powf(POWER)).powf(1.0 / POWER);
+            let edge_px = (1.0 - d_pow).max(0.0) * half;
+            let rim_k = (1.0 - edge_px / rim_w).clamp(0.0, 1.0);
+            let ra = rim_peak * rim_k;
+            let oa = (ra + body_a * (1.0 - ra)).clamp(0.0, 1.0);
+            let blend = |rc: f32, bc: f32| -> f32 {
+                if oa <= 1e-4 {
+                    0.0
+                } else {
+                    (rc * ra + bc * body_a * (1.0 - ra)) / oa
+                }
+            };
+            let a = (oa * cov).clamp(0.0, 1.0);
+            let a_u8 = (a * 255.0).round().clamp(0.0, 255.0) as u8;
+            let i = ((y * n + x) * 4) as usize;
+            canvas[i] = ((blend(255.0, bb) * a).round() as u8).min(a_u8);
+            canvas[i + 1] = ((blend(255.0, bg) * a).round() as u8).min(a_u8);
+            canvas[i + 2] = ((blend(255.0, br) * a).round() as u8).min(a_u8);
+            canvas[i + 3] = a_u8;
+        }
+    }
+}
+
 pub fn plate(bgra: &[u8], n: u32) -> Vec<u8> {
     if n < 8 || bgra.len() < (n * n * 4) as usize {
         return bgra.to_vec();
@@ -214,22 +256,7 @@ pub fn plate(bgra: &[u8], n: u32) -> Vec<u8> {
         over(&mut canvas, n, &small, m, (n - m) / 2, (n - m) / 2);
     } else {
         let half = n as f32 * BODY / 2.0;
-        for y in 0..n {
-            let t = y as f32 / n as f32;
-            let v = (255.0 - 22.0 * t) as u32;
-            for x in 0..n {
-                let cov = squircle_cov(n, half, x, y);
-                if cov > 0.0 {
-                    let a = (cov * 255.0) as u32;
-                    let i = ((y * n + x) * 4) as usize;
-                    let p = (v * a / 255) as u8;
-                    canvas[i] = (((v + 3).min(255)) * a / 255) as u8;
-                    canvas[i + 1] = p;
-                    canvas[i + 2] = p;
-                    canvas[i + 3] = a as u8;
-                }
-            }
-        }
+        draw_glass_squircle(&mut canvas, n, half);
         let m = (n as f32 * GLYPH).round() as u32;
         let small = resample(bgra, n, m);
         over(&mut canvas, n, &small, m, (n - m) / 2, (n - m) / 2);
@@ -262,34 +289,29 @@ pub fn launchpad_icon(n: u32) -> Vec<u8> {
     ];
     let mut canvas = vec![0u8; (n * n * 4) as usize];
     let half = n as f32 * BODY / 2.0;
+    draw_glass_squircle(&mut canvas, n, half);
     let c = n as f32 / 2.0;
-    let (pitch, radius) = (n as f32 * 0.205, n as f32 * 0.085);
+    let (pitch, radius) = (n as f32 * 0.205, n as f32 * 0.088);
     for y in 0..n {
-        let t = y as f32 / n as f32;
-        let (br, bg, bb) = (250.0 - 40.0 * t, 250.0 - 38.0 * t, 252.0 - 28.0 * t);
         for x in 0..n {
-            let cov = squircle_cov(n, half, x, y);
-            if cov <= 0.0 {
-                continue;
-            }
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            let (mut r, mut g, mut b) = (br, bg, bb);
             for (i, col) in DOTS.iter().enumerate() {
                 let (cx, cy) = (c + ((i % 3) as f32 - 1.0) * pitch, c + ((i / 3) as f32 - 1.0) * pitch);
                 let d = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
                 let k = (radius + 0.5 - d).clamp(0.0, 1.0);
                 if k > 0.0 {
-                    r += (col[0] as f32 - r) * k;
-                    g += (col[1] as f32 - g) * k;
-                    b += (col[2] as f32 - b) * k;
+                    let idx = ((y * n + x) * 4) as usize;
+                    let sa = (k * 255.0).round() as u32;
+                    let ia = 255 - sa;
+                    let sb = (col[2] as u32 * sa / 255).min(sa);
+                    let sg = (col[1] as u32 * sa / 255).min(sa);
+                    let sr = (col[0] as u32 * sa / 255).min(sa);
+                    canvas[idx] = (sb + canvas[idx] as u32 * ia / 255).min(255) as u8;
+                    canvas[idx + 1] = (sg + canvas[idx + 1] as u32 * ia / 255).min(255) as u8;
+                    canvas[idx + 2] = (sr + canvas[idx + 2] as u32 * ia / 255).min(255) as u8;
+                    canvas[idx + 3] = (sa + canvas[idx + 3] as u32 * ia / 255).min(255) as u8;
                 }
             }
-            let a = (cov * 255.0) as u32;
-            let i = ((y * n + x) * 4) as usize;
-            canvas[i] = (b as u32 * a / 255) as u8;
-            canvas[i + 1] = (g as u32 * a / 255) as u8;
-            canvas[i + 2] = (r as u32 * a / 255) as u8;
-            canvas[i + 3] = a as u8;
         }
     }
     with_shadow(&canvas, n)
@@ -371,7 +393,7 @@ mod tests {
     }
 
     #[test]
-    fn free_shape_gets_white_plate_and_margin() {
+    fn free_shape_gets_translucent_glass_plate_and_margin() {
         let n = 96u32;
         let mut c = vec![0u8; (n * n * 4) as usize];
         for y in 30..66 {
@@ -386,7 +408,7 @@ mod tests {
         let mid = ((48 * n + 48) * 4) as usize;
         assert!(p[mid + 2] > 200 && p[mid] < 60);
         let pl = ((48 * n + 14) * 4) as usize;
-        assert!(p[pl + 3] > 240 && p[pl + 1] > 220);
+        assert!(p[pl + 3] >= 30 && p[pl + 3] <= 180, "translucent glass frame alpha={}", p[pl + 3]);
         for px in p.chunks_exact(4) {
             assert!(px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3]);
         }
@@ -412,7 +434,7 @@ mod tests {
         let mid = ((64 * n + 64) * 4) as usize;
         assert!(p[mid] > 200 && p[mid + 3] == 255, "titik tengah berwarna cerah");
         let body = ((20 * n + 64) * 4) as usize;
-        assert!(p[body + 1] > 200 && p[body + 3] > 240);
+        assert!(p[body + 3] >= 35 && p[body + 3] <= 180, "translucent glass body alpha={}", p[body + 3]);
         for px in p.chunks_exact(4) {
             assert!(px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3]);
         }
