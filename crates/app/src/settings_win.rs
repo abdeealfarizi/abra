@@ -4,7 +4,7 @@ use nacre_core::hud::slider;
 use nacre_core::i18n::Lang;
 use nacre_core::settings::{Behavior, Material, Theme};
 use nacre_platform::icons::Bitmap;
-use nacre_platform::text::{measure, render, render_face, Style, ICON_FACE};
+use nacre_platform::text::{measure, render, render_face, snap, snap_in, Style, ICON_FACE};
 use nacre_platform::{log, sys};
 use nacre_ui::gfx::Gfx;
 use std::cell::RefCell;
@@ -377,7 +377,7 @@ impl Win {
             let v = self.comp.CreateSpriteVisual()?;
             v.SetBrush(&b)?;
             v.SetSize(Vector2 { X: w as f32, Y: h as f32 })?;
-            v.SetOffset(Vector3 { X: left, Y: y, Z: 0.0 })?;
+            v.SetOffset(Vector3 { X: snap(left), Y: snap(y), Z: 0.0 })?;
             v.SetOpacity(alpha)?;
             parent.Children()?.InsertAtTop(&v)
         };
@@ -447,7 +447,7 @@ impl Win {
             let v = self.comp.CreateSpriteVisual()?;
             v.SetBrush(&br)?;
             v.SetSize(Vector2 { X: w as f32, Y: h as f32 })?;
-            v.SetOffset(Vector3 { X: cx - w as f32 / 2.0, Y: cy - h as f32 / 2.0, Z: 0.0 })?;
+            v.SetOffset(Vector3 { X: snap(cx - w as f32 / 2.0), Y: snap(cy - h as f32 / 2.0), Z: 0.0 })?;
             parent.Children()?.InsertAtTop(&v)
         };
         let _ = make();
@@ -1300,12 +1300,12 @@ impl Win {
         let (view_top, view_bot) = (134.0 * d, (H - 96.0) * d);
         let side_body = match (self.comp.CreateContainerVisual(), self.comp.CreateContainerVisual()) {
             (Ok(v), Ok(b)) => {
-                let _ = v.SetOffset(Vector3 { X: 0.0, Y: view_top, Z: 0.0 });
+                let _ = v.SetOffset(Vector3 { X: 0.0, Y: snap(view_top), Z: 0.0 });
                 let _ = v.SetSize(Vector2 { X: SIDEBAR_W * d, Y: view_bot - view_top });
                 if let Ok(clip) = self.comp.CreateInsetClip() {
                     let _ = v.SetClip(&clip);
                 }
-                let _ = b.SetOffset(Vector3 { X: 0.0, Y: -view_top - self.side_scroll, Z: 0.0 });
+                let _ = b.SetOffset(Vector3 { X: 0.0, Y: snap_in(view_top, -view_top - self.side_scroll), Z: 0.0 });
                 let _ = c.Children().and_then(|k| k.InsertAtTop(&v));
                 let _ = v.Children().and_then(|k| k.InsertAtTop(&b));
                 b
@@ -1382,7 +1382,7 @@ impl Win {
         };
         let Some((viewport, body)) = view else { return };
         let (vt, vh) = (VIEW_TOP * d, (H - VIEW_TOP - 10.0) * d);
-        let _ = viewport.SetOffset(Vector3 { X: 0.0, Y: vt, Z: 0.0 });
+        let _ = viewport.SetOffset(Vector3 { X: 0.0, Y: snap(vt), Z: 0.0 });
         let _ = viewport.SetSize(Vector2 { X: W * d, Y: vh });
         if let Ok(clip) = self.comp.CreateInsetClip() {
             let _ = clip.SetLeftInset(0.0);
@@ -1391,7 +1391,7 @@ impl Win {
             let _ = clip.SetBottomInset(0.0);
             let _ = viewport.SetClip(&clip);
         }
-        let _ = body.SetOffset(Vector3 { X: 0.0, Y: -self.scroll, Z: 0.0 });
+        let _ = body.SetOffset(Vector3 { X: 0.0, Y: snap_in(vt, -self.scroll), Z: 0.0 });
         let _ = c.Children().and_then(|k| k.InsertAtTop(&viewport));
         let _ = viewport.Children().and_then(|k| k.InsertAtTop(&body));
 
@@ -1410,7 +1410,7 @@ impl Win {
         let max_scroll = (self.content_h - vh).max(0.0);
         if self.scroll > max_scroll {
             self.scroll = max_scroll;
-            let _ = body.SetOffset(Vector3 { X: 0.0, Y: -self.scroll, Z: 0.0 });
+            let _ = body.SetOffset(Vector3 { X: 0.0, Y: snap_in(vt, -self.scroll), Z: 0.0 });
         }
         self.size = (W * d, H * d);
         let (x, yy, ww, hh) = self.popup.rect;

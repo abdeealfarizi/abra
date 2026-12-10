@@ -229,9 +229,55 @@ fn render_raw(text: &str, style: &Style, face: &str, w: i32, h: i32) -> Option<B
     }
 }
 
+// Bitmap teks 1:1 tanpa stretch; offset pecahan (mis. 2.5) membuat compositor
+// menyampel ulang secara bilinear sehingga teks buram. Bulatkan ke piksel utuh.
+// floor(v + 0.5) dipakai karena konsisten terhadap geseran (tidak seperti round()
+// yang menjauhi nol pada .5 negatif).
+pub fn snap(v: f32) -> f32 {
+    (v + 0.5).floor()
+}
+
+// Offset lokal anak bila induknya dipasang di snap(parent): posisi absolut anak
+// (snap(parent) + hasil) jatuh tepat di snap(parent + local), tanpa selisih 1 px
+// yang muncul bila induk dan anak dibulatkan masing-masing.
+pub fn snap_in(parent: f32, local: f32) -> f32 {
+    snap(parent + local) - snap(parent)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{pick_face, renders_latin, text_face};
+    use super::{pick_face, renders_latin, snap, snap_in, text_face};
+
+    #[test]
+    fn snap_lands_on_whole_pixels() {
+        assert_eq!(snap(2.5), 3.0);
+        assert_eq!(snap(3.5), 4.0);
+        assert_eq!(snap(13.49), 13.0);
+        assert_eq!(snap(18.0), 18.0);
+        assert_eq!(snap(-0.5), 0.0);
+        assert_eq!(snap(-167.5), -167.0);
+        assert_eq!(snap(-2.6), -3.0);
+        // konsisten terhadap geseran bilangan bulat
+        for v in [-3.5f32, -0.25, 0.5, 9.5, 12.75] {
+            assert_eq!(snap(v + 7.0), snap(v) + 7.0);
+        }
+    }
+
+    #[test]
+    fn snap_in_keeps_absolute_position_whole_under_a_fractional_parent() {
+        // 125 %: view_top = 167.5; induk dipasang di snap(167.5) = 168
+        let parent = 167.5f32;
+        for local in [-167.5f32, -170.25, -179.5, 9.5, 0.0, 3.4] {
+            let abs = snap(parent) + snap_in(parent, local);
+            assert_eq!(abs, snap(parent + local));
+            assert_eq!(abs.fract(), 0.0);
+        }
+        // membulatkan induk dan anak masing-masing meleset 1 px; snap_in tidak
+        assert_eq!(snap(parent) + snap(-167.5), 1.0);
+        assert_eq!(snap(parent) + snap_in(parent, -167.5), 0.0);
+        // induk sudah utuh: sama dengan membulatkan offset lokal saja
+        assert_eq!(snap_in(56.0, -13.5), snap(-13.5));
+    }
 
     #[test]
     fn never_picks_fonts_installed_by_the_user() {
