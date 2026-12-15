@@ -1,6 +1,8 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, STGM_READ};
+use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ};
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
@@ -71,8 +73,90 @@ pub fn task_command(name: &str) -> Option<String> {
     Some(format!("\"{}\"", raw.trim_matches('"')))
 }
 
+/// Lokasi shortcut autostart di folder Startup pengguna, dari %APPDATA%.
+pub fn startup_shortcut_in(appdata: &Path) -> PathBuf {
+    appdata.join("Microsoft").join("Windows").join("Start Menu").join("Programs").join("Startup").join("ABRA.lnk")
+}
+
+pub fn startup_shortcut() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|v| startup_shortcut_in(Path::new(&v)))
+}
+
+fn wide_path(p: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    p.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// Buat shortcut Startup lewat COM in-process (IShellLink), tanpa spawn proses eksternal.
+pub fn create_shortcut(exe: &Path, dest: &Path) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let exe_wide = wide_path(exe);
+    let dest_wide = wide_path(dest);
+    let work_wide = exe.parent().map(wide_path);
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+        let r = (|| {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).map_err(|e| e.to_string())?;
+            link.SetPath(PCWSTR(exe_wide.as_ptr())).map_err(|e| e.to_string())?;
+            if let Some(w) = &work_wide {
+                let _ = link.SetWorkingDirectory(PCWSTR(w.as_ptr()));
+            }
+            let _ = link.SetDescription(w!("ABRA"));
+            let file: IPersistFile = windows::core::Interface::cast(&link).map_err(|e| e.to_string())?;
+            file.Save(PCWSTR(dest_wide.as_ptr()), true).map_err(|e| e.to_string())?;
+            Ok(())
+        })();
+        if com {
+            CoUninitialize();
+        }
+        r
+    }
+}
+
+fn create_startup_shortcut(exe: &Path) -> Result<(), String> {
+    let dest = startup_shortcut().ok_or("APPDATA tidak diketahui")?;
+    create_shortcut(exe, &dest)
+}
+
+/// Perintah dari shortcut Startup bila ada dan terbaca, dalam format command_for().
+pub fn shortcut_command() -> Option<String> {
+    let path = startup_shortcut()?;
+    if !path.exists() {
+        return None;
+    }
+    let wide = wide_path(&path);
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+        let r = (|| {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+            let file: IPersistFile = windows::core::Interface::cast(&link).ok()?;
+            file.Load(PCWSTR(wide.as_ptr()), STGM_READ).ok()?;
+            let mut buf = [0u16; 520];
+            link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
+            let n = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+            let target = String::from_utf16_lossy(&buf[..n]);
+            if target.trim().is_empty() {
+                return None;
+            }
+            Some(command_for(Path::new(&target)))
+        })();
+        if com {
+            CoUninitialize();
+        }
+        r
+    }
+}
+
+fn delete_shortcut() {
+    if let Some(p) = startup_shortcut() {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
 pub fn current() -> Option<String> {
-    task_command(TASK).or_else(run_value)
+    shortcut_command().or_else(|| task_command(TASK)).or_else(run_value)
 }
 
 fn run_value() -> Option<String> {
@@ -100,6 +184,16 @@ pub fn command_for(exe: &Path) -> String {
 
 pub fn set(enabled: bool, exe: &Path) -> Result<(), String> {
     if enabled {
+        // Jalur utama: shortcut di folder Startup (terlihat pengguna di Task Manager > Startup,
+        // tanpa spawn schtasks.exe / berkas XML sementara). Berhasil = bersihkan mekanisme lama.
+        match create_startup_shortcut(exe) {
+            Ok(()) => {
+                delete_task(TASK);
+                remove_run_value();
+                return Ok(());
+            }
+            Err(e) => crate::log::line("startup", &format!("shortcut Startup gagal ({e}); memakai mekanisme lama"))
+        }
         match create_task(TASK, exe) {
             Ok(()) => {
                 remove_run_value();
@@ -108,6 +202,7 @@ pub fn set(enabled: bool, exe: &Path) -> Result<(), String> {
             Err(e) => crate::log::line("startup", &format!("tugas login gagal ({e}); memakai kunci Run"))
         }
     } else {
+        delete_shortcut();
         delete_task(TASK);
     }
     set_run_value(enabled, exe)
@@ -154,6 +249,14 @@ mod tests {
         assert!(x.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"));
         assert!(x.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
         assert!(x.contains("<RunLevel>LeastPrivilege</RunLevel>"));
+    }
+
+    #[test]
+    fn startup_shortcut_lives_in_startup_folder() {
+        let p = startup_shortcut_in(Path::new(r"C:\Users\Budi\AppData\Roaming"));
+        assert_eq!(p.file_name().map(|s| s.to_string_lossy().into_owned()), Some("ABRA.lnk".to_string()));
+        assert_eq!(p.parent().and_then(|x| x.file_name()).map(|s| s.to_string_lossy().into_owned()), Some("Startup".to_string()));
+        assert!(p.ends_with("ABRA.lnk"));
     }
 
     #[test]
