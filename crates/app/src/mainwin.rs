@@ -206,13 +206,16 @@ pub fn apply_autostart() {
     let want = crate::prefs::get().autostart;
     let Ok(exe) = std::env::current_exe() else { return };
     let _ = std::thread::Builder::new().name("abra-autostart".into()).spawn(move || {
-        let task = startup::task_command(startup::TASK);
-        let run = startup::current();
-        let ok = match (want, &task, &run) {
-            (true, Some(c), _) if *c == startup::command_for(&exe) && startup::run_value_absent() => return,
-            (false, None, None) => return,
-            _ => startup::set(want, &exe),
-        };
+        // Shortcut folder Startup yang sudah benar = selesai, tanpa spawn schtasks sama sekali.
+        // Selain itu set() akan memigrasi mekanisme lama (tugas login / kunci Run) ke shortcut.
+        let shortcut = startup::shortcut_command();
+        if want && shortcut.as_deref() == Some(startup::command_for(&exe).as_str()) && startup::run_value_absent() {
+            return;
+        }
+        if !want && startup::current().is_none() {
+            return;
+        }
+        let ok = startup::set(want, &exe);
         nacre_platform::log::line("startup", &format!("autostart={want} hasil={ok:?}"));
     });
 }
