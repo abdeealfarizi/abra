@@ -115,6 +115,12 @@ pub fn ui_scale() -> f32 {
     get().ui_scale.clamp(75, 200) as f32 / 100.0
 }
 
+/// Skala Rail relatif terhadap skala UI global (default 100% = mengikuti ui_scale).
+/// Dipakai menubar (Rail) dan popup Quick Panel-nya, mengikuti pola notch_scale pada Visor.
+pub fn rail_scale() -> f32 {
+    ui_scale() * get().rail_scale.clamp(50, 200) as f32 / 100.0
+}
+
 pub fn round(role: Role) -> f32 {
     let s = get();
     settings::round_factor(if role == Role::Notch { s.notch_round } else { s.dock_round })

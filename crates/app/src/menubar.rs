@@ -258,7 +258,7 @@ fn apply_prefs() {
     } else if want {
         let rescale = with_bar(|b| {
             let mon = rail_monitor();
-            let want_dpi = mon.scale() * prefs::ui_scale();
+            let want_dpi = mon.scale() * prefs::rail_scale();
             (want_dpi - b.dpi).abs() > 0.01 || mon.area != b.area
         })
         .unwrap_or(false);
@@ -289,7 +289,7 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
     let screen = area.size();
     let glass = prefs::apply(nacre_ui::glass::GlassParams::dark((10.0, 10.0), 0.0), &prefs::bar_look());
     let mut popup = Popup::new(comp, w!("AbraMenuBar"), Some(bar_proc), WINDOW_EX_STYLE(0), glass)?;
-    let dpi = mon.scale() * prefs::ui_scale();
+    let dpi = mon.scale() * prefs::rail_scale();
     let notch_h = services::notch_on(area).map(|(_, _, h)| h as f32 / dpi);
     let h = (notch_h.unwrap_or(26.0) * dpi).round() as i32;
     let tier = {
