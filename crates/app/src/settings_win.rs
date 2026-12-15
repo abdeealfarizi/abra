@@ -529,6 +529,7 @@ impl Win {
             11 => (50.0, 200.0, "%"),
             12 => (80.0, 130.0, "%"),
             13 => (0.0, 40.0, " dp"),
+            14 => (50.0, 200.0, "%"),
             20..=23 => (5.0, 180.0, " mnt"),
             24..=27 => (0.0, 60.0, " mnt"),
             _ => (0.0, 100.0, "%"),
@@ -1043,6 +1044,7 @@ impl Win {
                             cur,
                         ),
                         RowDef::Toggle(prefs::tr("Jam 24 jam"), s.clock_24h, Action::Clock24),
+                        RowDef::Slider(prefs::tr("Ukuran Rail"), s.rail_scale, 14),
                         RowDef::Seg(
                             prefs::tr("Persentase baterai"),
                             vec![(prefs::tr("Di dalam"), Action::BatteryPct(1)), (prefs::tr("Di luar"), Action::BatteryPct(2)), (prefs::tr("Sembunyi"), Action::BatteryPct(0))],
@@ -1509,6 +1511,7 @@ impl Win {
                 11 => s.stage_speed = v,
                 12 => s.notch_scale = v,
                 13 => s.island_gap = v,
+                14 => s.rail_scale = v,
                 20..=23 => s.focus_mins[(id - 20) as usize] = v.clamp(5, 180),
                 24..=27 => s.break_mins[(id - 24) as usize] = v.min(60),
                 _ => s.dock_margin = v,

@@ -551,7 +551,7 @@ impl Cc {
             None => {
                 let base = GlassParams::dark((10.0, 10.0), 0.0);
                 let Ok(popup) = Popup::new(&self.comp, w!("AbraControlCenter"), Some(panel_proc), WINDOW_EX_STYLE(0), base) else { return };
-                dpi = unsafe { GetDpiForWindow(popup.hwnd) }.max(96) as f32 / 96.0 * prefs::ui_scale();
+                dpi = unsafe { GetDpiForWindow(popup.hwnd) }.max(96) as f32 / 96.0 * prefs::rail_scale();
                 popup
             }
         };
