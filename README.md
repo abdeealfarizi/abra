@@ -62,7 +62,16 @@ It is one small native program: no Electron, no web view, no background services
   <img src="assets/screenshots/desktop.png" alt="ABRA desktop: Deck, Rail, Visor and widgets" width="900">
 </p>
 
-### 🆕 New in 0.6.1
+### 🆕 New in 0.6.2
+
+- **Start at sign‑in no longer looks suspicious**: ABRA now registers its sign‑in task through the Windows Task Scheduler
+  API instead of running `schtasks.exe` with a temporary file, which Microsoft Defender could flag as
+  `Behavior:Win32/Persistence.A!ml` (#11).
+- **No more scrambled text**: ABRA's bundled font now has its own family name, *ABRA Inter*, so it can't mix with an
+  *Inter* font you installed yourself. That mix turned bold titles and dates in the Visor, Rail and Settings into random
+  characters (#9). Medium and SemiBold text now really use the Medium and SemiBold weights too.
+
+### 0.6.1
 
 - **Español**: ABRA now speaks Spanish (*Settings → General → Language*). The whole interface is translated, including
   dates, the calendar, Focus sessions, tasks, the Rail app menus and the Send to phone page. Thanks to
@@ -227,12 +236,12 @@ Download from the **[Releases](https://github.com/abdeealfarizi/abra/releases)**
 
 | File | Best for |
 |---|---|
-| `ABRA-Setup-0.6.1.exe` | Most people. Per‑user install, **no administrator rights**, optional Start menu shortcut and “launch at sign‑in”, clean uninstall from *Windows Settings → Apps*. |
-| `ABRA-0.6.1-win-x64.zip` | Portable. Extract anywhere and keep `abra.exe`, `abra-guard.exe` and the `fonts` folder **together**. |
+| `ABRA-Setup-0.6.2.exe` | Most people. Per‑user install, **no administrator rights**, optional Start menu shortcut and “launch at sign‑in”, clean uninstall from *Windows Settings → Apps*. |
+| `ABRA-0.6.2-win-x64.zip` | Portable. Extract anywhere and keep `abra.exe`, `abra-guard.exe` and the `fonts` folder **together**. |
 
 ### Installer
 
-1. Run `ABRA-Setup-0.6.1.exe`.
+1. Run `ABRA-Setup-0.6.2.exe`.
 2. Windows SmartScreen may warn about an unsigned app: choose **More info → Run anyway** (only for files from this repository).
 3. Pick the options you want (Start menu shortcut, launch at sign‑in) and finish. ABRA starts.
 
@@ -245,12 +254,14 @@ Alt+Tab, moving other apps’ windows, and starting at sign‑in. There is no te
 To make sure your copy is the real one:
 
 1. Download only from the **[Releases](https://github.com/abdeealfarizi/abra/releases)** page of this repository.
-2. In PowerShell run `Get-FileHash .\ABRA-Setup-0.6.1.exe -Algorithm SHA256` and compare the result with the
+2. In PowerShell run `Get-FileHash .\ABRA-Setup-0.6.2.exe -Algorithm SHA256` and compare the result with the
    **sha256** shown next to the file on the Releases page. They must match exactly.
 3. If you prefer, build ABRA yourself from source (see below).
 
 If Windows Defender quarantines the file, you can restore it from *Windows Security → Virus & threat protection →
-Protection history*, but only after the fingerprint check above matches.
+Protection history*, but only after the fingerprint check above matches. Before 0.6.2, turning on *Launch at sign‑in*
+could trigger `Behavior:Win32/Persistence.A!ml`; update to 0.6.2 or later, which registers the sign‑in task in a way
+Defender no longer treats as suspicious.
 
 ### Portable
 
@@ -266,7 +277,7 @@ Protection history*, but only after the fingerprint check above matches.
 
 ### Updating from an older version
 
-Install 0.6.1 over the old version. Your settings, pinned apps and Quick Panel layout are kept. From 0.5.0 on, ABRA
+Install 0.6.2 over the old version. Your settings, pinned apps and Quick Panel layout are kept. From 0.5.0 on, ABRA
 offers new versions itself.
 
 ### Quit and uninstall
@@ -496,7 +507,7 @@ Everything ABRA knows stays on your PC, in `%APPDATA%\ABRA`.
 - **Win32 / WinRT platform APIs** — WASAPI, System Media Transport Controls, WLAN, Bluetooth, network information, WIC,
   GDI text rendering, OLE drag and drop.
 - **[Inno Setup](https://jrsoftware.org/isinfo.php)** — the installer.
-- Bundled font: **[Inter](https://rsms.me/inter/)** (SIL Open Font License), with Segoe UI Variable as the fallback.
+- Bundled font: **[Inter](https://rsms.me/inter/)** (SIL Open Font License), shipped under the family name *ABRA Inter* so it never clashes with an Inter font installed on the PC, with Segoe UI Variable as the fallback.
   ABRA never uses fonts you installed yourself, so a broken third‑party font can’t garble its text.
 
 No Electron, no web view, no .NET runtime. Self‑written pieces include the QR‑code encoder, the LRC lyrics parser and the
@@ -538,11 +549,11 @@ You get `abra.exe` and `abra-guard.exe` in `target\release\`.
 cargo test --workspace
 
 winget install JRSoftware.InnoSetup                            # once
-powershell -File installer\build-installer.ps1 -Version 0.6.1
+powershell -File installer\build-installer.ps1 -Version 0.6.2
 ```
 
 The release script rebuilds ABRA with local paths stripped, **refuses to continue** if a binary still contains your user
-name or a local path, and writes `dist\ABRA-Setup-0.6.1.exe` and `dist\ABRA-0.6.1-win-x64.zip`.
+name or a local path, and writes `dist\ABRA-Setup-0.6.2.exe` and `dist\ABRA-0.6.2-win-x64.zip`.
 
 ### 4. Safe experiments
 
@@ -604,7 +615,7 @@ has been tested with simulated screens, so please report how it behaves on your 
 
 [PolyForm Noncommercial License 1.0.0](LICENSE.md). You may use, study, modify and share ABRA for **noncommercial** purposes;
 commercial use needs written permission from the copyright holder. This is a *source‑available* license, not an OSI‑approved open
-source license. The bundled **Inter** font is © The Inter Project Authors, under the SIL Open Font License 1.1
+source license. The bundled **Inter** font (renamed *ABRA Inter*, otherwise unchanged) is © The Inter Project Authors, under the SIL Open Font License 1.1
 (`assets/fonts/Inter-LICENSE.txt`).
 
 Required Notice: Copyright (c) 2026 Abdee Alfarizi

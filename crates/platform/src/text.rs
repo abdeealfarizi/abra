@@ -9,6 +9,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 
 pub const ICON_FACE: &str = "Segoe Fluent Icons";
+pub const BUNDLED_FACE: &str = "ABRA Inter";
 
 static PREFERRED: std::sync::OnceLock<&'static [&'static str]> = std::sync::OnceLock::new();
 
@@ -21,7 +22,7 @@ pub fn text_face() -> &'static str {
     FACE.get_or_init(|| {
         let bundled = load_bundled_fonts();
         let first = pick_face(bundled, font_exists("Segoe UI Variable Text"));
-        let wanted = PREFERRED.get().and_then(|list| list.iter().copied().find(|f| (*f == "Inter" && bundled) || (*f != "Inter" && font_exists(f))));
+        let wanted = PREFERRED.get().and_then(|list| list.iter().copied().find(|f| (*f == BUNDLED_FACE && bundled) || (*f != BUNDLED_FACE && font_exists(f))));
         if let Some(w) = wanted.filter(|w| *w != first) {
             if renders_latin(w) {
                 crate::log::line("font", &format!("memakai font pilihan {w}"));
@@ -60,7 +61,7 @@ pub fn renders_latin(face: &str) -> bool {
 
 pub fn pick_face(bundled_inter: bool, segoe_variable: bool) -> &'static str {
     if bundled_inter {
-        "Inter"
+        BUNDLED_FACE
     } else if segoe_variable {
         "Segoe UI Variable Text"
     } else {
@@ -69,10 +70,14 @@ pub fn pick_face(bundled_inter: bool, segoe_variable: bool) -> &'static str {
 }
 
 fn load_bundled_fonts() -> bool {
-    use windows::core::PCWSTR;
-    use windows::Win32::Graphics::Gdi::{AddFontResourceExW, FONT_RESOURCE_CHARACTERISTICS};
     let Ok(exe) = std::env::current_exe() else { return false };
     let Some(dir) = exe.parent().map(|d| d.join("fonts")) else { return false };
+    register_fonts_in(&dir)
+}
+
+pub fn register_fonts_in(dir: &std::path::Path) -> bool {
+    use windows::core::PCWSTR;
+    use windows::Win32::Graphics::Gdi::{AddFontResourceExW, FONT_RESOURCE_CHARACTERISTICS};
     let Ok(rd) = std::fs::read_dir(dir) else { return false };
     let mut inter = false;
     for e in rd.flatten() {
@@ -137,10 +142,14 @@ fn font(style: &Style, face: &str) -> windows::Win32::Graphics::Gdi::HFONT {
 }
 
 pub fn measure(text: &str, style: &Style) -> (i32, i32) {
+    measure_face(text, style, text_face())
+}
+
+pub fn measure_face(text: &str, style: &Style, face: &str) -> (i32, i32) {
     unsafe {
         let dc = CreateCompatibleDC(None);
         let big = Style { px: style.px * SS, weight: style.weight };
-        let f = font(&big, text_face());
+        let f = font(&big, face);
         let old = SelectObject(dc, HGDIOBJ(f.0));
         let wide: Vec<u16> = text.encode_utf16().collect();
         let mut sz = SIZE::default();
@@ -235,12 +244,24 @@ mod tests {
 
     #[test]
     fn never_picks_fonts_installed_by_the_user() {
-        assert_eq!(pick_face(true, true), "Inter");
+        assert_eq!(pick_face(true, true), super::BUNDLED_FACE);
         assert_eq!(pick_face(false, true), "Segoe UI Variable Text");
         assert_eq!(pick_face(false, false), "Segoe UI");
         for f in [pick_face(true, false), pick_face(false, true), pick_face(false, false)] {
             assert!(!f.contains("SF Pro"));
         }
+    }
+
+    #[test]
+    fn bundled_family_has_its_own_name_and_every_weight() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("assets").join("fonts");
+        assert!(super::register_fonts_in(&dir));
+        let w: Vec<i32> = [400, 500, 600, 700]
+            .iter()
+            .map(|wt| super::measure_face("Sedang Diputar Sab 21 Nov", &super::Style { px: 40, weight: *wt }, super::BUNDLED_FACE).0)
+            .collect();
+        assert!(w.windows(2).all(|p| p[0] < p[1]), "Regular, Medium, SemiBold dan Bold harus berbeda: {w:?}");
+        assert_ne!(super::BUNDLED_FACE, "Inter", "nama keluarga harus unik supaya tidak bentrok dengan Inter di sistem");
     }
 
     #[test]

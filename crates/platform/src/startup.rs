@@ -1,6 +1,10 @@
 use std::path::Path;
 use windows::core::{w, PCWSTR};
+use windows::core::BSTR;
 use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::TaskScheduler::{ITaskFolder, ITaskService, TaskScheduler, TASK_CREATE_OR_UPDATE, TASK_LOGON_INTERACTIVE_TOKEN};
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ};
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
@@ -19,9 +23,29 @@ pub fn task_xml(exe: &Path, user: &str) -> String {
     )
 }
 
-fn schtasks(args: &[&str]) -> Option<std::process::Output> {
-    use std::os::windows::process::CommandExt;
-    std::process::Command::new("schtasks.exe").args(args).creation_flags(0x0800_0000).output().ok()
+struct Com(bool);
+
+impl Com {
+    fn enter() -> Com {
+        Com(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok())
+    }
+}
+
+impl Drop for Com {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+fn root_folder() -> Result<ITaskFolder, String> {
+    unsafe {
+        let service: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER).map_err(|e| e.to_string())?;
+        let none = VARIANT::default();
+        service.Connect(&none, &none, &none, &none).map_err(|e| e.to_string())?;
+        service.GetFolder(&BSTR::from("\\")).map_err(|e| e.to_string())
+    }
 }
 
 fn current_user() -> Option<String> {
@@ -35,36 +59,34 @@ fn current_user() -> Option<String> {
 pub fn create_task(name: &str, exe: &Path) -> Result<(), String> {
     let user = current_user().ok_or("nama pengguna tidak diketahui")?;
     let xml = task_xml(exe, &user);
-    let mut bytes = vec![0xFF, 0xFE];
-    for u in xml.encode_utf16() {
-        bytes.extend_from_slice(&u.to_le_bytes());
-    }
-    let file = std::env::temp_dir().join(format!("abra-task-{}.xml", std::process::id()));
-    std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
-    let out = schtasks(&["/Create", "/TN", name, "/XML", &file.to_string_lossy(), "/F"]);
-    let _ = std::fs::remove_file(&file);
-    match out {
-        Some(o) if o.status.success() => Ok(()),
-        Some(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-        None => Err("schtasks tidak bisa dijalankan".into()),
+    let _com = Com::enter();
+    let folder = root_folder()?;
+    let none = VARIANT::default();
+    unsafe {
+        folder
+            .RegisterTask(&BSTR::from(name), &BSTR::from(xml.as_str()), TASK_CREATE_OR_UPDATE.0, &none, &none, TASK_LOGON_INTERACTIVE_TOKEN, &none)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 }
 
 pub fn delete_task(name: &str) {
-    let _ = schtasks(&["/Delete", "/TN", name, "/F"]);
+    let _com = Com::enter();
+    if let Ok(folder) = root_folder() {
+        unsafe {
+            let _ = folder.DeleteTask(&BSTR::from(name), 0);
+        }
+    }
 }
 
 pub fn task_command(name: &str) -> Option<String> {
-    let o = schtasks(&["/Query", "/TN", name, "/XML"])?;
-    if !o.status.success() {
-        return None;
-    }
-    let text = if o.stdout.len() >= 2 && o.stdout[0] == 0xFF && o.stdout[1] == 0xFE {
-        let u: Vec<u16> = o.stdout[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-        String::from_utf16_lossy(&u)
-    } else {
-        String::from_utf8_lossy(&o.stdout).to_string()
-    };
+    let _com = Com::enter();
+    let folder = root_folder().ok()?;
+    let text = unsafe { folder.GetTask(&BSTR::from(name)).ok()?.Xml().ok()? }.to_string();
+    command_in(&text)
+}
+
+pub fn command_in(text: &str) -> Option<String> {
     let a = text.find("<Command>")? + "<Command>".len();
     let b = text[a..].find("</Command>")? + a;
     let raw = text[a..b].replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"");
@@ -154,6 +176,13 @@ mod tests {
         assert!(x.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"));
         assert!(x.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
         assert!(x.contains("<RunLevel>LeastPrivilege</RunLevel>"));
+    }
+
+    #[test]
+    fn command_is_read_back_from_task_xml() {
+        let x = task_xml(Path::new("C:\\Apps\\A&B\\abra.exe"), "PC\\Budi");
+        assert_eq!(command_in(&x).as_deref(), Some("\"C:\\Apps\\A&B\\abra.exe\""));
+        assert_eq!(command_in("<Task></Task>"), None);
     }
 
     #[test]

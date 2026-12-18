@@ -141,7 +141,7 @@ impl FontChoice {
 
     pub fn faces(self) -> &'static [&'static str] {
         match self {
-            FontChoice::Inter => &["Inter"],
+            FontChoice::Inter => &["ABRA Inter"],
             FontChoice::Segoe => &["Segoe UI Variable Text", "Segoe UI"],
             FontChoice::Bahnschrift => &["Bahnschrift"],
             FontChoice::Mono => &["Cascadia Mono", "Consolas"],

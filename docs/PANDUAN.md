@@ -56,7 +56,9 @@ sumbernya terbuka. Cara memastikan berkas Anda asli:
 3. Atau build sendiri dari kode sumber.
 
 Bila Windows Defender mengarantina berkasnya, pulihkan dari *Keamanan Windows → Perlindungan virus & ancaman → Riwayat
-perlindungan*, tapi hanya setelah sidik jarinya cocok.
+perlindungan*, tapi hanya setelah sidik jarinya cocok. Sebelum 0.6.2, menyalakan *Jalankan saat login* bisa memicu deteksi
+`Behavior:Win32/Persistence.A!ml`; perbarui ke 0.6.2 atau lebih baru, yang mendaftarkan tugas login dengan cara yang tidak
+lagi dianggap mencurigakan.
 
 Begitu `abra.exe` dijalankan, taskbar bawaan Windows disembunyikan lalu Rail, Visor, dan Deck muncul. Deck bersembunyi sampai kursor dibawa ke tepi bawah layar.
 
@@ -536,6 +538,7 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
 | Kecerahan di monitor eksternal | Layar laptop memakai kecerahan Windows. Di PC tanpa itu, ABRA mencoba **DDC/CI** (kecerahan asli monitor lewat kabel; aktifkan DDC/CI di menu monitor bila ada). Monitor yang tidak mendukungnya diredupkan dengan software (gamma) di setiap layar. |
 | ABRA tiba-tiba terbuka ulang sendiri | Driver grafis di-reset atau GPU berganti (misalnya laptop dual GPU, update driver). ABRA mendeteksinya dan membuka ulang dirinya sekali agar tampilannya pulih; `abra.log` mencatat "perangkat grafis hilang". |
 | Deck, Rail, atau Visor muncul saat kursor hanya lewat di tepi layar | Pilih **Kepekaan → Santai** di halaman Deck, Rail, atau Visor. Kursor harus diam sebentar (±0,5 detik) di tepi sebelum muncul. **Cepat** membuatnya muncul seketika dan membuka Visor lebih cepat. |
+| Teks di Visor, Rail, atau Pengaturan berubah jadi huruf acak | Sudah diperbaiki di 0.6.2. Penyebabnya font *Inter* lain yang terpasang di Windows bercampur dengan font bawaan ABRA; sejak 0.6.2 font bawaan bernama *ABRA Inter* sehingga tidak bisa bentrok. |
 | Melaporkan bug | Sertakan versi Windows, langkah mengulang, dan isi `abra.log` pada Issues proyek. |
 
 ## 15. Batasan yang diketahui
