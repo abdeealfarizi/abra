@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
 use windows::core::{implement, PCWSTR};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::Endpoints::{
@@ -14,6 +15,11 @@ use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, 
 static LEVEL: AtomicU32 = AtomicU32::new(0);
 static MUTED: AtomicBool = AtomicBool::new(false);
 static AVAILABLE: AtomicBool = AtomicBool::new(false);
+/// Bumped by every change notification Windows delivers for the attached output.
+static NOTIFIED: AtomicU32 = AtomicU32::new(0);
+/// How long a level we set may go without Windows confirming it before the
+/// attachment is treated as dead and renewed.
+const CONFIRM_MS: u64 = 300;
 static NAME: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 pub fn output_name() -> String {
@@ -57,7 +63,10 @@ pub enum Cmd {
     SetLevel(f32),
     SetMuted(bool),
     ToggleMute,
+    /// The default output changed: attach to the new one and report it.
     Refresh,
+    /// Attach again to the same default output, quietly.
+    Reattach,
 }
 
 pub struct Audio {
@@ -75,6 +84,7 @@ impl IAudioEndpointVolumeCallback_Impl for VolCb_Impl {
             let d = unsafe { &*pnotify };
             LEVEL.store(d.fMasterVolume.to_bits(), Ordering::Relaxed);
             MUTED.store(d.bMuted.as_bool(), Ordering::Relaxed);
+            NOTIFIED.fetch_add(1, Ordering::Relaxed);
             (self.notify)();
         }
         Ok(())
@@ -88,6 +98,9 @@ struct DevCb {
 
 impl IMMNotificationClient_Impl for DevCb_Impl {
     fn OnDeviceStateChanged(&self, _id: &PCWSTR, _state: DEVICE_STATE) -> windows::core::Result<()> {
+        // A wireless headset switched off and on can stay the default output while its old
+        // volume interface goes quiet: attach again, without showing the bar.
+        let _ = self.tx.send(Cmd::Reattach);
         Ok(())
     }
     fn OnDeviceAdded(&self, _id: &PCWSTR) -> windows::core::Result<()> {
@@ -122,14 +135,25 @@ impl Drop for Attached {
 
 fn attach(enumerator: &IMMDeviceEnumerator, notify: &std::sync::Arc<dyn Fn() + Send + Sync>) -> Option<Attached> {
     unsafe {
-        let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        let Ok(device) = enumerator.GetDefaultAudioEndpoint(eRender, eConsole) else {
+            crate::log::line("audio", "no default output");
+            return None;
+        };
         if let (Some(n), Ok(mut g)) = (read_name(&device), NAME.lock()) {
             *g = n;
         }
-        let ep: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
+        let name = output_name();
+        let Ok(ep) = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) else {
+            crate::log::line("audio", &format!("attach failed (activate): {name}"));
+            return None;
+        };
         let n = notify.clone();
         let cb: IAudioEndpointVolumeCallback = VolCb { notify: Box::new(move || n()) }.into();
-        ep.RegisterControlChangeNotify(&cb).ok()?;
+        if ep.RegisterControlChangeNotify(&cb).is_err() {
+            crate::log::line("audio", &format!("attach failed (notify): {name}"));
+            return None;
+        }
+        crate::log::line("audio", &format!("attached: {name}"));
         if let Ok(v) = ep.GetMasterVolumeLevelScalar() {
             LEVEL.store(v.to_bits(), Ordering::Relaxed);
         }
@@ -137,6 +161,30 @@ fn attach(enumerator: &IMMDeviceEnumerator, notify: &std::sync::Arc<dyn Fn() + S
             MUTED.store(m.as_bool(), Ordering::Relaxed);
         }
         Some(Attached { ep, cb })
+    }
+}
+
+/// Runs one change on the output and reads the real values back. `Ok(true)` when the level or
+/// the mute state moved, so Windows owes a change notification.
+fn apply(a: &Attached, cmd: &Cmd) -> windows::core::Result<bool> {
+    unsafe {
+        let before = (a.ep.GetMasterVolumeLevelScalar()?, a.ep.GetMute()?.as_bool());
+        match cmd {
+            Cmd::SetLevel(v) => {
+                let v = v.clamp(0.0, 1.0);
+                a.ep.SetMasterVolumeLevelScalar(v, std::ptr::null())?;
+                if v > 0.0 && before.1 {
+                    a.ep.SetMute(false, std::ptr::null())?;
+                }
+            }
+            Cmd::SetMuted(m) => a.ep.SetMute(*m, std::ptr::null())?,
+            Cmd::ToggleMute => a.ep.SetMute(!before.1, std::ptr::null())?,
+            Cmd::Refresh | Cmd::Reattach => return Ok(false),
+        }
+        let after = (a.ep.GetMasterVolumeLevelScalar()?, a.ep.GetMute()?.as_bool());
+        LEVEL.store(after.0.to_bits(), Ordering::Relaxed);
+        MUTED.store(after.1, Ordering::Relaxed);
+        Ok((after.0 - before.0).abs() > 1e-4 || after.1 != before.1)
     }
 }
 
@@ -152,35 +200,73 @@ pub fn spawn(notify: impl Fn() + Send + Sync + 'static) -> Audio {
         };
         let dev_cb: IMMNotificationClient = DevCb { tx: tx_dev }.into();
         let _ = enumerator.RegisterEndpointNotificationCallback(&dev_cb);
+        let renew = |at: &mut Option<Attached>| {
+            drop(at.take());
+            *at = attach(&enumerator, &notify);
+            AVAILABLE.store(at.is_some(), Ordering::Relaxed);
+        };
         let mut at = attach(&enumerator, &notify);
         AVAILABLE.store(at.is_some(), Ordering::Relaxed);
         notify();
-        while let Ok(cmd) = rx.recv() {
-            match cmd {
-                Cmd::Refresh => {
-                    drop(at.take());
-                    at = attach(&enumerator, &notify);
-                    AVAILABLE.store(at.is_some(), Ordering::Relaxed);
-                    notify();
+        // A change of ours still waiting for Windows to confirm it: (notification count before it, when).
+        let mut pending: Option<(u32, Instant)> = None;
+        loop {
+            let cmd = match pending {
+                Some((_, since)) => {
+                    let left = Duration::from_millis(CONFIRM_MS).saturating_sub(since.elapsed());
+                    match rx.recv_timeout(left) {
+                        Ok(c) => Some(c),
+                        Err(RecvTimeoutError::Timeout) => None,
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
                 }
-                Cmd::SetLevel(v) => {
-                    if let Some(a) = &at {
-                        let v = v.clamp(0.0, 1.0);
-                        let _ = a.ep.SetMasterVolumeLevelScalar(v, std::ptr::null());
-                        if v > 0.0 && MUTED.load(Ordering::Relaxed) {
-                            let _ = a.ep.SetMute(false, std::ptr::null());
+                None => match rx.recv() {
+                    Ok(c) => Some(c),
+                    Err(_) => break,
+                },
+            };
+            if let Some((seen, since)) = pending {
+                if NOTIFIED.load(Ordering::Relaxed) != seen {
+                    pending = None;
+                } else if since.elapsed() >= Duration::from_millis(CONFIRM_MS) {
+                    // The volume moved but Windows never said so: the attachment has gone quiet.
+                    crate::log::line("audio", &format!("no notification {CONFIRM_MS} ms after a change, attaching again: {}", output_name()));
+                    renew(&mut at);
+                    pending = None;
+                }
+            }
+            let Some(cmd) = cmd else { continue };
+            match cmd {
+                Cmd::Refresh | Cmd::Reattach => {
+                    renew(&mut at);
+                    pending = None;
+                    if matches!(cmd, Cmd::Refresh) {
+                        notify();
+                    }
+                }
+                _ => {
+                    // A default-device switch can land mid Bluetooth reconnect and leave nothing attached.
+                    // Retry on the next user action instead of staying dead until the next switch.
+                    if at.is_none() {
+                        renew(&mut at);
+                    }
+                    let seen = NOTIFIED.load(Ordering::Relaxed);
+                    let mut done = at.as_ref().map(|a| apply(a, &cmd));
+                    if let Some(Err(e)) = &done {
+                        crate::log::line("audio", &format!("change failed ({e}), attaching again: {}", output_name()));
+                        renew(&mut at);
+                        done = at.as_ref().map(|a| apply(a, &cmd));
+                        if let Some(Err(e)) = &done {
+                            crate::log::line("audio", &format!("change failed again: {e}"));
                         }
                     }
-                }
-                Cmd::SetMuted(m) => {
-                    if let Some(a) = &at {
-                        let _ = a.ep.SetMute(m, std::ptr::null());
-                    }
-                }
-                Cmd::ToggleMute => {
-                    if let Some(a) = &at {
-                        let now = a.ep.GetMute().map(|m| m.as_bool()).unwrap_or(false);
-                        let _ = a.ep.SetMute(!now, std::ptr::null());
+                    if let Some(Ok(moved)) = done {
+                        // Report what was just set without waiting for Windows' notification, which
+                        // can go quiet (and never comes at 0 % or 100 %, where nothing moves).
+                        notify();
+                        if moved && pending.is_none() {
+                            pending = Some((seen, Instant::now()));
+                        }
                     }
                 }
             }
