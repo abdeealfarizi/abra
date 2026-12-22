@@ -1329,11 +1329,16 @@ impl Bar {
             104 => launch::show("taskmgr.exe", ""),
             105 => crate::launchpad::toggle(),
             106 => crate::mission::toggle(),
-            110 => confirm_power("Tidur sekarang?", "rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0"),
-            111 => confirm_power("Mulai ulang komputer sekarang?", "shutdown.exe", "/r /t 0"),
-            112 => confirm_power("Matikan komputer sekarang?", "shutdown.exe", "/s /t 0"),
+            // rundll32 ignores the arguments of SetSuspendState and hibernates when hibernation is on.
+            110 => confirm_power("Tidur sekarang?", || {
+                if let Err(e) = nacre_platform::power::suspend(false) {
+                    log::line("power", &format!("sleep failed: {e}"));
+                }
+            }),
+            111 => confirm_power("Mulai ulang komputer sekarang?", || launch::run("shutdown.exe", "/r /t 0")),
+            112 => confirm_power("Matikan komputer sekarang?", || launch::run("shutdown.exe", "/s /t 0")),
             113 => launch::run("rundll32.exe", "user32.dll,LockWorkStation"),
-            114 => confirm_power("Keluar dari akun sekarang?", "shutdown.exe", "/l"),
+            114 => confirm_power("Keluar dari akun sekarang?", || launch::run("shutdown.exe", "/l")),
             800 | 801 => {
                 if let Some(rd) = &self.radios {
                     let (k, cur) = if cmd == 800 { (nacre_platform::radio::Kind::Wifi, self.wifi) } else { (nacre_platform::radio::Kind::Bluetooth, self.bt) };
@@ -1405,13 +1410,13 @@ impl Bar {
     }
 }
 
-fn confirm_power(question: &'static str, file: &'static str, params: &'static str) {
+fn confirm_power(question: &'static str, action: impl FnOnce() + Send + 'static) {
     let text = prefs::tr(question).to_string();
     std::thread::spawn(move || unsafe {
         use windows::core::HSTRING;
         let r = MessageBoxW(None, &HSTRING::from(text), w!("ABRA"), MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND);
         if r == IDYES {
-            launch::run(file, params);
+            action();
         }
     });
 }
