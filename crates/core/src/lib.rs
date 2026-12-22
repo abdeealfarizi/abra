@@ -30,4 +30,5 @@ pub mod todo;
 pub mod trash;
 pub mod update;
 pub mod visibility;
+pub mod wallpaper;
 pub mod widgets;

@@ -41,6 +41,7 @@ pub mod sys;
 pub mod text;
 pub mod time;
 pub mod vdesk;
+pub mod wallpaper;
 pub mod wic;
 pub mod wifi;
 pub mod wins;
