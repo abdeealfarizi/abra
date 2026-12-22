@@ -21,6 +21,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TR
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::{Vector2, Vector3};
 
+#[path = "railtray.rs"]
+mod railtray;
+
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_APPCHG: u32 = WM_APP + 70;
 const WM_CLICKWIN: u32 = WM_APP + 74;
@@ -91,6 +94,7 @@ struct Bar {
     fullscreen: bool,
     edge: bool,
     smart_hidden: bool,
+    tray: railtray::RailTray,
 }
 
 struct Ctl {
@@ -105,6 +109,15 @@ thread_local! {
 
 fn with_bar<R>(f: impl FnOnce(&mut Bar) -> R) -> Option<R> {
     BAR.with(|c| c.try_borrow_mut().ok().and_then(|mut b| b.as_mut().map(|b| f(b))))
+}
+
+/// Tray apps ABRA has seen, for Settings › Rail: `(key, name, shown in the Rail)`.
+pub fn tray_apps() -> Vec<(u32, String, bool)> {
+    railtray::apps()
+}
+
+pub fn toggle_tray_app(key: u32) {
+    railtray::toggle_app(key);
 }
 
 pub fn refresh_radios() {
@@ -285,6 +298,7 @@ fn apply_prefs() {
             b.sync_behavior();
         });
     }
+    railtray::sync();
 }
 
 fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
@@ -385,6 +399,7 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
         fullscreen: false,
         edge: false,
         smart_hidden: false,
+        tray: railtray::RailTray::default(),
     });
     bar.apply_bg();
     Ok(bar)
@@ -408,6 +423,9 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let mut pid = 0u32;
             GetWindowThreadProcessId(HWND(root as *mut _), Some(&mut pid));
             let shell = matches!(cls.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow" | "TopLevelWindowForOverflowXamlIsland");
+            if pid != std::process::id() {
+                with_bar(|b| b.close_flyout());
+            }
             if pid != std::process::id() && !shell {
                 with_bar(|b| {
                     if b.refresh_app_for(root) {
@@ -428,6 +446,27 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     b.apply_visibility();
                 });
             }
+            LRESULT(0)
+        }
+        railtray::WM_TRAYCHG => {
+            railtray::changed(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == railtray::T_TRAYWAIT => {
+            let _ = KillTimer(Some(hwnd), railtray::T_TRAYWAIT);
+            railtray::sync();
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == railtray::T_TRAYCHG => {
+            let _ = KillTimer(Some(hwnd), railtray::T_TRAYCHG);
+            with_bar(|b| {
+                b.relayout();
+                b.render();
+                // An open flyout shows the same icons: an app that quit
+                // must leave it now, not on the next open.
+                b.refresh_flyout();
+                b.refresh_tray_tip();
+            });
             LRESULT(0)
         }
         WM_TIMER if wp.0 == T_EDGE => {
@@ -697,6 +736,7 @@ impl Bar {
             let extra = if prefs::get().battery_pct == 2 { self.small_w(&format!("{pct}%"), 12.0, BAR_W) + 5.0 * d } else { 0.0 };
             right.push(LItem { id: BATT, width: 40.0 * d + extra });
         }
+        self.tray_items(&mut left, &mut right);
         let gap = services::notch_on(self.area).map(|(l, r, _)| Gap { left: l as f32, right: r as f32 });
         let (l, r) = lay::layout(self.screen.0 as f32, 6.0 * d, &left, &right, gap);
         self.left = l;
@@ -1003,6 +1043,11 @@ impl Bar {
                 BATT => {
                     if !self.shadow {
                         self.draw_battery(p.x, p.w)
+                    }
+                }
+                n if railtray::is_tray(n) => {
+                    if !self.shadow {
+                        self.draw_tray(n, p.x, p.w)
                     }
                 }
                 _ => {}
@@ -1438,6 +1483,7 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_MOUSEMOVE => {
             let (x, _) = xy(lp);
             with_bar(|b| {
+                b.tray_move();
                 if !b.tracking {
                     let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                     if TrackMouseEvent(&mut t).is_ok() {
@@ -1445,6 +1491,7 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     }
                 }
                 let id = b.id_at(x);
+                b.tray_hover(railtray::Src::Rail, id, x, 0.0);
                 if id != b.hover {
                     b.hover = id;
                     if let (Some(open), Some(new)) = (b.open, id) {
@@ -1460,6 +1507,7 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_MOUSELEAVE => {
             with_bar(|b| {
                 b.tracking = false;
+                b.tray_unhover();
                 b.hover = None;
                 b.update_capsule();
                 if prefs::get().rail == Behavior::Smart {
@@ -1469,13 +1517,32 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
-            let (x, _) = xy(lp);
+            let (x, y) = xy(lp);
             with_bar(|b| {
+                if b.tray_down(railtray::Src::Rail, x, y, nacre_core::tray::Button::Left) {
+                    return;
+                }
                 if let Some(id) = b.id_at(x) {
                     b.press_feedback();
                     b.click(id);
                 }
             });
+            LRESULT(0)
+        }
+        WM_RBUTTONDOWN => {
+            let (x, y) = xy(lp);
+            with_bar(|b| b.tray_down(railtray::Src::Rail, x, y, nacre_core::tray::Button::Right));
+            LRESULT(0)
+        }
+        WM_LBUTTONUP | WM_RBUTTONUP => {
+            let button = if msg == WM_LBUTTONUP { nacre_core::tray::Button::Left } else { nacre_core::tray::Button::Right };
+            with_bar(|b| b.tray_up(button));
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            if lp.0 != hwnd.0 as isize {
+                with_bar(|b| b.tray_cancel());
+            }
             LRESULT(0)
         }
         MENU_PICK => {
@@ -1528,6 +1595,10 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 b.relayout();
                 b.render();
             });
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == railtray::T_TRAYTIP => {
+            with_bar(|b| b.show_tray_tip());
             LRESULT(0)
         }
         WM_TIMER if wp.0 == T_SIG => {

@@ -92,6 +92,8 @@ fn parse_args() -> Args {
 
 fn release_all(why: &str) {
     log::line("exit", why);
+    nacre_platform::shell::tray::stop();
+    log::line("exit", "tray ok");
     nacre_platform::shell::appbar::release();
     log::line("exit", "appbar ok");
     nacre_platform::brightness::restore();

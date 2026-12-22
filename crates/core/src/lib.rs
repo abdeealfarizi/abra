@@ -28,6 +28,7 @@ pub mod symbols;
 pub mod theme;
 pub mod todo;
 pub mod trash;
+pub mod tray;
 pub mod update;
 pub mod visibility;
 pub mod widgets;
