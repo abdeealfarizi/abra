@@ -122,6 +122,8 @@ struct Bar {
     popup: Popup,
     title: SpriteVisual,
     title_text: String,
+    pct: SpriteVisual,
+    pct_text: String,
     fill: SpriteVisual,
     icon: SpriteVisual,
     icon2: SpriteVisual,
@@ -242,6 +244,9 @@ impl Hud {
                 tv.SetOffset(Vector3 { X: 18.0 * dpi, Y: 10.0 * dpi, Z: 0.0 })?;
                 tv.SetOpacity(0.95)?;
                 popup.content.Children()?.InsertAtTop(&tv)?;
+                let pv = host.compositor.CreateSpriteVisual()?;
+                pv.SetOpacity(0.95)?;
+                popup.content.Children()?.InsertAtTop(&pv)?;
                 let (track_w, track_h) = (Self::track_w(dpi), 5.0 * dpi);
                 let (tx, ty) = (Self::track_x(dpi), Self::track_y(dpi));
                 let track = host.compositor.CreateSpriteVisual()?;
@@ -291,7 +296,7 @@ impl Hud {
                     s.place(sx, (screen.1 - bh) / 2, 2, bh);
                     s.set_visible(true);
                 }
-                bars.push(Bar { kind, popup, title: tv, title_text: String::new(), fill, icon, icon2, time: Timeline::default(), shown: false, edge: false, over: false, strip });
+                bars.push(Bar { kind, popup, title: tv, title_text: String::new(), pct: pv, pct_text: String::new(), fill, icon, icon2, time: Timeline::default(), shown: false, edge: false, over: false, strip });
             }
             let mut hud = Box::new(Hud {
                 hwnd: ctl,
@@ -378,6 +383,46 @@ impl Hud {
                 let _ = bar.fill.SetSize(Vector2 { X: fill_w, Y: 5.0 * self.dpi });
             }
             let _ = (level, muted, &self.last_glyph, kind);
+            self.update_pct(i, shown_level);
+        }
+    }
+
+    fn pct_style(dpi: f32) -> Style {
+        Style { px: (13.0 * dpi).round() as i32, weight: 600 }
+    }
+
+    /// Room kept free on the title row for the percentage, so a long device name never covers it.
+    fn pct_room(dpi: f32) -> f32 {
+        let (w, _) = text::measure("100 %", &Self::pct_style(dpi));
+        w as f32 + 10.0 * dpi
+    }
+
+    fn update_pct(&mut self, i: usize, level: f32) {
+        let on = crate::prefs::get().hud_percent;
+        let _ = self.bars[i].pct.SetIsVisible(on);
+        if !on {
+            return;
+        }
+        let t = format!("{} %", (level.clamp(0.0, 1.0) * 100.0).round() as i32);
+        if t == self.bars[i].pct_text {
+            return;
+        }
+        let d = self.dpi;
+        let style = Self::pct_style(d);
+        let (tw, th) = text::measure(&t, &style);
+        let Some(bmp) = text::render(&t, &style, tw + 2, th) else { return };
+        let x = (Self::box_w(d) - 18.0 * d - bmp.w as f32).round();
+        let go = || -> windows_core::Result<()> {
+            let surf = self.gfx.surface_from_bgra(bmp.w, bmp.h, &bmp.bgra)?;
+            let br = self.comp.CreateSurfaceBrushWithSurface(&surf)?;
+            br.SetStretch(CompositionStretch::None)?;
+            let v = &self.bars[i].pct;
+            v.SetBrush(&br)?;
+            v.SetSize(Vector2 { X: bmp.w as f32, Y: bmp.h as f32 })?;
+            v.SetOffset(Vector3 { X: x, Y: 10.0 * d, Z: 0.0 })
+        };
+        if go().is_ok() {
+            self.bars[i].pct_text = t;
         }
     }
 
@@ -395,7 +440,8 @@ impl Hud {
         let d = self.dpi;
         let style = Style { px: (13.0 * d).round() as i32, weight: 600 };
         let (tw, th) = text::measure(&t, &style);
-        let tw = (tw + 2).min((Self::box_w(d) - 36.0 * d) as i32);
+        let room = if crate::prefs::get().hud_percent { Self::pct_room(d) } else { 0.0 };
+        let tw = (tw + 2).min((Self::box_w(d) - 36.0 * d - room) as i32);
         let Some(bmp) = text::render(&t, &style, tw, th) else { return };
         let go = || -> windows_core::Result<()> {
             let surf = self.gfx.surface_from_bgra(bmp.w, bmp.h, &bmp.bgra)?;
@@ -583,7 +629,13 @@ impl Hud {
                 let p = crate::prefs::glass((10.0, 10.0), 22.0 * self.dpi, crate::prefs::Role::Dark);
                 for b in self.bars.iter_mut() {
                     let _ = b.popup.panel.set_params(p);
+                    // The percentage may have been switched: the title has a different width to fill.
+                    b.title_text.clear();
                 }
+                for i in 0..self.bars.len() {
+                    self.update_title(i);
+                }
+                self.update_values(false);
             }
             _ => {}
         }
