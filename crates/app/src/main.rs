@@ -22,6 +22,7 @@ mod switcher;
 mod mainwin;
 mod paths;
 mod popup;
+mod powerdlg;
 mod strip;
 mod topmost;
 mod macshortcuts;
