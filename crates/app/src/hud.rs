@@ -84,6 +84,7 @@ fn on_volume_key(vk: u32) {
         services::set_muted(false);
     }
     services::set_volume(next);
+    crate::sound::volume();
 }
 const K_MOVE: usize = 0;
 const K_DOWN: usize = 1;

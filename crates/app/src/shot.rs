@@ -102,6 +102,7 @@ fn save(w: u32, h: u32, bgra: &[u8]) -> Option<PathBuf> {
 }
 
 pub fn full() {
+    crate::sound::ui(nacre_core::chime::Chime::Shutter);
     let cursor = monitors::under_cursor();
     let mut last = None;
     for m in monitors::list() {
@@ -254,6 +255,7 @@ impl Select {
 
     fn finish(&self) -> Option<(PathBuf, Vec<u8>, u32, u32)> {
         let r = self.rect()?;
+        crate::sound::ui(nacre_core::chime::Chime::Shutter);
         let (w, h, px) = shot::crop(&self.frozen.bgra, self.frozen.w, self.frozen.h, r)?;
         let p = save(w, h, &px)?;
         Some((p, px, w, h))

@@ -1925,6 +1925,7 @@ impl Notch {
             self.refresh();
         }
         if finished {
+            crate::sound::ui(nacre_core::chime::Chime::Bell);
             log::line("notch", "timer selesai");
             self.finish_stage(now);
             self.sync_tick();
@@ -2182,6 +2183,7 @@ impl Notch {
         self.battery = b;
         if now && !was {
             self.charging_fresh = true;
+            crate::sound::ui(nacre_core::chime::Chime::Power);
             timer(self.hwnd, T_CHARGE, 4000);
         }
         self.refresh();

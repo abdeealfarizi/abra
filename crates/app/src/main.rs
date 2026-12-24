@@ -5,11 +5,13 @@ mod desktop;
 mod page;
 mod quicklook;
 mod controlcenter;
+mod cursor;
 mod dock;
 mod fx;
 mod lens;
 mod setup;
 mod shot;
+mod sound;
 mod gamemode;
 mod lights;
 mod hud;
@@ -104,6 +106,7 @@ fn release_all(why: &str) {
     nacre_platform::shell::appbar::release();
     log::line("exit", "appbar ok");
     nacre_platform::brightness::restore();
+    cursor::release();
     fx::restore_all();
     log::line("exit", "fx ok");
     taskbar::restore();
@@ -221,6 +224,7 @@ fn main() {
     if nacre_platform::cursors::recover_leftover(&paths::config_dir().join("cursors_replaced.flag")) {
         log::line("cursor", "kursor sistem dipulihkan");
     }
+    cursor::init();
     if let Err(e) = macshortcuts::init() {
         log::line("macshortcuts", &format!("gagal: {e}"));
     }
@@ -273,6 +277,7 @@ fn main() {
     if args.open_widgets {
         widgets::open_gallery();
     }
+    sound::hello();
     if prefs::first_run() || std::env::var_os("NACRE_TEST_SETUP").is_some() {
         setup::open(&host.compositor);
     }

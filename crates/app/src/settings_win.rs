@@ -153,6 +153,10 @@ enum Action {
     GameMode,
     DesktopMenu,
     QuickLook,
+    MacPointer,
+    UiSounds,
+    VolumeSound,
+    StartSound,
     Setup,
     Material(bool, Material),
     Slider(u8, f32, f32),
@@ -917,6 +921,15 @@ impl Win {
                         RowDef::Toggle(prefs::tr("Mode Game otomatis saat game layar penuh"), s.game_mode, Action::GameMode),
                         RowDef::Toggle(prefs::tr("Menu klik kanan desktop ala Mac"), s.desktop_menu, Action::DesktopMenu),
                         RowDef::Toggle(prefs::tr("Quick Look: tekan Spasi di Explorer untuk pratinjau"), s.quick_look, Action::QuickLook),
+                    ],
+                ),
+                (
+                    Some(prefs::tr("Kursor dan suara")),
+                    vec![
+                        RowDef::Toggle(prefs::tr("Kursor ala Mac"), s.mac_pointer, Action::MacPointer),
+                        RowDef::Toggle(prefs::tr("Suara antarmuka (screenshot, sampah, pengisi daya, timer)"), s.ui_sounds, Action::UiSounds),
+                        RowDef::Toggle(prefs::tr("Bunyi saat volume diubah"), s.volume_sound, Action::VolumeSound),
+                        RowDef::Toggle(prefs::tr("Bunyi saat ABRA dibuka"), s.start_sound, Action::StartSound),
                     ],
                 ),
                 (
@@ -1905,6 +1918,22 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::GameMode) => prefs::update(|s| s.game_mode = !s.game_mode),
                 Some(Action::DesktopMenu) => prefs::update(|s| s.desktop_menu = !s.desktop_menu),
                 Some(Action::QuickLook) => prefs::update(|s| s.quick_look = !s.quick_look),
+                Some(Action::MacPointer) => {
+                    prefs::update(|s| s.mac_pointer = !s.mac_pointer);
+                    crate::cursor::sync();
+                }
+                Some(Action::UiSounds) => {
+                    prefs::update(|s| s.ui_sounds = !s.ui_sounds);
+                    crate::sound::ui(nacre_core::chime::Chime::Pop);
+                }
+                Some(Action::VolumeSound) => {
+                    prefs::update(|s| s.volume_sound = !s.volume_sound);
+                    crate::sound::volume();
+                }
+                Some(Action::StartSound) => {
+                    prefs::update(|s| s.start_sound = !s.start_sound);
+                    crate::sound::hello();
+                }
                 Some(Action::HoverOpen) => prefs::update(|s| s.notch_hover_open = !s.notch_hover_open),
                 Some(Action::MenuBarOn) => prefs::update(|s| s.menubar = !s.menubar),
                 Some(Action::HotCycle(i)) => prefs::update(|s| s.hot[i] = s.hot[i].next()),

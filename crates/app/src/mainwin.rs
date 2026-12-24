@@ -16,6 +16,7 @@ const ID_SETTINGS: usize = 3;
 const TIMER_EXIT: usize = 1;
 const TIMER_BLOCK: usize = 2;
 const TIMER_TRAY: usize = 3;
+const TIMER_POINTER: usize = 77;
 const TIMER_DISPLAY: usize = 4;
 const TIMER_FAKE_MON: usize = 5;
 const TIMER_GPU: usize = 6;
@@ -280,9 +281,19 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             SetTimer(Some(hwnd), TIMER_DISPLAY, 800, None);
             LRESULT(0)
         }
+        WM_SETTINGCHANGE if wp.0 as u32 == SPI_SETCURSORS.0 => {
+            SetTimer(Some(hwnd), TIMER_POINTER, 700, None);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_POINTER => {
+            let _ = KillTimer(Some(hwnd), TIMER_POINTER);
+            crate::cursor::refresh();
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == TIMER_DISPLAY => {
             let _ = KillTimer(Some(hwnd), TIMER_DISPLAY);
             displays_changed();
+            crate::cursor::refresh();
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_FAKE_MON => {

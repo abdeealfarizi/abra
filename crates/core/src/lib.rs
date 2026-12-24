@@ -1,6 +1,7 @@
 pub mod about;
 pub mod appcat;
 pub mod appmenus;
+pub mod chime;
 pub mod clipstack;
 pub mod community;
 pub mod controls;
@@ -11,6 +12,7 @@ pub mod focus;
 pub mod gamemode;
 pub mod genie;
 pub mod iconplate;
+pub mod pointer;
 pub mod preview;
 pub mod qr;
 pub mod quick;

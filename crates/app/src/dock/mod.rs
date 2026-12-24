@@ -1404,6 +1404,9 @@ impl Dock {
             if let Some(k) = key {
                 self.pins.retain(|p| key_of(&p.path) != k);
             }
+            if self.pins.len() != before {
+                crate::sound::ui(nacre_core::chime::Chime::Poof);
+            }
             self.pins.len() != before
         } else {
             let to = reorder::target_index(&centers, x);
@@ -1897,6 +1900,9 @@ impl Dock {
                 if full != self.trash_full {
                     self.trash_full = full;
                     self.update_trash_icon();
+                    if !full {
+                        crate::sound::ui(nacre_core::chime::Chime::Trash);
+                    }
                 }
                 timer(self.hwnd, TIMER_TRASH, TRASH_POLL_MS);
             }
