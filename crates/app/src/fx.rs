@@ -11,13 +11,13 @@ use std::sync::Mutex;
 use windows::core::w;
 use windows::Foundation::TimeSpan;
 use windows::UI::Composition::{
-    AnimationDelayBehavior, CompositionDrawingSurface, CompositionEasingFunction, CompositionObject, CompositionStretch, Compositor, ContainerVisual, SpriteVisual,
+    AnimationDelayBehavior, CompositionBorderMode, CompositionDrawingSurface, CompositionEasingFunction, CompositionObject, CompositionPropertySet, CompositionStretch, Compositor, ContainerVisual, SpriteVisual,
 };
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::{Interface, HSTRING};
-use windows_numerics::{Matrix3x2, Vector2, Vector3};
+use windows_numerics::{Matrix3x2, Matrix4x4, Vector2, Vector3};
 
 const WM_FX: u32 = WM_APP + 60;
 const T_CAPTURE: usize = 1;
@@ -82,6 +82,7 @@ struct Fx {
     current: isize,
     sprite: Option<SpriteVisual>,
     genie: Option<ContainerVisual>,
+    genie_refs: Vec<CompositionPropertySet>,
     pending_restore: Option<(isize, isize)>,
     seen: HashSet<isize>,
     opened: HashSet<isize>,
@@ -119,6 +120,7 @@ fn genie_on() -> bool {
 }
 
 const START_DELAY: u32 = 40;
+const STRIP_EXPR: &str = "Matrix4x4((a.e.Y - a.e.X) / W, 0, 0, 0, (R * b.e.X - a.e.X) / H, (R * BZ - a.e.Z) / H, 0, (R - 1) / H, 0, 0, 1, 0, a.e.X, a.e.Z, 0, 1)";
 
 fn noop() {}
 
@@ -165,6 +167,7 @@ pub fn init(host: &Host) -> windows_core::Result<()> {
                 current: 0,
                 sprite: None,
                 genie: None,
+                genie_refs: Vec::new(),
                 pending_restore: None,
                 seen: HashSet::new(),
                 opened: HashSet::new(),
@@ -376,18 +379,25 @@ impl Fx {
     fn play(&mut self, surface: CompositionDrawingSurface, a: (i32, i32, i32, i32), b: (i32, i32, i32, i32), kind: Kind) {
         if matches!(kind, Kind::Minimize | Kind::Restore) && genie_on() {
             let (win, icon) = if kind == Kind::Restore { (b, a) } else { (a, b) };
-            match self.play_genie(surface, win, icon, kind == Kind::Restore) {
+            let t0 = std::time::Instant::now();
+            match self.play_genie(surface.clone(), win, icon, kind == Kind::Restore) {
                 Ok(()) => {
-                    log::line("fx", &format!("animasi {} genie ({} ms) jendela {win:?} ikon {icon:?}", if kind == Kind::Restore { "restore" } else { "minimize" }, kind.ms()));
+                    log::line("fx", &format!("animasi {} genie ({} ms) jendela {win:?} ikon {icon:?} siapkan={}ms", if kind == Kind::Restore { "restore" } else { "minimize" }, kind.ms(), t0.elapsed().as_millis()));
                     unsafe {
                         self.cover();
                         let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
                         SetTimer(Some(self.hwnd), T_HIDE, START_DELAY + kind.ms() + 80, None);
                     }
+                    return;
                 }
-                Err(e) => log::line("fx", &format!("genie gagal: {e}")),
+                Err(e) => {
+                    log::line("fx", &format!("genie gagal: {e}, pakai animasi skala"));
+                    self.genie_refs.clear();
+                    if let (Some(old), Ok(k)) = (self.genie.take(), self.surface.root.Children()) {
+                        let _ = k.Remove(&old);
+                    }
+                }
             }
-            return;
         }
         let mut go = || -> windows_core::Result<()> {
             let (win, icon) = match kind {
@@ -491,8 +501,27 @@ impl Fx {
         let samples = ((ms / 12) as usize).clamp(24, 48);
         let root = self.comp.CreateContainerVisual()?;
         self.surface.root.Children()?.InsertAtTop(&root)?;
+        self.genie = Some(root.clone());
         let (dur, delay) = (span(ms), span(START_DELAY));
-        let v3 = |p: (f32, f32), z: f32| Vector3 { X: p.0, Y: p.1, Z: z };
+        let v3 = |e: (f32, f32, f32)| Vector3 { X: e.0, Y: e.1, Z: e.2 };
+        let linear: CompositionEasingFunction = self.comp.CreateLinearEasingFunction()?.cast()?;
+        let e = HSTRING::from("e");
+        let mut bounds = Vec::with_capacity(n + 1);
+        for j in 0..=n {
+            let ps = self.comp.CreatePropertySet()?;
+            ps.InsertVector3(&e, v3(genie::edge(j, n, genie::tau_at(0.0, reverse), w, ic)))?;
+            let a = self.comp.CreateVector3KeyFrameAnimation()?;
+            for k in 0..samples {
+                let t = k as f32 / (samples - 1) as f32;
+                a.InsertKeyFrameWithEasingFunction(t, v3(genie::edge(j, n, genie::tau_at(t, reverse), w, ic)), &linear)?;
+            }
+            a.SetDuration(dur)?;
+            a.SetDelayTime(delay)?;
+            a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+            ps.StartAnimation(&e, &a)?;
+            bounds.push(ps);
+        }
+        let expr = HSTRING::from(STRIP_EXPR.replace("R", "((a.e.Y - a.e.X) / Max(b.e.Y - b.e.X, 0.5))").replace("BZ", "(b.e.Z + OV)"));
         for i in 0..n {
             let s = self.comp.CreateSpriteVisual()?;
             let b = self.comp.CreateSurfaceBrushWithSurface(&surface)?;
@@ -500,28 +529,22 @@ impl Fx {
             b.SetTransformMatrix(Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: n as f32, M31: 0.0, M32: -(i as f32) * sh })?;
             s.SetBrush(&b)?;
             s.SetSize(Vector2 { X: w.w, Y: sh })?;
-            s.SetCenterPoint(Vector3 { X: 0.0, Y: 0.0, Z: 0.0 })?;
-            let (o0, s0) = genie::slice(i, n, genie::tau_at(0.0, reverse), w, ic);
-            s.SetOffset(v3(o0, 0.0))?;
-            s.SetScale(v3(s0, 1.0))?;
+            s.SetBorderMode(CompositionBorderMode::Soft)?;
+            let ov = if i + 1 < n { 1.0 } else { 0.0 };
+            let (t0, b0) = (genie::edge(i, n, genie::tau_at(0.0, reverse), w, ic), genie::edge(i + 1, n, genie::tau_at(0.0, reverse), w, ic));
+            let m = genie::strip_matrix(t0, (b0.0, b0.1, b0.2 + ov), w.w, sh);
+            s.SetTransformMatrix(Matrix4x4 {
+                M11: m[0], M12: m[1], M13: m[2], M14: m[3], M21: m[4], M22: m[5], M23: m[6], M24: m[7],
+                M31: m[8], M32: m[9], M33: m[10], M34: m[11], M41: m[12], M42: m[13], M43: m[14], M44: m[15],
+            })?;
             root.Children()?.InsertAtTop(&s)?;
-
-            let ao = self.comp.CreateVector3KeyFrameAnimation()?;
-            let asc = self.comp.CreateVector3KeyFrameAnimation()?;
-            for k in 0..samples {
-                let t = k as f32 / (samples - 1) as f32;
-                let (o, sc) = genie::slice(i, n, genie::tau_at(t, reverse), w, ic);
-                ao.InsertKeyFrame(t, v3(o, 0.0))?;
-                asc.InsertKeyFrame(t, v3(sc, 1.0))?;
-            }
-            for a in [&ao, &asc] {
-                a.SetDuration(dur)?;
-                a.SetDelayTime(delay)?;
-                a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
-            }
-            let obj: CompositionObject = s.cast()?;
-            obj.StartAnimation(&HSTRING::from("Offset"), &ao)?;
-            obj.StartAnimation(&HSTRING::from("Scale"), &asc)?;
+            let x = self.comp.CreateExpressionAnimationWithExpression(&expr)?;
+            x.SetReferenceParameter(&HSTRING::from("a"), &bounds[i])?;
+            x.SetReferenceParameter(&HSTRING::from("b"), &bounds[i + 1])?;
+            x.SetScalarParameter(&HSTRING::from("W"), w.w)?;
+            x.SetScalarParameter(&HSTRING::from("H"), sh)?;
+            x.SetScalarParameter(&HSTRING::from("OV"), ov)?;
+            s.cast::<CompositionObject>()?.StartAnimation(&HSTRING::from("TransformMatrix"), &x)?;
         }
         let fade = self.comp.CreateScalarKeyFrameAnimation()?;
         if reverse {
@@ -538,7 +561,7 @@ impl Fx {
         fade.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
         root.SetOpacity(if reverse { 0.0 } else { 1.0 })?;
         root.cast::<CompositionObject>()?.StartAnimation(&HSTRING::from("Opacity"), &fade)?;
-        self.genie = Some(root);
+        self.genie_refs = bounds;
         Ok(())
     }
 
@@ -835,6 +858,7 @@ impl Fx {
     }
 
     fn hide_overlay(&mut self) {
+        self.genie_refs.clear();
         if let Some(old) = self.genie.take() {
             if let Ok(k) = self.surface.root.Children() {
                 let _ = k.Remove(&old);

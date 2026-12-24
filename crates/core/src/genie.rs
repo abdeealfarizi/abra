@@ -45,6 +45,30 @@ pub fn slice(i: usize, n: usize, tau: f32, win: Rect, icon: Rect) -> ((f32, f32)
     ((cx - width / 2.0, y), (width / win.w.max(1.0), ((row_h + 1.5) / sh.max(0.001)).max(0.001)))
 }
 
+pub fn edge(j: usize, n: usize, tau: f32, win: Rect, icon: Rect) -> (f32, f32, f32) {
+    let n = n.max(1);
+    let j = j.min(n);
+    let v = j as f32 / n as f32;
+    let p = (tau * (1.0 + LAG) - LAG * (1.0 - v)).clamp(0.0, 1.0);
+    let y = lerp(win.y + v * win.h, icon.y + v * icon.h, smoother(p));
+    let k = smooth(p * NECK);
+    let width = lerp(win.w, icon.w, k).max(1.0);
+    let cx = lerp(win.x + win.w / 2.0, icon.x + icon.w / 2.0, k);
+    (cx - width / 2.0, cx + width / 2.0, y)
+}
+
+pub fn strip_matrix(top: (f32, f32, f32), bottom: (f32, f32, f32), w: f32, sh: f32) -> [f32; 16] {
+    let (w, sh) = (w.max(1.0), sh.max(0.001));
+    let w0 = (top.1 - top.0).max(0.5);
+    let r = w0 / (bottom.1 - bottom.0).max(0.5);
+    [
+        w0 / w, 0.0, 0.0, 0.0,
+        (r * bottom.0 - top.0) / sh, (r * bottom.2 - top.2) / sh, 0.0, (r - 1.0) / sh,
+        0.0, 0.0, 1.0, 0.0,
+        top.0, top.2, 0.0, 1.0,
+    ]
+}
+
 pub fn tau_at(t: f32, restore: bool) -> f32 {
     let t = t.clamp(0.0, 1.0);
     if restore {
@@ -120,5 +144,52 @@ mod tests {
         assert!((tau_at(0.0, true) - 1.0).abs() < 1e-6);
         assert!(tau_at(1.0, true).abs() < 1e-6);
         assert!(tau_at(0.35, true) < 0.5);
+    }
+
+    fn apply(m: &[f32; 16], u: f32, v: f32) -> (f32, f32) {
+        let x = u * m[0] + v * m[4] + m[12];
+        let y = u * m[1] + v * m[5] + m[13];
+        let w = u * m[3] + v * m[7] + m[15];
+        (x / w, y / w)
+    }
+
+    fn close(a: (f32, f32), b: (f32, f32)) -> bool {
+        (a.0 - b.0).abs() < 0.5 && (a.1 - b.1).abs() < 0.5
+    }
+
+    #[test]
+    fn strips_are_trapezoids_that_meet_edge_to_edge() {
+        let n = 120;
+        let sh = WIN.h / n as f32;
+        for restore in [false, true] {
+            for k in 0..=40 {
+                let tau = tau_at(k as f32 / 40.0, restore);
+                for i in 0..n {
+                    let (a, b) = (edge(i, n, tau, WIN, ICON), edge(i + 1, n, tau, WIN, ICON));
+                    let m = strip_matrix(a, b, WIN.w, sh);
+                    assert!(close(apply(&m, 0.0, 0.0), (a.0, a.2)) && close(apply(&m, WIN.w, 0.0), (a.1, a.2)), "atas irisan {i} tau={tau}");
+                    assert!(close(apply(&m, 0.0, sh), (b.0, b.2)) && close(apply(&m, WIN.w, sh), (b.1, b.2)), "bawah irisan {i} tau={tau}");
+                    if i + 1 < n {
+                        let next = strip_matrix(b, edge(i + 2, n, tau, WIN, ICON), WIN.w, sh);
+                        assert!(close(apply(&m, 0.0, sh), apply(&next, 0.0, 0.0)) && close(apply(&m, WIN.w, sh), apply(&next, WIN.w, 0.0)), "tangga di irisan {i} tau={tau}");
+                    }
+                    let (l, mid, r) = (apply(&m, 0.0, 0.0), apply(&m, 0.0, sh / 2.0), apply(&m, 0.0, sh));
+                    let cross = (mid.0 - l.0) * (r.1 - l.1) - (mid.1 - l.1) * (r.0 - l.0);
+                    let len = ((r.0 - l.0).powi(2) + (r.1 - l.1).powi(2)).sqrt().max(1e-3);
+                    assert!((cross / len).abs() < 0.5, "tepi kiri irisan {i} tidak lurus tau={tau}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn edges_start_as_the_window_and_end_in_the_icon() {
+        let n = 60;
+        for j in [0, 30, 60] {
+            let (l, r, y) = edge(j, n, 0.0, WIN, ICON);
+            assert!((l - WIN.x).abs() < 0.01 && (r - WIN.x - WIN.w).abs() < 0.01 && (y - WIN.y - j as f32 * 10.0).abs() < 0.01);
+            let (l, r, y) = edge(j, n, 1.0, WIN, ICON);
+            assert!((l - ICON.x).abs() < 0.01 && (r - ICON.x - ICON.w).abs() < 0.01 && y >= ICON.y - 0.01 && y <= ICON.y + ICON.h + 0.01);
+        }
     }
 }
