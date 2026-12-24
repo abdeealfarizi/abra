@@ -1,8 +1,17 @@
 #![windows_subsystem = "windows"]
 
+mod about;
+mod desktop;
+mod page;
+mod quicklook;
 mod controlcenter;
 mod dock;
 mod fx;
+mod lens;
+mod setup;
+mod shot;
+mod gamemode;
+mod lights;
 mod hud;
 mod prefs;
 mod settings_win;
@@ -244,12 +253,28 @@ fn main() {
     if let Err(e) = fx::init(&host) {
         log::line("fx", &format!("gagal: {e}"));
     }
+    if let Err(e) = lights::init(&host) {
+        log::line("lights", &format!("gagal: {e}"));
+    }
+    gamemode::init();
+    if let Err(e) = quicklook::init(&host.compositor) {
+        log::line("quicklook", &format!("gagal: {e}"));
+    }
+    if let Err(e) = desktop::init(&host.compositor) {
+        log::line("desktop", &format!("gagal: {e}"));
+    }
+    if let Err(e) = shot::init(&host) {
+        log::line("shot", &format!("gagal: {e}"));
+    }
     if let Err(e) = widgets::init(&host.compositor) {
         log::line("widgets", &format!("gagal: {e}"));
     }
     nacre_platform::sys::trim_later(20_000);
     if args.open_widgets {
         widgets::open_gallery();
+    }
+    if prefs::first_run() || std::env::var_os("NACRE_TEST_SETUP").is_some() {
+        setup::open(&host.compositor);
     }
     services::init();
     let _hud = if args.no_hud { None } else { hud::Hud::create(&host, args.glass).ok() };

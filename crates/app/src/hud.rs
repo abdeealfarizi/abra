@@ -38,6 +38,9 @@ static KEY_TARGET: std::sync::Mutex<Option<(f32, Instant)>> = std::sync::Mutex::
 unsafe extern "system" fn vol_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code >= 0 {
         let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
+        if crate::quicklook::key(k.vkCode, matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN)) {
+            return LRESULT(1);
+        }
         let ctl = CTL.load(Ordering::Relaxed);
         if ctl != 0 && ENABLED.load(Ordering::Relaxed) && nacre_core::hud::volkey::is_volume_key(k.vkCode) {
             let down = wp.0 as u32 == WM_KEYDOWN || wp.0 as u32 == WM_SYSKEYDOWN;
@@ -109,6 +112,8 @@ struct Bar {
     fill: SpriteVisual,
     icon: SpriteVisual,
     icon2: SpriteVisual,
+    track: SpriteVisual,
+    dots: Vec<SpriteVisual>,
     time: Timeline,
     shown: bool,
     edge: bool,
@@ -214,7 +219,7 @@ impl Hud {
                     w!("NacreHudBar"),
                     Some(bar_proc),
                     WINDOW_EX_STYLE(0),
-                    crate::prefs::glass((10.0, 10.0), 22.0 * dpi, crate::prefs::Role::Dark),
+                    crate::prefs::apply(nacre_ui::glass::GlassParams::dark((10.0, 10.0), 22.0 * dpi), &crate::prefs::readable()),
                 )?;
                 let _ = popup.panel.set_tier(tier);
                 SetWindowLongPtrW(popup.hwnd, GWLP_USERDATA, (i + 1) as isize);
@@ -240,6 +245,7 @@ impl Hud {
                 fill.SetClip(&Self::clip(&host.compositor, track_w, track_h, track_h / 2.0)?)?;
                 popup.content.Children()?.InsertAtTop(&fill)?;
                 let dot = (2.4 * dpi).max(2.0);
+                let mut dots = Vec::new();
                 for k in 0..16 {
                     let d = host.compositor.CreateSpriteVisual()?;
                     d.SetSize(Vector2 { X: dot, Y: dot })?;
@@ -247,6 +253,7 @@ impl Hud {
                     d.SetBrush(&host.compositor.CreateColorBrushWithColor(Color { A: 120, R: 255, G: 255, B: 255 })?)?;
                     d.SetClip(&Self::clip(&host.compositor, dot, dot, dot / 2.0)?)?;
                     popup.content.Children()?.InsertAtTop(&d)?;
+                    dots.push(d);
                 }
                 let (sl, sr) = if i == 0 { (nacre_core::symbols::Sym::Speaker, nacre_core::symbols::Sym::SpeakerWave) } else { (nacre_core::symbols::Sym::SunSmall, nacre_core::symbols::Sym::Sun) };
                 let isz = (16.0 * dpi).round() as u32;
@@ -274,7 +281,7 @@ impl Hud {
                     s.place(sx, (screen.1 - bh) / 2, 2, bh);
                     s.set_visible(true);
                 }
-                bars.push(Bar { kind, popup, title: tv, title_text: String::new(), fill, icon, icon2, time: Timeline::default(), shown: false, edge: false, over: false, strip });
+                bars.push(Bar { kind, popup, title: tv, title_text: String::new(), fill, icon, icon2, track, dots, time: Timeline::default(), shown: false, edge: false, over: false, strip });
             }
             let mut hud = Box::new(Hud {
                 hwnd: ctl,
@@ -287,6 +294,7 @@ impl Hud {
                 dragging: None,
                 last_glyph: [String::new(), String::new()],
             });
+            hud.recolor();
             hud.update_values(false);
             hud.update_title(0);
             hud.update_title(1);
@@ -364,6 +372,35 @@ impl Hud {
         }
     }
 
+    fn recolor(&mut self) {
+        let look = crate::prefs::readable();
+        let p = crate::prefs::apply(nacre_ui::glass::GlassParams::dark((10.0, 10.0), 22.0 * self.dpi), &look);
+        let ink = |a: u8| Color { A: a, R: look.fg[0], G: look.fg[1], B: look.fg[2] };
+        let size = (16.0 * self.dpi).round() as u32;
+        for i in 0..self.bars.len() {
+            let b = &self.bars[i];
+            let _ = b.popup.panel.set_params(p);
+            let paint = |v: &SpriteVisual, c: Color| self.comp.CreateColorBrushWithColor(c).and_then(|k| v.SetBrush(&k));
+            let _ = paint(&b.track, ink(if look.dark { 60 } else { 34 }));
+            let _ = paint(&b.fill, ink(if look.dark { 245 } else { 215 }));
+            for d in &b.dots {
+                let _ = paint(d, ink(if look.dark { 120 } else { 90 }));
+            }
+            use nacre_core::symbols::Sym;
+            let (l, r) = if b.kind == Kind::Volume { (Sym::Speaker, Sym::SpeakerWave) } else { (Sym::SunSmall, Sym::Sun) };
+            for (v, sym) in [(&b.icon, l), (&b.icon2, r)] {
+                let data = nacre_core::symbols::render(sym, size, look.fg);
+                let _ = self.gfx.surface_from_bgra(size, size, &data).and_then(|s| {
+                    let k = self.comp.CreateSurfaceBrushWithSurface(&s)?;
+                    k.SetStretch(CompositionStretch::None)?;
+                    v.SetBrush(&k)
+                });
+            }
+            self.bars[i].title_text.clear();
+            self.update_title(i);
+        }
+    }
+
     fn update_title(&mut self, i: usize) {
         let t = match self.bars[i].kind {
             Kind::Volume => {
@@ -379,7 +416,13 @@ impl Hud {
         let style = Style { px: (13.0 * d).round() as i32, weight: 600 };
         let (tw, th) = text::measure(&t, &style);
         let tw = (tw + 2).min((Self::box_w(d) - 36.0 * d) as i32);
-        let Some(bmp) = text::render(&t, &style, tw, th) else { return };
+        let Some(mut bmp) = text::render(&t, &style, tw, th) else { return };
+        let ink = crate::prefs::readable().fg;
+        for p in bmp.bgra.chunks_mut(4) {
+            for k in 0..3 {
+                p[k] = (ink[2 - k] as u32 * p[3] as u32 / 255) as u8;
+            }
+        }
         let go = || -> windows_core::Result<()> {
             let surf = self.gfx.surface_from_bgra(bmp.w, bmp.h, &bmp.bgra)?;
             let br = self.comp.CreateSurfaceBrushWithSurface(&surf)?;
@@ -557,10 +600,7 @@ impl Hud {
             }
             WM_DISPLAYCHANGE => {}
             crate::prefs::WM_PREFS => {
-                let p = crate::prefs::glass((10.0, 10.0), 22.0 * self.dpi, crate::prefs::Role::Dark);
-                for b in self.bars.iter_mut() {
-                    let _ = b.popup.panel.set_params(p);
-                }
+                self.recolor();
             }
             _ => {}
         }

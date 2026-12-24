@@ -403,7 +403,7 @@ fn finish_closing() {
 fn create(comp: &Compositor, mode: Mode) -> windows_core::Result<Box<Spot>> {
     let mon = nacre_platform::monitors::under_cursor();
     let screen = mon.area.size();
-    let glass = prefs::glass((10.0, 10.0), 27.0, prefs::Role::Dock);
+    let glass = prefs::apply(nacre_ui::glass::GlassParams::dark((10.0, 10.0), 27.0), &prefs::readable());
     let mut popup = Popup::new_with(comp, w!("AbraSpotlight"), Some(spot_proc), WINDOW_EX_STYLE(0), glass, true)?;
     let dpi = mon.scale();
     let tier = {
@@ -1025,7 +1025,7 @@ impl Spot {
 
     fn glass_circle(&self, parent: &ContainerVisual, r: Rect) -> Option<GlassPanel> {
         let base = GlassParams::dark((r.2, r.3), r.2 / 2.0);
-        let p = GlassPanel::new(&self.comp, parent, prefs::apply(base, &prefs::look(prefs::Role::Dock))).ok()?;
+        let p = GlassPanel::new(&self.comp, parent, prefs::apply(base, &prefs::readable())).ok()?;
         let _ = p.set_rect(r.0, r.1, r.2, r.3);
         let _ = p.set_radius(r.2 / 2.0);
         Some(p)

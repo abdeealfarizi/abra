@@ -158,6 +158,12 @@ unsafe extern "system" fn ll_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 }
             }
         }
+        if m == WM_RBUTTONDOWN || m == WM_RBUTTONUP {
+            let e = &*(lp.0 as *const MSLLHOOKSTRUCT);
+            if crate::desktop::intercept(m, e.pt, e.dwExtraInfo) {
+                return LRESULT(1);
+            }
+        }
         if m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN {
             let ctl = BAR_CTL.load(std::sync::atomic::Ordering::Relaxed);
             if ctl != 0 {
@@ -193,6 +199,15 @@ fn is_fullscreen(hwnd: isize, area: nacre_core::display::Area) -> bool {
 
 fn rail_monitor() -> nacre_core::display::Monitor {
     nacre_platform::monitors::target(prefs::get().rail_screen)
+}
+
+fn rail_dpi(mon: &nacre_core::display::Monitor) -> f32 {
+    let base = mon.scale() * prefs::ui_scale();
+    if services::notch_on(mon.area).is_some() {
+        base * prefs::get().notch_scale as f32 / 100.0
+    } else {
+        base
+    }
 }
 
 pub fn init(comp: &Compositor) -> windows_core::Result<()> {
@@ -258,7 +273,7 @@ fn apply_prefs() {
     } else if want {
         let rescale = with_bar(|b| {
             let mon = rail_monitor();
-            let want_dpi = mon.scale() * prefs::ui_scale();
+            let want_dpi = rail_dpi(&mon);
             (want_dpi - b.dpi).abs() > 0.01 || mon.area != b.area
         })
         .unwrap_or(false);
@@ -289,7 +304,7 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
     let screen = area.size();
     let glass = prefs::apply(nacre_ui::glass::GlassParams::dark((10.0, 10.0), 0.0), &prefs::bar_look());
     let mut popup = Popup::new(comp, w!("AbraMenuBar"), Some(bar_proc), WINDOW_EX_STYLE(0), glass)?;
-    let dpi = mon.scale() * prefs::ui_scale();
+    let dpi = rail_dpi(&mon);
     let notch_h = services::notch_on(area).map(|(_, _, h)| h as f32 / dpi);
     let h = (notch_h.unwrap_or(26.0) * dpi).round() as i32;
     let tier = {
@@ -479,8 +494,6 @@ impl Bar {
             let base = nacre_ui::glass::GlassParams::dark((self.screen.0 as f32, self.h as f32), 0.0);
             let mut gp = prefs::apply(base, &look);
             gp.rim.A = 0;
-            gp.highlight = 0.0;
-            let _ = self.popup.panel.set_fringe(false);
             let _ = self.popup.panel.set_params(gp);
             let _ = self.popup.panel.set_rect(0.0, 0.0, self.screen.0 as f32, self.h as f32);
         } else {
@@ -1322,7 +1335,7 @@ impl Bar {
             return;
         }
         match cmd {
-            100 => launch::open("ms-settings:about"),
+            100 => crate::about::open(&self.comp),
             101 => launch::open("ms-settings:"),
             102 => launch::open("ms-windows-store:"),
             103 => crate::settings_win::open(&self.comp),
@@ -1475,6 +1488,10 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             LRESULT(0)
         }
         WM_NOTCH => {
+            let stale = with_bar(|b| (rail_dpi(&rail_monitor()) - b.dpi).abs() > 0.01).unwrap_or(false);
+            if stale {
+                let _ = PostMessageW(Some(hwnd), prefs::WM_PREFS, WPARAM(0), LPARAM(0));
+            }
             with_bar(|b| {
                 b.relayout();
                 b.render();
@@ -1484,6 +1501,10 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_TEST_NET => {
             if wp.0 == 10 {
                 with_bar(|b| b.click(CTRL));
+            } else if wp.0 == 11 {
+                if let Some(c) = with_bar(|b| b.comp.clone()) {
+                    crate::about::open(&c);
+                }
             } else if wp.0 == 3 {
                 crate::netmenu::test_toggle_others();
             } else if wp.0 == 4 || wp.0 == 8 {

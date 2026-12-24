@@ -6,7 +6,7 @@ use windows::Win32::Graphics::Gdi::{
     DIB_RGB_COLORS, HGDIOBJ,
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
-use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_RESIZETOFIT};
+use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF, SIIGBF_THUMBNAILONLY, SIIGBF_RESIZETOFIT};
 
 #[derive(Clone)]
 pub struct Bitmap {
@@ -96,9 +96,17 @@ pub fn load(path: &str, px: i32) -> Option<Bitmap> {
 }
 
 pub fn thumbnail(path: &str, px: i32) -> Option<Bitmap> {
+    shell_image(path, px, SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK)
+}
+
+pub fn preview(path: &str, px: i32) -> Option<Bitmap> {
+    shell_image(path, px, SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY)
+}
+
+fn shell_image(path: &str, px: i32, flags: SIIGBF) -> Option<Bitmap> {
     unsafe {
         let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
-        let hbmp = factory.GetImage(SIZE { cx: px, cy: px }, SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK).ok()?;
+        let hbmp = factory.GetImage(SIZE { cx: px, cy: px }, flags).ok()?;
         let mut bm = BITMAP::default();
         let got = GetObjectW(HGDIOBJ(hbmp.0), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut _));
         if got == 0 || bm.bmWidth <= 0 || bm.bmHeight <= 0 {

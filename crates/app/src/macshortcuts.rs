@@ -14,6 +14,10 @@ const ID_PREV: i32 = 0xAB21;
 const ID_HIDE: i32 = 0xAB22;
 const ID_MIN: i32 = 0xAB23;
 const ID_QUIT: i32 = 0xAB24;
+const ID_SHOT_FULL: i32 = 0xAB25;
+const ID_SHOT_AREA: i32 = 0xAB26;
+const ID_SHOT_MENU: i32 = 0xAB27;
+const SHORTCUT_IDS: [i32; 8] = [ID_NEXT, ID_PREV, ID_HIDE, ID_MIN, ID_QUIT, ID_SHOT_FULL, ID_SHOT_AREA, ID_SHOT_MENU];
 
 static CTL: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 static REGISTERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -87,6 +91,9 @@ fn register(hwnd: HWND) {
                 (ID_HIDE, MOD_CONTROL | MOD_ALT, 0x48),
                 (ID_MIN, MOD_CONTROL | MOD_ALT, 0x4D),
                 (ID_QUIT, MOD_CONTROL | MOD_ALT, 0x51),
+                (ID_SHOT_FULL, MOD_ALT | MOD_SHIFT, 0x33),
+                (ID_SHOT_AREA, MOD_ALT | MOD_SHIFT, 0x34),
+                (ID_SHOT_MENU, MOD_ALT | MOD_SHIFT, 0x35),
             ] {
                 if RegisterHotKey(Some(hwnd), id, mods | MOD_NOREPEAT, vk).is_ok() {
                     ok += 1;
@@ -96,7 +103,7 @@ fn register(hwnd: HWND) {
             }
             REGISTERED.store(ok > 0, std::sync::atomic::Ordering::Relaxed);
         } else if !want && have {
-            for id in [ID_NEXT, ID_PREV, ID_HIDE, ID_MIN, ID_QUIT] {
+            for id in SHORTCUT_IDS {
                 let _ = UnregisterHotKey(Some(hwnd), id);
             }
             REGISTERED.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -121,7 +128,7 @@ pub fn shutdown() {
     let h = CTL.load(std::sync::atomic::Ordering::Relaxed);
     if h != 0 && REGISTERED.load(std::sync::atomic::Ordering::Relaxed) {
         unsafe {
-            for id in [ID_NEXT, ID_PREV, ID_HIDE, ID_MIN, ID_QUIT] {
+            for id in SHORTCUT_IDS {
                 let _ = UnregisterHotKey(Some(HWND(h as *mut _)), id);
             }
         }
@@ -137,6 +144,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 ID_HIDE => hide_foreground_app(),
                 ID_MIN => minimize_foreground(),
                 ID_QUIT => quit_foreground_app(),
+                ID_SHOT_FULL => crate::shot::full(),
+                ID_SHOT_AREA | ID_SHOT_MENU => crate::shot::select(),
                 _ => {}
             }
             LRESULT(0)

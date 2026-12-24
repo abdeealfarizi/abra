@@ -60,6 +60,23 @@ pub fn image_name(pid: u32) -> Option<String> {
     }
 }
 
+pub fn has_window(exe: &str) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetTopWindow, GetWindow, GetWindowThreadProcessId, GW_HWNDNEXT};
+    let mut seen = std::collections::HashSet::new();
+    unsafe {
+        let mut next = GetTopWindow(None).ok();
+        while let Some(h) = next {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid != 0 && seen.insert(pid) && image_name(pid).is_some_and(|n| n == exe) {
+                return true;
+            }
+            next = GetWindow(h, GW_HWNDNEXT).ok();
+        }
+    }
+    false
+}
+
 pub fn is_same_program(pid: u32) -> bool {
     let Some(mine) = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase())) else { return false };
     is_alive(pid) && image_name(pid).is_some_and(|n| n == mine)

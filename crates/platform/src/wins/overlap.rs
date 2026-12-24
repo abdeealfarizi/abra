@@ -3,8 +3,8 @@ use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-    IsZoomed, GWL_EXSTYLE, GWL_STYLE, WS_CAPTION, WS_EX_TOOLWINDOW,
+    GetClassNameW, GetTopWindow, GetWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+    IsZoomed, GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 const EDGE_SLACK: i32 = 2;
@@ -59,6 +59,29 @@ fn frame_rect(h: HWND) -> Option<RECT> {
         GetWindowRect(h, &mut r).ok()?;
     }
     Some(r)
+}
+
+pub fn is_clear(rect: (i32, i32, i32, i32), own_pid: u32) -> bool {
+    unsafe {
+        let mut next = GetTopWindow(None).ok();
+        while let Some(h) = next {
+            next = GetWindow(h, GW_HWNDNEXT).ok();
+            if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 != 0 {
+                continue;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let mut cloaked = 0u32;
+            let hidden = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut c_void, 4).is_ok() && cloaked != 0;
+            if pid == own_pid || hidden || is_shell_class(&class_of(h)) {
+                continue;
+            }
+            if frame_rect(h).is_some_and(|r| r.left < rect.2 && r.right > rect.0 && r.top < rect.3 && r.bottom > rect.1) {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 pub fn evaluate(fg: isize, own_pid: u32, dock: (i32, i32, i32, i32), area: nacre_core::display::Area) -> Overlap {

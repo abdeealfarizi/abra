@@ -303,7 +303,7 @@ impl Menu {
         let refresh = self.popup.is_visible();
         let card = self.card;
         let radius = card.map_or(13.0, |c| c.radius) * d;
-        let look = crate::prefs::look(crate::prefs::Role::Themed);
+        let look = crate::prefs::readable();
         let base = GlassParams::dark((10.0, 10.0), radius);
         let _ = self.popup.panel.set_params(crate::prefs::apply(base, &look));
         let ink: [u8; 3] = if look.dark { [255, 255, 255] } else { [24, 24, 28] };

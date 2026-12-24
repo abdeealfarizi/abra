@@ -22,6 +22,7 @@ use windows_core::{Interface, HSTRING};
 use windows_numerics::{Vector2, Vector3};
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_LENS: u32 = WM_APP + 177;
 const T_TICK: usize = 1;
 const T_REMOVE: usize = 2;
 const T_GCLOSE: usize = 3;
@@ -56,6 +57,7 @@ struct Widget {
     sig: String,
     hover: bool,
     tracking: bool,
+    lens_for: Option<crate::lens::Request>,
 }
 
 struct Drag {
@@ -241,6 +243,14 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
     Ok(())
 }
 
+pub fn wallpaper_changed() {
+    with(|m| {
+        for w in m.list.iter_mut() {
+            w.lens_for = None;
+        }
+    });
+}
+
 pub fn open_gallery() {
     with(|m| m.open_gallery());
 }
@@ -371,9 +381,10 @@ impl Mgr {
             let _ = SetWindowPos(popup.hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
         popup.show();
-        self.list.push(Widget { kind, popup, pos, size: (w, h), hands: vec![], sig: String::new(), hover: false, tracking: false });
+        self.list.push(Widget { kind, popup, pos, size: (w, h), hands: vec![], sig: String::new(), hover: false, tracking: false, lens_for: None });
         let i = self.list.len() - 1;
         self.paint(i);
+        self.sync_lens(i);
         if pop {
             let wd = &self.list[i];
             let _ = motion::pop_in(&self.comp, wd.popup.root(), self.center(i), 0.4, 1.06, 0, 380);
@@ -711,8 +722,45 @@ impl Mgr {
         }
     }
 
+    fn lens_request(&self, i: usize) -> Option<crate::lens::Request> {
+        let w = &self.list[i];
+        let glass = style() == 1 && prefs::get().dock_material == nacre_core::settings::Material::Glass && w.popup.panel.tier() != Tier::Solid;
+        if !glass || self.drag.as_ref().is_some_and(|d| d.idx == i && d.moved) {
+            return None;
+        }
+        let look = prefs::look(prefs::Role::Dock);
+        let card = nacre_core::display::Area::new(w.pos.0, w.pos.1, w.size.0.round() as i32, w.size.1.round() as i32);
+        Some(crate::lens::Request { screen: self.mon, card, radius: RADIUS * self.dpi, scale: self.dpi, sigma: look.blur_sigma, saturation: look.saturation })
+    }
+
+    fn sync_lens(&mut self, i: usize) {
+        let want = self.lens_request(i);
+        if want == self.list[i].lens_for {
+            return;
+        }
+        let w = &mut self.list[i];
+        let _ = w.popup.panel.show_lens(false, 90);
+        w.lens_for = want;
+        if let Some(r) = want {
+            crate::lens::request(r, String::new(), w.popup.hwnd.0 as isize, self.ctl, WM_LENS);
+        }
+    }
+
+    fn on_lens(&mut self, owner: isize) {
+        let Some(done) = crate::lens::take(owner) else { return };
+        let m = MARGIN * self.dpi;
+        let Some(w) = self.list.iter_mut().find(|w| w.popup.hwnd.0 as isize == owner && w.lens_for == Some(done.request)) else { return };
+        let Some(surface) = done.image.and_then(|b| self.gfx.as_ref()?.surface_from_bgra(b.w, b.h, &b.bgra).ok()) else { return };
+        if w.popup.panel.set_lens(&surface, m, m, w.size.0.round(), w.size.1.round()).is_ok() {
+            let _ = w.popup.panel.show_lens(true, 180);
+        }
+    }
+
     fn tick(&mut self) {
         self.ticks = self.ticks.wrapping_add(1);
+        for i in 0..self.list.len() {
+            self.sync_lens(i);
+        }
         if self.ticks % 2 == 0 {
             if let (Some(prev), Some(now)) = (self.cpu_prev, sys::cpu_times()) {
                 self.cpu = widgets::cpu_percent(prev, now);
@@ -1168,6 +1216,10 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             }
             LRESULT(0)
         }
+        WM_LENS => {
+            with(|m| m.on_lens(lp.0));
+            LRESULT(0)
+        }
         prefs::WM_PREFS => {
             with(|m| {
                 if !m.follow_monitor() {
@@ -1243,6 +1295,7 @@ unsafe extern "system" fn widget_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                             dg.moved = true;
                         }
                         m.lift(i);
+                        m.sync_lens(i);
                     }
                     if m.drag.as_ref().is_some_and(|dg| dg.moved) {
                         m.drag_to(i, (c.0 - grab.0, c.1 - grab.1));

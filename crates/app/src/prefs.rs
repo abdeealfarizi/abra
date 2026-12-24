@@ -23,7 +23,14 @@ pub fn launch_font() -> nacre_core::theme::FontChoice {
     LAUNCH_FONT.get().copied().unwrap_or_default()
 }
 
+static FIRST_RUN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn first_run() -> bool {
+    FIRST_RUN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn init() {
+    FIRST_RUN.store(!file().exists(), std::sync::atomic::Ordering::Relaxed);
     let s = std::fs::read_to_string(file()).map(|t| Settings::parse(&t)).unwrap_or_default();
     let _ = LAUNCH_FONT.set(s.font);
     log::line("prefs", &format!("dimuat: {s:?}"));
@@ -82,6 +89,10 @@ pub enum Role {
     Dark,
 }
 
+pub fn readable() -> Look {
+    settings::readable(look(Role::Themed))
+}
+
 pub fn bar_look() -> Look {
     settings::bar_look(&get(), sys::apps_dark())
 }
@@ -108,7 +119,7 @@ fn c(a: [u8; 4]) -> Color {
 }
 
 pub fn apply(base: GlassParams, l: &Look) -> GlassParams {
-    GlassParams { blur_sigma: l.blur_sigma, saturation: l.saturation, tint: c(l.tint), rim: c(l.rim), solid: c(l.solid), highlight: l.highlight, liquify: l.liquify, ..base }
+    GlassParams { blur_sigma: l.blur_sigma, saturation: l.saturation, tint: c(l.tint), rim: c(l.rim), solid: c(l.solid), ..base }
 }
 
 pub fn ui_scale() -> f32 {

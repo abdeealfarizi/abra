@@ -47,7 +47,7 @@ fn tail_bitmap(t: i32, c: Color) -> Vec<u8> {
 
 impl Tooltip {
     pub fn new(comp: &Compositor, dpi: f32) -> Result<Tooltip> {
-        let glass = crate::prefs::glass((10.0, 10.0), 10.0, crate::prefs::Role::Dark);
+        let glass = crate::prefs::apply(GlassParams::dark((10.0, 10.0), 10.0), &crate::prefs::readable());
         let popup = Popup::new(comp, w!("NacreTooltip"), Some(proc), WS_EX_TRANSPARENT, glass)?;
         let text = comp.CreateSpriteVisual()?;
         popup.content.Children()?.InsertAtTop(&text)?;
@@ -62,7 +62,13 @@ impl Tooltip {
         if !self.cache.contains_key(label) {
             let (tw, th) = measure(label, &style);
             let tw = (tw + 2).min((320.0 * self.dpi) as i32);
-            let Some(bmp) = render(label, &style, tw, th) else { return Ok(()) };
+            let Some(mut bmp) = render(label, &style, tw, th) else { return Ok(()) };
+            let ink = crate::prefs::look(crate::prefs::Role::Themed).fg;
+            for p in bmp.bgra.chunks_mut(4) {
+                for k in 0..3 {
+                    p[k] = (ink[2 - k] as u32 * p[3] as u32 / 255) as u8;
+                }
+            }
             let surface = gfx.surface_from_bgra(bmp.w, bmp.h, &bmp.bgra)?;
             if self.cache.len() >= 48 {
                 self.cache.clear();
@@ -104,6 +110,8 @@ impl Tooltip {
         let c = if p.tint.A > 0 { p.solid } else { self.tail_color };
         self.tail_color = Color { A: 205, R: c.R, G: c.G, B: c.B };
         self.tail_surface = None;
+        self.cache.clear();
+        self.shown = None;
     }
 
     pub fn set_tier(&mut self, tier: nacre_ui::glass::Tier) {

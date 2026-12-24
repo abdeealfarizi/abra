@@ -244,7 +244,6 @@ pub fn tune(l: &mut Look, p: Preset) {
                 l.tint = [l.tint[0].max(200), 8, 8, 14];
                 l.solid = [255, 8, 8, 14];
             }
-            l.highlight = 0.0;
         }
         Preset::Aurora => {
             if l.dark {
@@ -258,8 +257,6 @@ pub fn tune(l: &mut Look, p: Preset) {
             l.tint = [l.tint[0].max(245), 0, 0, 0];
             l.solid = [255, 0, 0, 0];
             l.rim = [0, 255, 255, 255];
-            l.highlight = 0.0;
-            l.liquify = false;
             if l.dark {
                 l.fg = [196, 196, 200];
             }
@@ -270,8 +267,6 @@ pub fn tune(l: &mut Look, p: Preset) {
                 l.solid = [255, 26, 28, 44];
             }
             l.rim = [220, 255, 205, 117];
-            l.highlight = 0.0;
-            l.liquify = false;
         }
     }
 }
@@ -346,7 +341,7 @@ mod tests {
             match p {
                 Preset::Neon => assert_eq!(&l.rim[1..], &[0, 229, 255]),
                 Preset::Stealth => assert_eq!(&l.tint[1..], &[0, 0, 0]),
-                Preset::Pixel => assert!(!l.liquify && l.highlight == 0.0),
+                Preset::Pixel => assert!(l.rim[0] > 0),
                 Preset::Prism => assert!(!l.dark),
                 _ => {}
             }

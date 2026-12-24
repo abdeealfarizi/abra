@@ -120,7 +120,6 @@ enum Action {
     Tab(u8),
     Autostart,
     Anim,
-    Refraction,
     DockOn,
     MenuBarOn,
     Clock24,
@@ -150,6 +149,11 @@ enum Action {
     NotchOn,
     HoverOpen,
     WinShadow,
+    TrafficLights,
+    GameMode,
+    DesktopMenu,
+    QuickLook,
+    Setup,
     Material(bool, Material),
     Slider(u8, f32, f32),
     MenuLogoPick,
@@ -218,17 +222,24 @@ fn focus_label(name: &str, rest: bool) -> &'static str {
 fn screen_row(part: u8, cur: nacre_core::display::Screen) -> Option<RowDef> {
     use nacre_core::display::Screen;
     let count = nacre_platform::monitors::count().min(nacre_core::display::MAX_SCREENS as usize);
-    if count <= 1 && cur == Screen::Primary {
+    if count <= 1 && matches!(cur, Screen::Primary | Screen::Follow) {
         return None;
     }
     let names = ["Layar 1", "Layar 2", "Layar 3", "Layar 4"];
-    let mut opts = vec![(prefs::tr("Utama"), Action::Screen(part, Screen::Primary))];
+    let follow = part == 0;
+    let mut opts = Vec::new();
+    if follow {
+        opts.push((prefs::tr("Ikut kursor"), Action::Screen(part, Screen::Follow)));
+    }
+    opts.push((prefs::tr("Utama"), Action::Screen(part, Screen::Primary)));
     for (i, n) in names.iter().enumerate().take(count.max(1)) {
         opts.push((prefs::tr(n), Action::Screen(part, Screen::Nth(i as u8 + 1))));
     }
+    let shift = usize::from(follow);
     let sel = match cur {
-        Screen::Primary => 0,
-        Screen::Nth(n) => (n as usize).min(opts.len() - 1),
+        Screen::Follow if follow => 0,
+        Screen::Follow | Screen::Primary => shift,
+        Screen::Nth(n) => (n as usize + shift).min(opts.len() - 1),
     };
     Some(RowDef::Seg(prefs::tr("Tampilkan di"), opts, sel))
 }
@@ -902,6 +913,10 @@ impl Win {
                     vec![
                         RowDef::Toggle(prefs::tr("Animasi jendela (minimize, tutup, buka)"), s.anim, Action::Anim),
                         RowDef::Toggle(prefs::tr("Bayangan halus di bawah jendela aktif"), s.win_shadow, Action::WinShadow),
+                        RowDef::Toggle(prefs::tr("Tombol tutup, minimize, dan zoom ala Mac"), s.traffic_lights, Action::TrafficLights),
+                        RowDef::Toggle(prefs::tr("Mode Game otomatis saat game layar penuh"), s.game_mode, Action::GameMode),
+                        RowDef::Toggle(prefs::tr("Menu klik kanan desktop ala Mac"), s.desktop_menu, Action::DesktopMenu),
+                        RowDef::Toggle(prefs::tr("Quick Look: tekan Spasi di Explorer untuk pratinjau"), s.quick_look, Action::QuickLook),
                     ],
                 ),
                 (
@@ -926,6 +941,7 @@ impl Win {
                             RowDef::Pick(ver, button, Action::UpdateAct),
                             RowDef::Toggle(prefs::tr("Periksa pembaruan otomatis"), s.update_check, Action::UpdateCheck),
                             RowDef::Pick(prefs::tr("Catatan rilis"), prefs::tr("Buka").to_string(), Action::UpdateNotes),
+                            RowDef::Pick(prefs::tr("Asisten Pengaturan"), prefs::tr("Buka").to_string(), Action::Setup),
                             RowDef::Pick(prefs::tr("Dibuat oleh kreativa.dev"), prefs::tr("Belikan aku kopi").to_string(), Action::Donate),
                         ]
                     },
@@ -1124,7 +1140,6 @@ impl Win {
                     RowDef::Seg(prefs::tr("Material Visor"), mat_opts(false), mat_idx(s.notch_material)),
                     RowDef::Slider(prefs::tr("Tingkat blur"), s.blur, 0),
                     RowDef::Slider(prefs::tr("Transparansi"), s.transparency, 1),
-                    RowDef::Toggle(prefs::tr("Refraksi tepi kaca (Deck)"), s.refraction, Action::Refraction),
                 ];
                 {
                     let c = sys::conditions();
@@ -1772,6 +1787,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::Donate) => nacre_platform::launch::open(DONATE_URL),
                 Some(Action::UpdateCheck) => prefs::update(|s| s.update_check = !s.update_check),
                 Some(Action::UpdateNotes) => crate::updater::open_release_notes(),
+                Some(Action::Setup) => {
+                    if let Some(c) = with_win(|w| w.comp.clone()) {
+                        crate::setup::open(&c);
+                    }
+                }
                 Some(Action::UpdateAct) => match crate::updater::phase() {
                     crate::updater::Phase::Available(_) => crate::updater::install(),
                     crate::updater::Phase::Downloading(_) => {}
@@ -1881,6 +1901,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::Theme(t)) => prefs::update(|s| s.theme = t),
                 Some(Action::Lang(l)) => prefs::update(|s| s.lang = l),
                 Some(Action::WinShadow) => prefs::update(|s| s.win_shadow = !s.win_shadow),
+                Some(Action::TrafficLights) => prefs::update(|s| s.traffic_lights = !s.traffic_lights),
+                Some(Action::GameMode) => prefs::update(|s| s.game_mode = !s.game_mode),
+                Some(Action::DesktopMenu) => prefs::update(|s| s.desktop_menu = !s.desktop_menu),
+                Some(Action::QuickLook) => prefs::update(|s| s.quick_look = !s.quick_look),
                 Some(Action::HoverOpen) => prefs::update(|s| s.notch_hover_open = !s.notch_hover_open),
                 Some(Action::MenuBarOn) => prefs::update(|s| s.menubar = !s.menubar),
                 Some(Action::HotCycle(i)) => prefs::update(|s| s.hot[i] = s.hot[i].next()),
@@ -1938,7 +1962,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::Clock24) => prefs::update(|s| s.clock_24h = !s.clock_24h),
                 Some(Action::DockOn) => prefs::update(|s| s.dock_enabled = !s.dock_enabled),
                 Some(Action::NotchOn) => prefs::update(|s| s.notch_enabled = !s.notch_enabled),
-                Some(Action::Refraction) => prefs::update(|s| s.refraction = !s.refraction),
                 Some(Action::Anim) => prefs::update(|s| s.anim = !s.anim),
                 Some(Action::Autostart) => prefs::update(|s| s.autostart = !s.autostart),
                 Some(Action::Material(true, m)) => prefs::update(|s| s.dock_material = m),

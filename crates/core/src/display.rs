@@ -55,6 +55,7 @@ pub enum Screen {
     #[default]
     Primary,
     Nth(u8),
+    Follow,
 }
 
 pub const MAX_SCREENS: u8 = 4;
@@ -63,6 +64,7 @@ impl Screen {
     pub fn parse(s: &str) -> Option<Screen> {
         match s.trim().to_ascii_lowercase().as_str() {
             "primary" | "utama" | "main" => Some(Screen::Primary),
+            "follow" | "ikut" | "cursor" => Some(Screen::Follow),
             v => v.parse::<u8>().ok().filter(|n| (1..=MAX_SCREENS).contains(n)).map(Screen::Nth),
         }
     }
@@ -70,6 +72,7 @@ impl Screen {
     pub fn key(self) -> &'static str {
         match self {
             Screen::Primary => "primary",
+            Screen::Follow => "follow",
             Screen::Nth(1) => "1",
             Screen::Nth(2) => "2",
             Screen::Nth(3) => "3",
@@ -89,7 +92,7 @@ pub fn primary(list: &[Monitor]) -> Option<Monitor> {
 
 pub fn resolve(screen: Screen, list: &[Monitor]) -> Option<Monitor> {
     match screen {
-        Screen::Primary => primary(list),
+        Screen::Primary | Screen::Follow => primary(list),
         Screen::Nth(n) => ordered(list.to_vec()).get(n as usize - 1).copied().or_else(|| primary(list)),
     }
 }

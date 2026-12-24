@@ -338,11 +338,14 @@ pub struct Settings {
     pub dock_zoom: u8,
     pub dock_margin: u8,
     pub anim: bool,
-    pub refraction: bool,
     pub dock_enabled: bool,
     pub notch_enabled: bool,
     pub notch_hover_open: bool,
     pub win_shadow: bool,
+    pub traffic_lights: bool,
+    pub game_mode: bool,
+    pub desktop_menu: bool,
+    pub quick_look: bool,
     pub menubar: bool,
     pub clock_24h: bool,
     pub menubar_glass: bool,
@@ -436,11 +439,14 @@ impl Default for Settings {
             dock_zoom: 184,
             dock_margin: 8,
             anim: true,
-            refraction: true,
             dock_enabled: true,
             notch_enabled: true,
             notch_hover_open: true,
             win_shadow: true,
+            traffic_lights: true,
+            game_mode: true,
+            desktop_menu: true,
+            quick_look: true,
             menubar: true,
             clock_24h: false,
             menubar_glass: false,
@@ -494,7 +500,7 @@ impl Default for Settings {
             pill_notices: false,
             pill_reminders: true,
             todo_hotkey: true,
-            deck_screen: Screen::Primary,
+            deck_screen: Screen::Follow,
             rail_screen: Screen::Primary,
             notch_screen: Screen::Primary,
             widget_screen: Screen::Primary,
@@ -691,6 +697,26 @@ impl Settings {
                         s.win_shadow = b;
                     }
                 }
+                "traffic_lights" => {
+                    if let Some(b) = parse_bool(v) {
+                        s.traffic_lights = b;
+                    }
+                }
+                "game_mode" => {
+                    if let Some(b) = parse_bool(v) {
+                        s.game_mode = b;
+                    }
+                }
+                "desktop_menu" => {
+                    if let Some(b) = parse_bool(v) {
+                        s.desktop_menu = b;
+                    }
+                }
+                "quick_look" => {
+                    if let Some(b) = parse_bool(v) {
+                        s.quick_look = b;
+                    }
+                }
                 "notch_hover_open" => {
                     if let Some(b) = parse_bool(v) {
                         s.notch_hover_open = b;
@@ -699,11 +725,6 @@ impl Settings {
                 "notch_enabled" => {
                     if let Some(b) = parse_bool(v) {
                         s.notch_enabled = b;
-                    }
-                }
-                "refraction" => {
-                    if let Some(b) = parse_bool(v) {
-                        s.refraction = b;
                     }
                 }
                 "anim" => {
@@ -764,7 +785,7 @@ impl Settings {
 
     pub fn serialize(&self) -> String {
         format!(
-            "# ABRA settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\nrefraction={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nover_fullscreen={}\nclipboard_history={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nrail={}\nnotch_scale={}\nisland_gap={}\nupdate_check={}\nnotch_glow={}\npill_devices={}\npill_notices={}\npill_reminders={}\ntodo_hotkey={}\ndeck_screen={}\nrail_screen={}\nnotch_screen={}\nwidget_screen={}\npreset={}\nvisualizer={}\nfont={}\nreduce_motion={}\nfocus_cat={}\nfocus_mins={}\nbreak_mins={}\nfocus_name={}\nmeeting_companion={}\ncapsule={}\ncapsule_layout={}\ncapsule_decor={}\naccent_rgb={}\ndock_reveal={}\nrail_reveal={}\nnotch_reveal={}\n",
+            "# ABRA settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nover_fullscreen={}\nclipboard_history={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nrail={}\nnotch_scale={}\nisland_gap={}\nupdate_check={}\nnotch_glow={}\npill_devices={}\npill_notices={}\npill_reminders={}\ntodo_hotkey={}\ndeck_screen={}\nrail_screen={}\nnotch_screen={}\nwidget_screen={}\npreset={}\nvisualizer={}\nfont={}\nreduce_motion={}\nfocus_cat={}\nfocus_mins={}\nbreak_mins={}\nfocus_name={}\nmeeting_companion={}\ncapsule={}\ncapsule_layout={}\ncapsule_decor={}\naccent_rgb={}\ndock_reveal={}\nrail_reveal={}\nnotch_reveal={}\ntraffic_lights={}\ngame_mode={}\ndesktop_menu={}\nquick_look={}\n",
             self.takeover,
             self.dock.key(),
             self.notch.key(),
@@ -783,7 +804,6 @@ impl Settings {
             self.dock_zoom,
             self.dock_margin,
             self.anim,
-            self.refraction,
             self.dock_enabled,
             self.notch_enabled,
             self.notch_hover_open,
@@ -860,7 +880,11 @@ impl Settings {
             self.accent_rgb.map(hex).unwrap_or_default(),
             self.dock_reveal.key(),
             self.rail_reveal.key(),
-            self.notch_reveal.key()
+            self.notch_reveal.key(),
+            self.traffic_lights,
+            self.game_mode,
+            self.desktop_menu,
+            self.quick_look
         )
     }
 }
@@ -894,13 +918,23 @@ pub struct Look {
     pub tint: [u8; 4],
     pub rim: [u8; 4],
     pub solid: [u8; 4],
-    pub highlight: f32,
     pub fg: [u8; 3],
-    pub liquify: bool,
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
+}
+
+pub fn hairline(dark: bool) -> [u8; 4] {
+    if dark {
+        [46, 255, 255, 255]
+    } else {
+        [30, 0, 0, 0]
+    }
+}
+
+pub fn glass_rim(dark: bool) -> [u8; 4] {
+    [if dark { 78 } else { 150 }, 255, 255, 255]
 }
 
 pub fn look(s: &Settings, system_dark: bool, material: Material) -> Look {
@@ -912,54 +946,43 @@ pub fn look(s: &Settings, system_dark: bool, material: Material) -> Look {
     };
     let b = s.blur.min(100) as f32 / 100.0;
     let t = s.transparency.min(100) as f32 / 100.0;
-    let (sigma_k, sat) = match s.style {
-        BlurStyle::Frosted => (1.0, 1.25),
-        BlurStyle::Clear => (0.45, 1.05),
-        BlurStyle::Vivid => (0.85, 1.9),
+    let (sigma_k, sat_k) = match s.style {
+        BlurStyle::Frosted => (1.0, 1.0),
+        BlurStyle::Clear => (0.5, 0.85),
+        BlurStyle::Vivid => (0.9, 1.15),
     };
-    let mut blur_sigma = lerp(1.0, 40.0, b) * sigma_k;
-    let mut saturation: f32 = sat;
-    let (tr, tg, tb, a_max, a_min) = if dark { (20u8, 20u8, 24u8, 232.0, 40.0) } else { (255, 255, 255, 215.0, 24.0) };
-    let mut a = lerp(a_max, a_min, t);
-    let highlight: f32;
-    let (mut rim, mut solid, fg) = if dark {
-        ([70u8, 255, 255, 255], [235u8, 28, 28, 32], [255u8, 255, 255])
-    } else {
-        ([150, 255, 255, 255], [235, 238, 240, 246], [24, 24, 28])
+    let fg = if dark { [255u8, 255, 255] } else { [24, 24, 28] };
+    let rim = hairline(dark);
+    let (blur_sigma, saturation, a, tone, solid) = match material {
+        Material::Glass => (
+            lerp(4.0, 14.0, b) * sigma_k,
+            1.6 * sat_k,
+            if dark { lerp(190.0, 90.0, t) } else { lerp(110.0, 30.0, t) },
+            if dark { (28u8, 28u8, 32u8) } else { (250, 250, 252) },
+            if dark { [245u8, 34, 34, 38] } else { [245, 238, 238, 242] },
+        ),
+        Material::Blur => (
+            lerp(12.0, 34.0, b) * sigma_k,
+            1.8 * sat_k,
+            if dark { lerp(170.0, 80.0, t) } else { lerp(190.0, 100.0, t) },
+            if dark { (30, 30, 34) } else { (246, 246, 248) },
+            if dark { [245, 32, 32, 36] } else { [245, 236, 236, 240] },
+        ),
+        Material::Black => (lerp(1.0, 40.0, b) * sigma_k * 0.8, 1.0, lerp(255.0, 225.0, t), (10, 10, 12), [255, 10, 10, 12]),
     };
-    let (mut tr, mut tg, mut tb) = (tr, tg, tb);
-    match material {
-        Material::Glass => {
-            a = if dark { lerp(120.0, 22.0, t) } else { lerp(80.0, 18.0, t) };
-            if !dark {
-                (tr, tg, tb) = (226, 231, 240);
-            }
-            blur_sigma = lerp(1.5, 7.0, b) * sigma_k;
-            saturation = saturation.max(1.4);
-            rim = [140, 255, 255, 255];
-            highlight = 0.35;
-        }
-        Material::Blur => {
-            a = if dark { lerp(100.0, 30.0, t) } else { lerp(120.0, 40.0, t) };
-            (tr, tg, tb) = if dark { (26, 28, 30) } else { (240, 242, 246) };
-            blur_sigma = lerp(8.0, 36.0, b);
-            saturation = 1.1;
-            rim = if dark { [34, 255, 255, 255] } else { [60, 255, 255, 255] };
-            highlight = 0.2;
-        }
-        Material::Black => {
-            (tr, tg, tb) = (10, 10, 12);
-            a = lerp(255.0, 225.0, t);
-            saturation = 1.0;
-            blur_sigma *= 0.8;
-            rim = [0, 255, 255, 255];
-            solid = [255, 10, 10, 12];
-            highlight = 0.0;
-        }
-    }
-    let liquify = material == Material::Glass && s.refraction;
-    let mut l = Look { dark, blur_sigma, saturation, tint: [a.round() as u8, tr, tg, tb], rim, solid, highlight, fg, liquify };
+    let rim = match material {
+        Material::Black => [0, 255, 255, 255],
+        Material::Glass => glass_rim(dark),
+        Material::Blur => rim,
+    };
+    let mut l = Look { dark, blur_sigma, saturation, tint: [a.round() as u8, tone.0, tone.1, tone.2], rim, solid, fg };
     crate::theme::tune(&mut l, s.preset);
+    l
+}
+
+pub fn readable(mut l: Look) -> Look {
+    l.tint[0] = l.tint[0].max(if l.dark { 130 } else { 186 });
+    l.blur_sigma = l.blur_sigma.max(16.0);
     l
 }
 
@@ -969,19 +992,24 @@ pub fn bar_look(s: &Settings, system_dark: bool) -> Look {
         BarStyle::Light => t.theme = Theme::Light,
         BarStyle::Dark => t.theme = Theme::Dark,
     }
-    let mut l = look(&t, system_dark, Material::Glass);
-    l.tint[0] = 238;
-    l.blur_sigma = l.blur_sigma.min(14.0);
-    l.saturation = 1.0;
-    l.highlight = 0.25;
-    l.rim[0] = l.rim[0].min(60);
-    l.liquify = false;
+    let mut l = look(&t, system_dark, Material::Blur);
+    l.tint[0] = l.tint[0].max(200);
+    l.rim[0] = 0;
     l
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panels_with_text_stay_readable_over_any_window() {
+        let clear = Settings { transparency: 100, blur: 0, ..Settings::default() };
+        let light = readable(look(&Settings { theme: Theme::Light, ..clear.clone() }, false, Material::Glass));
+        let dark = readable(look(&Settings { theme: Theme::Dark, ..clear }, false, Material::Glass));
+        assert!(light.tint[0] >= 180 && dark.tint[0] >= 130, "{:?} {:?}", light.tint, dark.tint);
+        assert!(light.blur_sigma >= 16.0 && dark.blur_sigma >= 16.0);
+    }
 
     #[test]
     fn bar_styles_force_theme_and_are_denser_than_glass() {
@@ -991,7 +1019,8 @@ mod tests {
         s.menubar_style = BarStyle::Dark;
         let dark = bar_look(&s, false);
         assert!(!light.dark && dark.dark);
-        assert!(light.tint[0] >= 230 && dark.tint[0] >= 230);
+        assert!(light.tint[0] >= 200 && dark.tint[0] >= 200);
+        assert_eq!(light.rim[0], 0);
         assert_eq!(BarStyle::parse("terang"), Some(BarStyle::Light));
         let again = Settings::parse(&s.serialize());
         assert_eq!(again.menubar_style, BarStyle::Dark);
@@ -1008,13 +1037,13 @@ menubar_style=glass
         let light = look(&st, false, Material::Glass);
         st.theme = Theme::Dark;
         let dark = look(&st, false, Material::Glass);
-        assert!(light.tint[0] >= 40 && light.tint[0] <= 60, "kaca terang cukup terang: {}", light.tint[0]);
+        assert!(light.tint[0] >= 50 && light.tint[0] <= 90 && light.tint[1] >= 240, "kaca terang cukup terang: {:?}", light.tint);
         assert!(dark.tint[0] >= 60);
     }
 
     #[test]
     fn roundtrip() {
-        let s = Settings { takeover: false, dock: Behavior::Smart, notch: Behavior::Overlay, blur: 12, style: BlurStyle::Clear, transparency: 90, theme: Theme::Light, lang: Lang::En, dock_material: Material::Black, dock_round: 80, notch_material: Material::Glass, notch_round: 10, autostart: true, dock_size: 60, dock_gap: 10, dock_zoom: 200, dock_margin: 30, anim: false, refraction: false, dock_enabled: false, notch_enabled: false, notch_hover_open: false, win_shadow: false, menubar: true, clock_24h: false, menubar_glass: true, hot: [HotAction::Mission, HotAction::Launchpad, HotAction::Lock, HotAction::Stage], stage: true, switcher: false, ..Default::default() };
+        let s = Settings { takeover: false, dock: Behavior::Smart, notch: Behavior::Overlay, blur: 12, style: BlurStyle::Clear, transparency: 90, theme: Theme::Light, lang: Lang::En, dock_material: Material::Black, dock_round: 80, notch_material: Material::Glass, notch_round: 10, autostart: true, dock_size: 60, dock_gap: 10, dock_zoom: 200, dock_margin: 30, anim: false, dock_enabled: false, notch_enabled: false, notch_hover_open: false, win_shadow: false, menubar: true, clock_24h: false, menubar_glass: true, hot: [HotAction::Mission, HotAction::Launchpad, HotAction::Lock, HotAction::Stage], stage: true, switcher: false, ..Default::default() };
         assert_eq!(Settings::parse(&s.serialize()), s);
     }
 
@@ -1077,10 +1106,9 @@ dock_margin=900");
         let glass = look(&s, true, Material::Glass);
         let blur = look(&s, true, Material::Blur);
         assert!(blur.blur_sigma > glass.blur_sigma * 1.5, "blur {} vs glass {}", blur.blur_sigma, glass.blur_sigma);
-        assert!(glass.liquify && !blur.liquify, "Crystal = gaya Liquify");
-        assert!(glass.blur_sigma <= 7.0 && glass.rim[0] == 140, "Liquify: blur tipis, kilau atas 55%");
-        let no_refr = Settings { refraction: false, ..Settings::default() };
-        assert!(!look(&no_refr, true, Material::Glass).liquify, "refraksi dimatikan: kaca biasa");
+        assert!(blur.saturation > 1.0 && glass.saturation > 1.0, "vibrancy menaikkan saturasi");
+        assert_eq!(look(&s, false, Material::Blur).rim, hairline(false));
+        assert_eq!(glass.rim, glass_rim(true));
         assert!(blur.dark && !look(&s, false, Material::Blur).dark);
         assert!(blur.tint[0] >= 60 && blur.rim[0] > 0 && blur.rim[0] < 60, "rim Blur sangat tipis");
         assert_eq!(Material::parse("blur"), Some(Material::Blur));
@@ -1170,12 +1198,14 @@ menubar_material=true
     }
 
     #[test]
-    fn screen_choices_default_to_primary_and_round_trip() {
+    fn screen_choices_default_and_round_trip() {
         let d = Settings::default();
-        assert_eq!((d.deck_screen, d.rail_screen, d.notch_screen, d.widget_screen), (Screen::Primary, Screen::Primary, Screen::Primary, Screen::Primary));
+        assert_eq!((d.deck_screen, d.rail_screen, d.notch_screen, d.widget_screen), (Screen::Follow, Screen::Primary, Screen::Primary, Screen::Primary));
         let f = Settings::parse(&Settings::parse("deck_screen=2\nrail_screen=1\nnotch_screen=primary\nwidget_screen=3\n").serialize());
         assert_eq!((f.deck_screen, f.rail_screen, f.notch_screen, f.widget_screen), (Screen::Nth(2), Screen::Nth(1), Screen::Primary, Screen::Nth(3)));
-        assert_eq!(Settings::parse("deck_screen=9\n").deck_screen, Screen::Primary);
+        assert_eq!(Settings::parse("deck_screen=9\n").deck_screen, Screen::Follow);
+        assert_eq!(Settings::parse(&Settings::parse("deck_screen=primary\n").serialize()).deck_screen, Screen::Primary);
+        assert_eq!(Settings::parse(&Settings::parse("deck_screen=follow\n").serialize()).deck_screen, Screen::Follow);
     }
 
     #[test]

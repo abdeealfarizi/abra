@@ -12,6 +12,7 @@ use nacre_core::dock::reorder;
 use nacre_core::dock::ring::next_in_ring;
 use nacre_core::visibility::policy::{should_hide, Inputs, Mode};
 use nacre_platform::icons;
+use nacre_core::display::Area;
 use nacre_platform::wins::overlap::{self, Overlap};
 use nacre_platform::wins::{enumerate, focus, tracker};
 use nacre_platform::{launch, log, sys};
@@ -44,6 +45,8 @@ pub const WM_ICONS: u32 = WM_APP + 3;
 pub const WM_APPBAR_SYNC: u32 = WM_APP + 4;
 const STRIP_ENTER: u32 = WM_APP + 5;
 const STRIP_LEAVE: u32 = WM_APP + 6;
+const PULL_LEAVE: u32 = WM_APP + 160;
+const PULL_ENTER: u32 = WM_APP + 161;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_SETTINGCHANGE: u32 = 0x001A;
 const WM_POWERBROADCAST: u32 = 0x0218;
@@ -61,6 +64,11 @@ const TIMER_REGION: usize = 109;
 const TIMER_RECONF: usize = 110;
 const TIMER_TRASH: usize = 111;
 const TIMER_REVEAL: usize = 112;
+const TIMER_PULL: usize = 113;
+const TIMER_LENS: usize = 114;
+const WM_LENS: u32 = WM_APP + 170;
+const LENS_MS: u32 = 220;
+const PULL_MS: u32 = 350;
 const TRASH_POLL_MS: u32 = 4000;
 const WM_DISPLAYCHANGE: u32 = 0x007E;
 const WM_DPICHANGED: u32 = 0x02E0;
@@ -195,6 +203,12 @@ pub struct Dock {
     preview_hover: bool,
     tier: Tier,
     strip: Option<Strip>,
+    follow: Option<Area>,
+    pulls: Vec<(Strip, Area)>,
+    pull_at: Option<usize>,
+    lens_for: Option<crate::lens::Request>,
+    lens_stamp: String,
+    lens_on: bool,
     tooltip: Option<Tooltip>,
     preview: Option<Preview>,
     menu: Option<Menu>,
@@ -420,6 +434,12 @@ impl Dock {
                 preview_hover: false,
                 tier,
                 strip: if mode == Mode::Always { None } else { Strip::new(hwnd, STRIP_ENTER, STRIP_LEAVE).ok() },
+                follow: None,
+                pulls: Vec::new(),
+                pull_at: None,
+                lens_for: None,
+                lens_stamp: String::new(),
+                lens_on: false,
                 tooltip: None,
                 preview: None,
                 menu: None,
@@ -438,6 +458,7 @@ impl Dock {
             with_dock(hwnd, |d| {
                 d.animate_stage(0.0);
                 d.sync_strip();
+                d.sync_pulls();
                 if appbar {
                     d.reserve_strip();
                 }
@@ -494,11 +515,83 @@ impl Dock {
         );
     }
 
+    fn target_monitor(&self) -> nacre_core::display::Monitor {
+        let pick = crate::prefs::get().deck_screen;
+        if pick == nacre_core::display::Screen::Follow {
+            if let Some(m) = self.follow.and_then(|a| nacre_platform::monitors::list().into_iter().find(|m| m.area == a)) {
+                return m;
+            }
+        }
+        nacre_platform::monitors::target(pick)
+    }
+
+    fn sync_pulls(&mut self) {
+        let want: Vec<Area> = if crate::prefs::get().deck_screen == nacre_core::display::Screen::Follow && !self.off {
+            nacre_platform::monitors::list().into_iter().map(|m| m.area).filter(|a| *a != self.area).take(nacre_core::display::MAX_SCREENS as usize).collect()
+        } else {
+            Vec::new()
+        };
+        if self.pulls.iter().map(|p| p.1).eq(want.iter().copied()) {
+            return;
+        }
+        self.pull_at = None;
+        kill(self.hwnd, TIMER_PULL);
+        self.pulls = want
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, a)| {
+                let s = Strip::new(self.hwnd, PULL_ENTER + i as u32, PULL_LEAVE).ok()?;
+                s.place(a.x, a.bottom() - 2, a.size().0, 2);
+                s.set_visible(true);
+                Some((s, a))
+            })
+            .collect();
+        log::line("dock", &format!("ikut kursor: {} tepi layar lain", self.pulls.len()));
+    }
+
+    fn on_pull_enter(&mut self, i: usize) {
+        log::line("dock", &format!("ikut kursor: kursor di tepi layar {i}"));
+        if i < self.pulls.len() {
+            self.pull_at = Some(i);
+            timer(self.hwnd, TIMER_PULL, PULL_MS);
+        }
+    }
+
+    fn on_pull_leave(&mut self) {
+        self.pull_at = None;
+        kill(self.hwnd, TIMER_PULL);
+    }
+
+    fn on_pull(&mut self) {
+        kill(self.hwnd, TIMER_PULL);
+        let Some(area) = self.pull_at.take().and_then(|i| self.pulls.get(i)).map(|p| p.1) else {
+            return;
+        };
+        let mut pt = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut pt);
+        }
+        if !area.contains(pt.x, pt.y) || pt.y < area.bottom() - 3 {
+            log::line("dock", &format!("ikut kursor batal: kursor=({},{}) sudah lepas dari tepi", pt.x, pt.y));
+            return;
+        }
+        if overlap::evaluate(tracker::external_foreground(), std::process::id(), (0, 0, 0, 0), area).fullscreen {
+            log::line("dock", "ikut kursor batal: layar tujuan sedang layar penuh");
+            return;
+        }
+        log::line("dock", &format!("pindah ke layar di x={} karena kursor", area.x));
+        self.follow = Some(area);
+        self.on_reconfigure();
+        self.start_grace();
+        self.update_visibility();
+    }
+
     fn on_reconfigure(&mut self) {
-        let mon = nacre_platform::monitors::target(crate::prefs::get().deck_screen);
+        let mon = self.target_monitor();
         let screen = mon.area.size();
         let dpi = mon.scale() * crate::prefs::ui_scale();
         if mon.area == self.area && (dpi - self.dpi).abs() < 0.01 {
+            self.sync_pulls();
             return;
         }
         log::line("dock", &format!("reconfigurasi {}x{}@{} → {}x{}@{}", self.screen.0, self.screen.1, self.dpi, screen.0, screen.1, dpi));
@@ -518,6 +611,7 @@ impl Dock {
         if self.opts.appbar {
             self.reserve_strip();
         }
+        self.sync_pulls();
     }
 
     fn apply_metrics(&mut self) {
@@ -580,6 +674,63 @@ impl Dock {
 
     fn interacting(&self) -> bool {
         self.tracking || self.preview_hover || self.menu_open || self.dragging.is_some() || self.grace
+    }
+
+    fn lens_request(&self) -> Option<crate::lens::Request> {
+        let s = crate::prefs::get();
+        if s.dock_material != nacre_core::settings::Material::Glass || self.panel.tier() == Tier::Solid || self.off || !self.shown {
+            return None;
+        }
+        if self.interacting() || self.cursor.is_some() {
+            return None;
+        }
+        let (x, y, w, h) = self.last_card;
+        let card = Area::new(self.win_pos.0 + x.round() as i32, self.win_pos.1 + y.round() as i32, w.round() as i32, h.round() as i32);
+        if card.w < 2 || !overlap::is_clear((card.x, card.y, card.right(), card.bottom()), std::process::id()) {
+            return None;
+        }
+        let look = crate::prefs::look(crate::prefs::Role::Dock);
+        let radius = 22.0 * self.dpi * crate::prefs::round(crate::prefs::Role::Dock);
+        Some(crate::lens::Request { screen: self.area, card, radius, scale: self.dpi, sigma: look.blur_sigma, saturation: look.saturation })
+    }
+
+    fn queue_lens(&mut self) {
+        if self.lens_on && self.lens_request() != self.lens_for {
+            self.lens_on = false;
+            let _ = self.panel.show_lens(false, 90);
+        }
+        timer(self.hwnd, TIMER_LENS, LENS_MS);
+    }
+
+    fn on_lens_timer(&mut self) {
+        kill(self.hwnd, TIMER_LENS);
+        let Some(r) = self.lens_request() else { return };
+        let known = if self.lens_for == Some(r) { self.lens_stamp.clone() } else { String::new() };
+        crate::lens::request(r, known, self.hwnd.0 as isize, self.hwnd, WM_LENS);
+    }
+
+    fn on_lens(&mut self) {
+        if let Some(done) = crate::lens::take(self.hwnd.0 as isize) {
+            self.lens_stamp = done.stamp;
+            self.lens_for = Some(done.request);
+            let surface = done.image.and_then(|b| self.gfx.surface_from_bgra(b.w, b.h, &b.bgra).ok().map(|s| (s, b.w, b.h)));
+            let (x, y, ..) = self.last_card;
+            let ok = match &surface {
+                Some((s, w, h)) => self.panel.set_lens(s, x.round(), y.round(), *w as f32, *h as f32).is_ok(),
+                None => false,
+            };
+            log::line("lens", &format!("wallpaper dibiaskan={ok}"));
+            if !ok {
+                let _ = self.panel.clear_lens();
+                self.lens_on = false;
+                self.lens_for = None;
+                return;
+            }
+        }
+        if !self.lens_on && self.lens_for.is_some() && self.lens_request() == self.lens_for {
+            self.lens_on = true;
+            let _ = self.panel.show_lens(true, 180);
+        }
     }
 
     fn card_screen_rect(&self) -> (i32, i32, i32, i32) {
@@ -671,6 +822,7 @@ impl Dock {
             self.overlap = overlap::Overlap { overlapped: false, fullscreen: false };
         }
         self.update_visibility();
+        self.queue_lens();
     }
 
     fn rebuild(&mut self) {
@@ -851,6 +1003,7 @@ impl Dock {
         if moved(card.0, self.last_card.0) || moved(card.2, self.last_card.2) || moved(card.1, self.last_card.1) || moved(card.3, self.last_card.3) {
             let _ = self.panel.set_rect(card.0, card.1, card.2, card.3);
             self.last_card = card;
+            self.queue_lens();
         }
         for (i, (v, c)) in self.views.iter().zip(l.cells.iter()).enumerate() {
             if self.dragging == Some(i) {
@@ -967,7 +1120,7 @@ impl Dock {
         let _ = self.panel.set_radius(22.0 * self.dpi * crate::prefs::round(crate::prefs::Role::Dock));
         let pd = crate::prefs::apply(base, &dark);
         if let Some(t) = self.tooltip.as_mut() {
-            t.apply_look(pd);
+            t.apply_look(crate::prefs::apply(base, &crate::prefs::readable()));
         }
         if let Some(p) = self.preview.as_mut() {
             let _ = p.panel_mut().set_params(pd);
@@ -975,9 +1128,11 @@ impl Dock {
         if let Some(m) = self.menu.as_mut() {
             m.apply_look(pd);
         }
+        self.queue_lens();
     }
 
     fn refresh_tier(&mut self) {
+        self.queue_lens();
         let t = self.opts.glass.unwrap_or_else(|| auto_tier(&sys::conditions()));
         if t != self.tier {
             self.tier = t;
@@ -1135,6 +1290,7 @@ impl Dock {
 
     fn on_leave(&mut self) {
         self.tracking = false;
+        timer(self.hwnd, TIMER_LENS, 600);
         if self.dragging.is_some() {
             return;
         }
@@ -1734,6 +1890,8 @@ impl Dock {
                 }
             }
             TIMER_RECONF => self.on_reconfigure(),
+            TIMER_PULL => self.on_pull(),
+            TIMER_LENS => self.on_lens_timer(),
             TIMER_TRASH => {
                 let full = nacre_platform::recycle::is_full();
                 if full != self.trash_full {
@@ -1800,6 +1958,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     if TrackMouseEvent(&mut t).is_ok() {
                         d.tracking = true;
                         d.update_visibility();
+                        d.queue_lens();
                     }
                 }
                 d.on_move(x, y);
@@ -1876,6 +2035,18 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             with_dock(hwnd, |d| d.on_strip_enter());
             LRESULT(0)
         }
+        WM_LENS => {
+            with_dock(hwnd, |d| d.on_lens());
+            LRESULT(0)
+        }
+        PULL_LEAVE => {
+            with_dock(hwnd, |d| d.on_pull_leave());
+            LRESULT(0)
+        }
+        m if (PULL_ENTER..PULL_ENTER + nacre_core::display::MAX_SCREENS as u32).contains(&m) => {
+            with_dock(hwnd, |d| d.on_pull_enter((m - PULL_ENTER) as usize));
+            LRESULT(0)
+        }
         STRIP_LEAVE => {
             with_dock(hwnd, |d| d.on_strip_leave());
             LRESULT(0)
@@ -1905,6 +2076,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_SETTINGCHANGE | WM_POWERBROADCAST => {
             with_dock(hwnd, |d| d.refresh_tier());
+            crate::widgets::wallpaper_changed();
             DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_DESTROY => {

@@ -20,7 +20,6 @@ pub fn glass_params(radius: f32) -> GlassParams {
         g.tint.A = g.tint.A.max(96);
     }
     g.rim = Color { A: 0, R: 255, G: 255, B: 255 };
-    g.highlight = 0.0;
     g
 }
 
