@@ -694,8 +694,13 @@ impl Dock {
         );
         self.entries.clear();
         self.slots.clear();
-        self.entries.push(Entry::Start);
-        self.entries.push(Entry::Launchpad);
+        let p = crate::prefs::get();
+        if p.dock_start {
+            self.entries.push(Entry::Start);
+        }
+        if p.dock_launchpad {
+            self.entries.push(Entry::Launchpad);
+        }
         let pinned = self.items.iter().filter(|i| i.pinned).count();
         for i in 0..self.items.len() {
             if i == pinned && pinned > 0 {
@@ -703,7 +708,9 @@ impl Dock {
             }
             self.entries.push(Entry::App(i));
         }
-        self.entries.push(Entry::Sep);
+        if !self.entries.is_empty() {
+            self.entries.push(Entry::Sep);
+        }
         if crate::prefs::get().downloads_stack && nacre_platform::downloads::folder().is_some() {
             self.entries.push(Entry::Downloads);
         }
@@ -937,6 +944,12 @@ impl Dock {
             self.plates = s.dock_plates;
             self.surfaces.clear();
             self.requested.clear();
+            self.signature.clear();
+            self.refresh_windows();
+        }
+        let has = |want: fn(&Entry) -> bool| self.entries.iter().any(want);
+        if has(|e| matches!(e, Entry::Start)) != s.dock_start || has(|e| matches!(e, Entry::Launchpad)) != s.dock_launchpad {
+            log::line("dock", &format!("tombol Mulai={} Apps={}", s.dock_start, s.dock_launchpad));
             self.signature.clear();
             self.refresh_windows();
         }

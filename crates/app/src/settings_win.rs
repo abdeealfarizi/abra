@@ -136,6 +136,8 @@ enum Action {
     IconPack,
     DownloadsStack,
     RecentApps,
+    DockStart,
+    DockLaunchpad,
     AboveFull,
     ClipHistory,
     MacKeys,
@@ -941,6 +943,8 @@ impl Win {
                         RowDef::Toggle(prefs::tr("Ikon seragam (squircle)"), s.dock_plates, Action::DockPlates),
                         RowDef::Toggle(prefs::tr("Tumpukan Unduhan"), s.downloads_stack, Action::DownloadsStack),
                         RowDef::Toggle(prefs::tr("App terakhir dipakai"), s.recent_apps, Action::RecentApps),
+                        RowDef::Toggle(prefs::tr("Tombol Mulai"), s.dock_start, Action::DockStart),
+                        RowDef::Toggle(prefs::tr("Tombol Apps"), s.dock_launchpad, Action::DockLaunchpad),
                     ],
                 ),
                 (
@@ -1914,6 +1918,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::IconPack) => prefs::update(|s| s.icon_pack = !s.icon_pack),
                 Some(Action::DownloadsStack) => prefs::update(|s| s.downloads_stack = !s.downloads_stack),
                 Some(Action::RecentApps) => prefs::update(|s| s.recent_apps = !s.recent_apps),
+                Some(Action::DockStart) => prefs::update(|s| s.dock_start = !s.dock_start),
+                Some(Action::DockLaunchpad) => prefs::update(|s| s.dock_launchpad = !s.dock_launchpad),
                 Some(Action::HideIcons) => prefs::update(|s| s.hide_desktop_icons = !s.hide_desktop_icons),
                 Some(Action::BarStyle(m)) => prefs::update(|s| match m {
                     0 => {
