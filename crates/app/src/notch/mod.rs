@@ -2520,7 +2520,7 @@ impl Notch {
                 self.refresh();
             }
             T_WINCHG => {
-                let mut ov = overlap::evaluate(tracker::external_foreground(), std::process::id(), self.pill_screen_rect(), self.area);
+                let mut ov = overlap::evaluate_on(tracker::external_foreground(), std::process::id(), self.pill_screen_rect(), self.area);
                 if ov.fullscreen && crate::prefs::get().above_fullscreen {
                     ov = overlap::Overlap { overlapped: false, fullscreen: false };
                 }

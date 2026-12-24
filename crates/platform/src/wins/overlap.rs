@@ -3,8 +3,9 @@ use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-    IsZoomed, GWL_EXSTYLE, GWL_STYLE, WS_CAPTION, WS_EX_TOOLWINDOW,
+    GetClassNameW, GetTopWindow, GetWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, IsZoomed, GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, GW_OWNER, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 
 const EDGE_SLACK: i32 = 2;
@@ -62,6 +63,94 @@ fn frame_rect(h: HWND) -> Option<RECT> {
 }
 
 pub fn evaluate(fg: isize, own_pid: u32, dock: (i32, i32, i32, i32), area: nacre_core::display::Area) -> Overlap {
+    judge(fg, own_pid, dock, area, true)
+}
+
+/// Seperti `evaluate`, tetapi per monitor: bila jendela fokus tidak berada di `area`,
+/// yang dinilai adalah jendela teratas (z-order) di monitor itu, bukan jendela fokus.
+pub fn evaluate_on(fg: isize, own_pid: u32, dock: (i32, i32, i32, i32), area: nacre_core::display::Area) -> Overlap {
+    if fg != 0 && fg_on(fg, own_pid, area) {
+        return judge(fg, own_pid, dock, area, true);
+    }
+    match topmost_on(own_pid, area) {
+        Some(h) => judge(h, own_pid, dock, area, false),
+        None => Overlap::default(),
+    }
+}
+
+fn fg_on(fg: isize, own_pid: u32, area: nacre_core::display::Area) -> bool {
+    let h = HWND(fg as *mut _);
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid == own_pid || GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0 || is_shell_class(&class_of(h)) {
+            return false;
+        }
+    }
+    frame_rect(h).is_some_and(|r| area.contains((r.left + r.right) / 2, (r.top + r.bottom) / 2))
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Cand {
+    pub frame: (i32, i32, i32, i32),
+    pub topmost: bool,
+    pub owned: bool,
+    pub skip: bool,
+}
+
+/// Indeks kandidat pertama (urutan z-order, teratas dulu) yang berada di layar `screen`;
+/// `frame` relatif terhadap area monitor. Jendela TOPMOST atau milik jendela lain yang tidak
+/// menutupi layar (PiP, panggilan, dialog) dilewati.
+pub fn pick(cands: &[Cand], screen: (i32, i32)) -> Option<usize> {
+    cands.iter().position(|c| {
+        let (l, t, r, b) = c.frame;
+        let (cx, cy) = ((l + r) / 2, (t + b) / 2);
+        !c.skip && r > l && b > t && cx >= 0 && cy >= 0 && cx < screen.0 && cy < screen.1 && (!(c.topmost || c.owned) || covers(c.frame, screen))
+    })
+}
+
+fn topmost_on(own_pid: u32, area: nacre_core::display::Area) -> Option<isize> {
+    let mut hs = Vec::new();
+    let mut cands = Vec::new();
+    unsafe {
+        let mut h = GetTopWindow(None).ok();
+        let mut n = 0;
+        while let Some(w) = h {
+            n += 1;
+            if n > 4096 {
+                break;
+            }
+            let ex = GetWindowLongW(w, GWL_EXSTYLE) as u32;
+            let mut skip = !IsWindowVisible(w).as_bool()
+                || IsIconic(w).as_bool()
+                || ex & (WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0) != 0;
+            let owned = ex & WS_EX_APPWINDOW.0 == 0 && GetWindow(w, GW_OWNER).is_ok_and(|o| !o.0.is_null());
+            let mut frame = (0, 0, 0, 0);
+            if !skip {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(w, Some(&mut pid));
+                skip = pid == own_pid;
+            }
+            if !skip {
+                match frame_rect(w) {
+                    Some(r) => frame = (r.left - area.x, r.top - area.y, r.right - area.x, r.bottom - area.y),
+                    None => skip = true,
+                }
+            }
+            if !skip {
+                let mut cloaked = 0u32;
+                skip = (DwmGetWindowAttribute(w, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut c_void, 4).is_ok() && cloaked != 0)
+                    || is_shell_class(&class_of(w));
+            }
+            hs.push(w.0 as isize);
+            cands.push(Cand { frame, topmost: ex & WS_EX_TOPMOST.0 != 0, owned, skip });
+            h = GetWindow(w, GW_HWNDNEXT).ok().filter(|n| !n.0.is_null());
+        }
+    }
+    pick(&cands, area.size()).map(|i| hs[i])
+}
+
+fn judge(fg: isize, own_pid: u32, dock: (i32, i32, i32, i32), area: nacre_core::display::Area, d3d: bool) -> Overlap {
     let screen = area.size();
     let none = Overlap::default();
     let h = HWND(fg as *mut _);
@@ -95,7 +184,7 @@ pub fn evaluate(fg: isize, own_pid: u32, dock: (i32, i32, i32, i32), area: nacre
         let zoomed = IsZoomed(h).as_bool();
         let caption = GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
         let work = work_area(h).map(|w| (w.0 - area.x, w.1 - area.y, w.2 - area.x, w.3 - area.y)).unwrap_or((0, 0, screen.0, screen.1));
-        let fullscreen = is_fullscreen(frame, screen, work, zoomed, caption) || exclusive_fullscreen();
+        let fullscreen = is_fullscreen(frame, screen, work, zoomed, caption) || (d3d && exclusive_fullscreen());
         if fullscreen || zoomed {
             return Overlap { overlapped: true, fullscreen };
         }
@@ -141,5 +230,47 @@ mod tests {
     #[test]
     fn small_window_is_not_fullscreen() {
         assert!(!is_fullscreen((100, 100, 900, 700), SCREEN, FULL_WORK, false, true));
+    }
+
+    fn cand(frame: (i32, i32, i32, i32)) -> Cand {
+        Cand { frame, ..Default::default() }
+    }
+
+    #[test]
+    fn pick_skips_small_topmost_pip_above_fullscreen() {
+        let pip = Cand { topmost: true, ..cand((1500, 800, 1900, 1060)) };
+        assert_eq!(pick(&[pip, cand((0, 0, 1920, 1080))], SCREEN), Some(1));
+    }
+
+    #[test]
+    fn pick_keeps_fullscreen_topmost() {
+        let game = Cand { topmost: true, ..cand((0, 0, 1920, 1080)) };
+        assert_eq!(pick(&[game, cand((100, 100, 900, 700))], SCREEN), Some(0));
+    }
+
+    #[test]
+    fn pick_skips_small_owned_dialog_but_keeps_owned_fullscreen() {
+        let dialog = Cand { owned: true, ..cand((600, 300, 1300, 800)) };
+        let surface = Cand { owned: true, ..cand((0, 0, 1920, 1080)) };
+        assert_eq!(pick(&[dialog, surface, cand((100, 100, 900, 700))], SCREEN), Some(1));
+    }
+
+    #[test]
+    fn pick_takes_normal_window_above_fullscreen() {
+        assert_eq!(pick(&[cand((100, 100, 900, 700)), cand((0, 0, 1920, 1080))], SCREEN), Some(0));
+    }
+
+    #[test]
+    fn pick_ignores_windows_on_other_monitor() {
+        let other = cand((1920, 0, 3840, 1080));
+        let straddle = cand((1800, 0, 2900, 600));
+        assert_eq!(pick(&[other, straddle, cand((0, 0, 1920, 1080))], SCREEN), Some(2));
+        assert_eq!(pick(&[cand((-1920, 0, 0, 1080))], SCREEN), None);
+    }
+
+    #[test]
+    fn pick_skips_flagged_and_empty() {
+        let hidden = Cand { skip: true, ..cand((0, 0, 1920, 1080)) };
+        assert_eq!(pick(&[hidden, cand((50, 50, 50, 50))], SCREEN), None);
     }
 }

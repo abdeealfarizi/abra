@@ -176,7 +176,11 @@ unsafe extern "system" fn ll_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
 }
 
 fn loc_hook(ev: u32, hwnd: isize) {
-    if hwnd != 0 && (ev == tracker::EV_FOREGROUND || (ev == tracker::EV_LOCATION && hwnd == focus::foreground())) {
+    let others = matches!(
+        ev,
+        tracker::EV_MINIMIZE_START | tracker::EV_MINIMIZE_END | tracker::EV_DESTROY | tracker::EV_MOVESIZE_END | tracker::EV_SHOW | tracker::EV_UNCLOAKED
+    );
+    if hwnd != 0 && (ev == tracker::EV_FOREGROUND || others || (ev == tracker::EV_LOCATION && hwnd == focus::foreground())) {
         CTL.with(|c| {
             if let Some(ctl) = c.borrow().as_ref() {
                 unsafe {
@@ -188,7 +192,7 @@ fn loc_hook(ev: u32, hwnd: isize) {
 }
 
 fn is_fullscreen(hwnd: isize, area: nacre_core::display::Area) -> bool {
-    nacre_platform::wins::overlap::evaluate(hwnd, std::process::id(), (0, 0, 0, 0), area).fullscreen
+    nacre_platform::wins::overlap::evaluate_on(hwnd, std::process::id(), (0, 0, 0, 0), area).fullscreen
 }
 
 fn rail_monitor() -> nacre_core::display::Monitor {
@@ -560,7 +564,7 @@ impl Bar {
 
     fn check_fullscreen(&mut self) {
         let fg = tracker::external_foreground();
-        let full = fg != 0 && is_fullscreen(fg, self.area) && !prefs::get().above_fullscreen;
+        let full = is_fullscreen(fg, self.area) && !prefs::get().above_fullscreen;
         if full != self.fullscreen {
             self.fullscreen = full;
             if full {
@@ -594,7 +598,7 @@ impl Bar {
         let mut hide_smart = false;
         if smart && !self.fullscreen {
             let fg = tracker::external_foreground();
-            let ov = nacre_platform::wins::overlap::evaluate(fg, std::process::id(), (self.area.x, self.area.y, self.area.right(), self.area.y + self.h), self.area);
+            let ov = nacre_platform::wins::overlap::evaluate_on(fg, std::process::id(), (self.area.x, self.area.y, self.area.right(), self.area.y + self.h), self.area);
             let busy = self.open.is_some() || self.tracking || self.edge;
             hide_smart = ov.overlapped && !busy;
         }
