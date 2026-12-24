@@ -180,7 +180,7 @@ fn loc_hook(ev: u32, hwnd: isize) {
         CTL.with(|c| {
             if let Some(ctl) = c.borrow().as_ref() {
                 unsafe {
-                    SetTimer(Some(ctl.hwnd), T_FS, 200, None);
+                    SetTimer(Some(ctl.hwnd), T_FS, if tracker::zoom_changed_recently() { 16 } else { 200 }, None);
                 }
             }
         });

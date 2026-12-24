@@ -90,10 +90,12 @@ pub fn activate(target: isize, dock: isize) -> bool {
             let _ = ShowWindow(hwnd, SW_RESTORE);
         }
         if SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd {
+            super::tracker::note_foreground(target);
             return true;
         }
         let _ = BringWindowToTop(hwnd);
         if GetForegroundWindow() == hwnd || (SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd) {
+            super::tracker::note_foreground(target);
             return true;
         }
         let _ = FlashWindow(hwnd, true);

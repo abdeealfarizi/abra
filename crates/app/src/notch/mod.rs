@@ -235,7 +235,7 @@ pub fn tasks_changed() {
 fn on_windows_changed() {
     let h = NOTCH_HWND.load(Ordering::Relaxed);
     if h != 0 {
-        timer(HWND(h as *mut _), T_WINCHG, 150);
+        timer(HWND(h as *mut _), T_WINCHG, if tracker::zoom_changed_recently() { 16 } else { 150 });
     }
 }
 
