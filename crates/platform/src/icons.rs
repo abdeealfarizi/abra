@@ -78,7 +78,9 @@ pub fn override_for(path: &str) -> Option<String> {
 }
 
 pub fn is_themed(path: &str) -> bool {
-    override_for(path).is_some() || crate::iconpack::lookup(path).is_some()
+    override_for(path).is_some()
+        || crate::iconpack::lookup(path).is_some()
+        || crate::wins::identity::packaged_shell_path(path).is_some_and(|sp| crate::iconpack::lookup(&sp).is_some())
 }
 
 pub fn load(path: &str, px: i32) -> Option<Bitmap> {
@@ -89,6 +91,14 @@ pub fn load(path: &str, px: i32) -> Option<Bitmap> {
     }
     if let Some(img) = crate::iconpack::lookup(path) {
         if let Some(b) = crate::wic::decode_file_fit(&img, px as u32) {
+            return Some(b);
+        }
+    }
+    if let Some(sp) = crate::wins::identity::packaged_shell_path(path) {
+        if let Some(b) = crate::iconpack::lookup(&sp).and_then(|img| crate::wic::decode_file_fit(&img, px as u32)) {
+            return Some(b);
+        }
+        if let Some(b) = load_shell(&sp, px) {
             return Some(b);
         }
     }
