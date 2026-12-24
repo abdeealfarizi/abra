@@ -1150,6 +1150,9 @@ impl Bar {
         self.menu.hide();
         self.open = None;
         self.update_capsule();
+        if was {
+            log::line("menubar", "tutup menu");
+        }
         if was && prefs::get().rail == Behavior::Smart {
             let ctl = BAR_CTL.load(std::sync::atomic::Ordering::Relaxed);
             if ctl != 0 {
