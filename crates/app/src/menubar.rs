@@ -5,7 +5,7 @@ use crate::popup::Popup;
 use crate::{prefs, services};
 use nacre_core::menubar::{self as lay, Gap, Item as LItem, Placed};
 use nacre_platform::icons::Bitmap;
-use nacre_platform::text::{measure, render, render_face, Style, ICON_FACE};
+use nacre_platform::text::{measure, render, render_face, snap, Style, ICON_FACE};
 use nacre_platform::wins::{enumerate, focus, tracker};
 use nacre_platform::{keys, launch, log, radio, shell, sys, time};
 use nacre_ui::glass::Tier;
@@ -743,7 +743,9 @@ impl Bar {
             v.SetBrush(&b)?;
             v.SetSize(Vector2 { X: w, Y: h })?;
             let (dy, om) = if self.shadow { (1.0 * self.dpi, 0.38) } else { (0.0, 1.0) };
-            v.SetOffset(Vector3 { X: x, Y: y + dy, Z: 0.0 })?;
+            // Same rule as the menus: a fractional offset makes the compositor resample the
+            // bitmap bilinearly (blurry text). Every Rail sprite goes through here.
+            v.SetOffset(Vector3 { X: snap(x), Y: snap(y + dy), Z: 0.0 })?;
             v.SetOpacity(op * om)?;
             parent.Children()?.InsertAtTop(&v)
         };
