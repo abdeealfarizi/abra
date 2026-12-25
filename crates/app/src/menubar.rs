@@ -467,6 +467,8 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 b.refresh_flyout();
                 b.refresh_tray_tip();
             });
+            // The host stops by itself when Explorer does: bring it back.
+            railtray::sync();
             LRESULT(0)
         }
         WM_TIMER if wp.0 == T_EDGE => {
@@ -1046,7 +1048,7 @@ impl Bar {
                     }
                 }
                 n if railtray::is_tray(n) => {
-                    if !self.shadow {
+                    if !self.shadow || !prefs::get().rail_tray_color {
                         self.draw_tray(n, p.x, p.w)
                     }
                 }

@@ -125,6 +125,7 @@ enum Action {
     MenuBarOn,
     Clock24,
     RailTray,
+    RailTrayColor,
     TrayApp(u32),
     BarStyle(u8),
     HotCycle(usize),
@@ -1089,6 +1090,11 @@ impl Win {
                         rows
                     },
                 )];
+                if s.rail_tray {
+                    let rows = &mut groups[0].1;
+                    let at = rows.iter().position(|r| matches!(r, RowDef::Toggle(_, _, Action::RailTray))).map_or(rows.len(), |i| i + 1);
+                    rows.insert(at, RowDef::Toggle(prefs::tr("Warna asli ikon tray"), s.rail_tray_color, Action::RailTrayColor));
+                }
                 if s.menubar && s.rail_tray {
                     let apps = crate::menubar::tray_apps();
                     if !apps.is_empty() {
@@ -1970,6 +1976,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }),
                 Some(Action::Clock24) => prefs::update(|s| s.clock_24h = !s.clock_24h),
                 Some(Action::RailTray) => prefs::update(|s| s.rail_tray = !s.rail_tray),
+                Some(Action::RailTrayColor) => prefs::update(|s| s.rail_tray_color = !s.rail_tray_color),
                 Some(Action::TrayApp(k)) => crate::menubar::toggle_tray_app(k),
                 Some(Action::DockOn) => prefs::update(|s| s.dock_enabled = !s.dock_enabled),
                 Some(Action::NotchOn) => prefs::update(|s| s.notch_enabled = !s.notch_enabled),

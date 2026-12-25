@@ -278,6 +278,63 @@ impl<I> Model<I> {
     }
 }
 
+/// Redraws a premultiplied BGRA icon in one colour, like a macOS menu bar
+/// extra. Icons that are a drawing on a filled shape (a white glyph on a
+/// coloured disc) keep the shape and cut the drawing out of it; anything else
+/// becomes a plain silhouette.
+pub fn single_colour(bgra: &[u8], rgb: [u8; 3]) -> Vec<u8> {
+    let cut = cut_out(bgra);
+    let mut out = Vec::with_capacity(bgra.len());
+    for (i, p) in bgra.chunks_exact(4).enumerate() {
+        let keep = cut.as_ref().map_or(1.0, |c| 1.0 - c[i]);
+        let a = (p[3] as f32 * keep).round() as u32;
+        let ch = |v: u8| (v as u32 * a / 255) as u8;
+        out.extend_from_slice(&[ch(rgb[2]), ch(rgb[1]), ch(rgb[0]), a as u8]);
+    }
+    out
+}
+
+/// How much of each pixel belongs to the drawing on top of the icon's filled
+/// shape (0 to 1), or `None` when there is no such shape or no such drawing.
+fn cut_out(bgra: &[u8]) -> Option<Vec<f32>> {
+    // Colours closer than this to the shape's are shading, not a drawing.
+    const NEAR: f32 = 60.0;
+    let n = bgra.len() / 4;
+    let colours = |least: u8| -> Vec<Option<[f32; 3]>> {
+        bgra.chunks_exact(4).map(|p| (p[3] >= least).then(|| [0, 1, 2].map(|c| (p[c] as f32 * 255.0 / p[3] as f32).min(255.0)))).collect()
+    };
+    let px = colours(128);
+    let solid = px.iter().flatten().count();
+    // Line icons (Wi-Fi, volume) leave most of the square empty.
+    if solid == 0 || (solid as f32) < n as f32 * 0.5 {
+        return None;
+    }
+    let bin = |c: &[f32; 3]| c.map(|v| (v / 64.0) as usize).iter().fold(0, |k, v| k * 4 + v);
+    let mut bins = [(0u32, [0.0f32; 3]); 64];
+    for c in px.iter().flatten() {
+        let b = &mut bins[bin(c)];
+        b.0 += 1;
+        for k in 0..3 {
+            b.1[k] += c[k];
+        }
+    }
+    let (count, sum) = bins.into_iter().max_by_key(|b| b.0)?;
+    let base = sum.map(|v| v / count as f32);
+    let far = |c: &[f32; 3]| (0..3).map(|k| (c[k] - base[k]).abs()).fold(0.0, f32::max);
+    let top = px.iter().flatten().map(far).fold(0.0, f32::max);
+    if top < NEAR {
+        return None;
+    }
+    // The faint edge of the drawing goes too, or it would stay behind as specks.
+    let cut: Vec<f32> = colours(16)
+        .iter()
+        .map(|c| c.as_ref().map_or(0.0, |c| ((far(c) - NEAR * 0.5) / (top * 0.8 - NEAR * 0.5).max(1.0)).clamp(0.0, 1.0)))
+        .collect();
+    // Never erase most of the icon: a busy picture reads better as a silhouette.
+    let gone: f32 = cut.iter().sum();
+    (gone < solid as f32 * 0.6).then_some(cut)
+}
+
 /// Normalizes an exe path so the same app keeps one identity across updates:
 /// Store apps drop the version from their package folder and Squirrel apps
 /// (Discord and friends) drop their `app-<version>` folder.
@@ -689,6 +746,50 @@ mod tests {
         set_u32(&mut b, OFF_VERSION, VERSION_4);
         m.apply(&parse(&b).unwrap(), None);
         assert_eq!(m.entries[0].version, VERSION_4);
+    }
+
+    fn icon(n: usize, at: impl Fn(usize, usize) -> [u8; 4]) -> Vec<u8> {
+        (0..n * n).flat_map(|i| at(i % n, i / n)).collect()
+    }
+
+    #[test]
+    fn single_colour_keeps_the_alpha_of_line_icons() {
+        let src = icon(8, |x, _| if x < 2 { [0, 0, 200, 255] } else if x == 2 { [0, 60, 0, 100] } else { [0; 4] });
+        let out = single_colour(&src, [255, 255, 255]);
+        assert_eq!(&out[0..4], &[255, 255, 255, 255]);
+        assert_eq!(&out[8..12], &[100, 100, 100, 100]);
+        assert_eq!(&out[12..16], &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn single_colour_cuts_the_drawing_out_of_a_filled_icon() {
+        let glyph = |x: usize, y: usize| (3..5).contains(&x) && (2..6).contains(&y);
+        let src = icon(8, |x, y| if glyph(x, y) { [255, 255, 255, 255] } else { [60, 180, 30, 255] });
+        let out = single_colour(&src, [18, 18, 22]);
+        let at = |x: usize, y: usize| &out[(y * 8 + x) * 4..(y * 8 + x) * 4 + 4];
+        assert_eq!(at(0, 0), &[22, 18, 18, 255]);
+        assert_eq!(at(3, 3)[3], 0);
+    }
+
+    #[test]
+    fn single_colour_leaves_no_specks_around_the_drawing() {
+        // A badge that reaches past the shape: its half transparent edge goes with it.
+        let src = icon(8, |x, y| match (x, y) {
+            (0..=5, _) => [200, 90, 20, 255],
+            (6, 3..=5) => [0, 200, 250, 255],
+            (7, 3..=5) => [0, 50, 62, 63],
+            _ => [0; 4],
+        });
+        let out = single_colour(&src, [255, 255, 255]);
+        let alpha = |x: usize, y: usize| out[(y * 8 + x) * 4 + 3];
+        assert_eq!((alpha(0, 0), alpha(6, 4), alpha(7, 4)), (255, 0, 0));
+    }
+
+    #[test]
+    fn single_colour_flat_filled_icon_stays_whole() {
+        let out = single_colour(&icon(8, |_, y| [200, 100, 20 + y as u8, 255]), [255, 255, 255]);
+        assert!(out.iter().all(|v| *v == 255));
+        assert!(single_colour(&[], [255, 255, 255]).is_empty());
     }
 
     #[test]

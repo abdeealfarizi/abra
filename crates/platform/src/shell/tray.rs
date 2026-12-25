@@ -24,7 +24,7 @@ use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, DrawIconEx,
-    FindWindowExW, FindWindowW, GetCursorPos, GetMessageW, GetWindowRect, GetWindowThreadProcessId, IsWindow, KillTimer, PostMessageW,
+    FindWindowExW, FindWindowW, GetCursorPos, GetWindowRect, GetWindowThreadProcessId, IsWindow, KillTimer, PostMessageW,
     PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SendMessageTimeoutW, SendNotifyMessageW, SetTimer, SetWindowPos,
     TranslateMessage, DI_FLAGS, DI_MASK, DI_NORMAL, HICON, HWND_BROADCAST, HWND_TOPMOST, MSG, MSGFLT_ALLOW, SMTO_ABORTIFHUNG,
     SWP_NOACTIVATE, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
@@ -50,8 +50,10 @@ static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static ICON_PX: AtomicU32 = AtomicU32::new(16);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static LOGGED: Mutex<Option<HashMap<Key, u8>>> = Mutex::new(None);
-/// Exe path of each icon's owner, looked up once per icon.
-static EXES: Mutex<Option<HashMap<Key, String>>> = Mutex::new(None);
+/// Process and exe path of each icon's owner, looked up once per icon. An
+/// entry goes away with its icon: Windows reuses window handles, so a stale
+/// one would give another app's icon the wrong name.
+static EXES: Mutex<Option<HashMap<Key, (u32, String)>>> = Mutex::new(None);
 /// Icons whose first sighting was a MODIFY without a callback; each gets one
 /// failed answer so the app re-adds it with everything (see `copydata`).
 static FAILED: Mutex<Option<HashSet<Key>>> = Mutex::new(None);
@@ -163,7 +165,7 @@ pub fn icons() -> Vec<Icon> {
         .iter()
         .filter(|e| e.shown())
         .filter_map(|e| {
-            let exe = exes.get(&e.key).cloned().unwrap_or_default();
+            let exe = exes.get(&e.key).map(|(_, p)| p.clone()).unwrap_or_default();
             Some(Icon { key: e.key, id: model::identity(&exe, e.key, e.uid), exe, tip: e.tip.clone(), image: e.image.clone()?, stamp: e.stamp })
         })
         .collect()
@@ -340,12 +342,53 @@ unsafe fn run(tx: std::sync::mpsc::Sender<Option<isize>>) {
     crate::log::line("tray", &format!("mulai: palsu={:#x} explorer={:#x} FindWindow→palsu={found}", hwnd.0 as isize, REAL.load(Ordering::Relaxed)));
     let _ = tx.send(Some(hwnd.0 as isize));
     announce();
-    let mut msg = MSG::default();
-    while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-        let _ = TranslateMessage(&msg);
-        DispatchMessageW(&msg);
-    }
+    let gone = pump(hwnd);
     FAKE.store(0, Ordering::Relaxed);
+    if gone {
+        // A restarted Explorer that meets another `Shell_TrayWnd` comes up
+        // without its own taskbar, so ours had to go first. The Rail starts
+        // the host again once the new Explorer has settled.
+        crate::log::line("tray", "Explorer berhenti; jendela palsu dilepas");
+        drop(lock(&HOST).take());
+        if let Some(m) = lock(&MODEL).as_mut() {
+            m.clear();
+        }
+        forget_gone();
+        changed();
+    }
+}
+
+/// Runs the message loop until the window closes. If Explorer's process ends
+/// first, removes the window at once and returns true.
+unsafe fn pump(hwnd: HWND) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{OpenProcess, INFINITE, PROCESS_SYNCHRONIZE};
+    use windows::Win32::UI::WindowsAndMessaging::{MsgWaitForMultipleObjectsEx, PeekMessageW, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_QUIT};
+    let mut explorer = explorer_tray().and_then(|h| OpenProcess(PROCESS_SYNCHRONIZE, false, pid_of(h)).ok());
+    let mut gone = false;
+    let mut msg = MSG::default();
+    'run: loop {
+        let handles: &[_] = explorer.as_slice();
+        let woke = MsgWaitForMultipleObjectsEx(Some(handles), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if woke == WAIT_OBJECT_0 && !handles.is_empty() {
+            gone = true;
+            if let Some(h) = explorer.take() {
+                let _ = CloseHandle(h);
+            }
+            let _ = DestroyWindow(hwnd);
+        }
+        while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+            if msg.message == WM_QUIT {
+                break 'run;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    if let Some(h) = explorer {
+        let _ = CloseHandle(h);
+    }
+    gone
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -403,6 +446,7 @@ unsafe fn on_taskbar_created(hwnd: HWND) {
     if let Some(m) = lock(&MODEL).as_mut() {
         m.clear();
     }
+    forget_gone();
     changed();
     raise(hwnd);
     SetTimer(Some(hwnd), T_REBROADCAST, 1500, None);
@@ -435,7 +479,17 @@ unsafe fn check(hwnd: HWND) {
     keep_top(hwnd, "periksa");
     let pruned = lock(&MODEL).as_mut().map(|m| m.prune(|h| IsWindow(Some(wide(h))).as_bool())).unwrap_or(false);
     if pruned {
+        forget_gone();
         changed();
+    }
+}
+
+/// Drops the cached owner of every icon that is no longer in the model.
+fn forget_gone() {
+    // Copied out first: `EXES` and `MODEL` are never held together.
+    let live: HashSet<Key> = lock(&MODEL).as_ref().map(|m| m.entries.iter().map(|e| e.key).collect()).unwrap_or_default();
+    if let Some(exes) = lock(&EXES).as_mut() {
+        exes.retain(|k, _| live.contains(k));
     }
 }
 
@@ -501,12 +555,15 @@ unsafe fn record(n: &model::Notify, result: Option<isize>, failed: bool) {
     let exe = {
         let mut exes = lock(&EXES);
         let map = exes.get_or_insert_with(HashMap::new);
-        if !map.contains_key(&key) && pid != 0 {
+        // The process is compared too: a handle can be reused before the next
+        // check notices that its first owner is gone.
+        if pid != 0 && map.get(&key).is_none_or(|(owner, _)| *owner != pid) {
+            map.remove(&key);
             if let Some(p) = exe_path(pid) {
-                map.insert(key, p);
+                map.insert(key, (pid, p));
             }
         }
-        map.get(&key).cloned().unwrap_or_default()
+        map.get(&key).map(|(_, p)| p.clone()).unwrap_or_default()
     };
     let px = ICON_PX.load(Ordering::Relaxed) as i32;
     let mut image = None;
@@ -522,6 +579,11 @@ unsafe fn record(n: &model::Notify, result: Option<isize>, failed: bool) {
         let missing = m.get(key).is_some_and(|e| e.image.is_none() && n.message != model::NIM_DELETE);
         (did, missing)
     };
+    if n.message == model::NIM_DELETE {
+        if let Some(exes) = lock(&EXES).as_mut() {
+            exes.remove(&key);
+        }
+    }
     // One unreadable icon handle must not hide the app for good: fall back to
     // the exe's own icon.
     let mut fallback = false;

@@ -27,6 +27,10 @@ pub(super) const T_TRAYWAIT: usize = 21;
 /// Explorer runs the startup programs within its first seconds; starting the
 /// host before that is over makes it skip them (seen after sign-out/sign-in).
 const EXPLORER_SETTLE_MS: u64 = 60_000;
+/// The same wait when Explorer restarts later in the session: the startup
+/// programs already ran, it only needs its own taskbar up first.
+const RESTART_SETTLE_MS: u64 = 10_000;
+static RAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const TIP_DELAY_MS: u32 = 400;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -162,9 +166,10 @@ pub(super) fn sync() {
     let want = p.menubar && p.rail_tray;
     if want && !host::is_running() {
         let ctl = BAR_CTL.load(std::sync::atomic::Ordering::Relaxed);
+        let settle = if RAN.load(std::sync::atomic::Ordering::Relaxed) { RESTART_SETTLE_MS } else { EXPLORER_SETTLE_MS };
         let wait = match host::explorer_age_ms() {
             None => Some(5_000),
-            Some(age) if age < EXPLORER_SETTLE_MS => Some(EXPLORER_SETTLE_MS - age),
+            Some(age) if age < settle => Some(settle - age),
             Some(_) => None,
         };
         if let Some(ms) = wait {
@@ -179,6 +184,9 @@ pub(super) fn sync() {
         let ok = host::start(move || unsafe {
             let _ = PostMessageW(Some(HWND(ctl as *mut _)), WM_TRAYCHG, WPARAM(0), LPARAM(0));
         });
+        if ok {
+            RAN.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         log::line("menubar", &format!("tray {}", if ok { "aktif" } else { "gagal" }));
     } else if !want && host::is_running() {
         host::stop();
@@ -290,13 +298,20 @@ impl Bar {
         }
     }
 
-    fn tray_surface(&mut self, idx: usize) -> Option<(CompositionDrawingSurface, i32, i32)> {
+    /// The icon's bitmap: one colour (`rgb`) like the other Rail items, or the
+    /// app's own colours when the user asked for them.
+    fn tray_surface(&mut self, idx: usize, rgb: [u8; 3]) -> Option<(CompositionDrawingSurface, i32, i32)> {
         let icon = self.tray.icons.get(idx)?;
-        let key = format!("tray|{:?}|{}", icon.key, icon.stamp);
+        let mono = (!prefs::get().rail_tray_color).then_some(rgb);
+        let key = format!("tray|{:?}|{}|{mono:?}", icon.key, icon.stamp);
         if let Some(v) = self.cache.get(&key).cloned() {
             return Some(v);
         }
-        let s = self.gfx.surface_from_bgra(icon.image.w, icon.image.h, &icon.image.bgra).ok()?;
+        let s = match mono {
+            Some(rgb) => self.gfx.surface_from_bgra(icon.image.w, icon.image.h, &model::single_colour(&icon.image.bgra, rgb)),
+            None => self.gfx.surface_from_bgra(icon.image.w, icon.image.h, &icon.image.bgra),
+        }
+        .ok()?;
         let v = (s, icon.image.w as i32, icon.image.h as i32);
         self.cache.insert(key, v.clone());
         Some(v)
@@ -313,7 +328,7 @@ impl Bar {
             return;
         }
         let idx = (id - TRAY0) as usize;
-        let Some((surf, iw, ih)) = self.tray_surface(idx) else { return };
+        let Some((surf, iw, ih)) = self.tray_surface(idx, self.fg()) else { return };
         let op = if self.dragged() == Some(idx) { 0.35 } else { 1.0 };
         let layer = self.layer.clone();
         let (ix, iy) = ((x + (w - iw as f32) / 2.0).round(), ((self.h as f32 - ih as f32) / 2.0).round());
@@ -393,7 +408,8 @@ impl Bar {
         let dragged = self.dragged();
         let mut draws = Vec::new();
         for &(i, cx, cy) in &cells {
-            if let Some(s) = self.tray_surface(i) {
+            // The flyout is always dark glass, whatever colour the Rail text has.
+            if let Some(s) = self.tray_surface(i, [255, 255, 255]) {
                 draws.push((s, cx, cy, if dragged == Some(i) { 0.35 } else { 1.0 }));
             }
         }
