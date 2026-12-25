@@ -195,20 +195,24 @@ pub struct Worker {
 }
 
 pub fn spawn_worker(px: i32, notify: impl Fn() + Send + 'static) -> Worker {
-    spawn_worker_with(px, false, notify)
+    spawn_worker_with(move |path| load(path, px), notify)
 }
 
 pub fn spawn_thumb_worker(px: i32, notify: impl Fn() + Send + 'static) -> Worker {
-    spawn_worker_with(px, true, notify)
+    spawn_worker_with(move |path| thumbnail(path, px).or_else(|| load(path, px)), notify)
 }
 
-fn spawn_worker_with(px: i32, thumbs: bool, notify: impl Fn() + Send + 'static) -> Worker {
+pub fn spawn_dressed_worker(px: i32, dress: impl Fn(&str, Bitmap) -> Bitmap + Send + 'static, notify: impl Fn() + Send + 'static) -> Worker {
+    spawn_worker_with(move |path| load(path, px).map(|b| dress(path, b)), notify)
+}
+
+fn spawn_worker_with(draw: impl Fn(&str) -> Option<Bitmap> + Send + 'static, notify: impl Fn() + Send + 'static) -> Worker {
     let (req_tx, req_rx) = channel::<String>();
     let (res_tx, res_rx) = channel();
     std::thread::spawn(move || {
         let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
         while let Ok(path) = req_rx.recv() {
-            let bmp = if thumbs { thumbnail(&path, px).or_else(|| load(&path, px)) } else { load(&path, px) };
+            let bmp = draw(&path);
             if res_tx.send((path, bmp)).is_err() {
                 break;
             }

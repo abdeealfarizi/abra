@@ -1,3 +1,4 @@
+pub mod banner;
 pub mod enumerate;
 pub mod focus;
 pub mod guest;

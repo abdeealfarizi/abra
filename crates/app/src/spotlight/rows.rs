@@ -247,6 +247,21 @@ impl Spot {
         rows
     }
 
+    fn recent_rows(&self) -> Vec<Row> {
+        let recents = self.recents.lock().map(|r| r.clone()).unwrap_or_default();
+        let t = self.file_type();
+        recents.iter().filter(|h| of_type(&h.path, t)).map(file_row).collect()
+    }
+
+    fn filter_rows(&self) -> Vec<Row> {
+        match self.token {
+            Some(Token::Filter(Filter::Apps)) => self.sorted_apps(None).into_iter().filter_map(|i| self.app_row(i)).collect(),
+            Some(Token::Filter(Filter::Actions)) => self.action_rows(""),
+            Some(Token::Filter(Filter::Files) | Token::Type(_)) => self.recent_rows(),
+            _ => Vec::new(),
+        }
+    }
+
     fn app_rows(&mut self, q: &str) -> Vec<Row> {
         let cat = if let Some(Token::Cat(c)) = self.token { Some(c) } else { None };
         let found = if q.is_empty() {
@@ -328,14 +343,10 @@ impl Spot {
         (self.lead, self.pinned, self.sel, self.scroll) = (0, 0, 0, 0.0);
         let q = self.query();
         self.rows = match self.mode {
-            Mode::Search if q.is_empty() => Vec::new(),
+            Mode::Search if q.is_empty() => self.filter_rows(),
             Mode::Search => self.search_rows(&q),
             Mode::Apps => self.app_rows(&q),
-            Mode::Files if q.is_empty() => {
-                let recents = self.recents.lock().map(|r| r.clone()).unwrap_or_default();
-                let t = self.file_type();
-                recents.iter().filter(|h| of_type(&h.path, t)).map(file_row).collect()
-            }
+            Mode::Files if q.is_empty() => self.recent_rows(),
             Mode::Files => {
                 let t = self.file_type();
                 self.files.iter().filter(|h| of_type(&h.path, t)).map(file_row).collect()

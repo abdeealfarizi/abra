@@ -65,12 +65,17 @@ pub fn at(x: i32, y: i32) -> Monitor {
     display::at_point(&l, x, y).unwrap_or(l[0])
 }
 
-pub fn under_cursor() -> Monitor {
+pub fn cursor() -> (i32, i32) {
     let mut p = POINT::default();
     unsafe {
         let _ = GetCursorPos(&mut p);
     }
-    at(p.x, p.y)
+    (p.x, p.y)
+}
+
+pub fn under_cursor() -> Monitor {
+    let (x, y) = cursor();
+    at(x, y)
 }
 
 #[cfg(test)]

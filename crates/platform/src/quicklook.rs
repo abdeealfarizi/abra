@@ -26,6 +26,7 @@ pub struct Preview {
     pub kind: String,
     pub bytes: Option<u64>,
     pub items: Option<usize>,
+    pub app: Option<String>,
     pub body: Body,
 }
 
@@ -115,6 +116,7 @@ pub fn load(path: &str, room: i32) -> Preview {
         name,
         kind: kind_of(path),
         bytes: meta.as_ref().filter(|m| m.is_file()).map(|m| m.len()),
+        app: p.extension().filter(|_| !folder).and_then(|e| crate::assoc::app_name(&e.to_string_lossy())),
         items: folder.then(|| std::fs::read_dir(p).map(|d| d.count()).unwrap_or(0)),
         body,
     }

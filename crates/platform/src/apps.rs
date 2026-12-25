@@ -44,6 +44,9 @@ pub fn load() -> Vec<App> {
             }
         }
     }
+    if let Ok(keep) = std::env::var("NACRE_TEST_APPS") {
+        out.retain(|a| keep.split(';').any(|k| a.path.contains(k)));
+    }
     out.sort_by_key(|a| a.name.to_lowercase());
     out.dedup_by(|a, b| a.path == b.path);
     out

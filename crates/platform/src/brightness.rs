@@ -279,9 +279,9 @@ fn read(con: &WMIConnection) -> Option<u8> {
     con.query::<Current>().ok()?.first().map(|c| c.current_brightness.min(100))
 }
 
-pub fn spawn(notify: impl Fn() + Send + Sync + 'static) -> Brightness {
+pub fn spawn(notify: impl Fn(bool) + Send + Sync + 'static) -> Brightness {
     let (tx, rx) = channel::<Cmd>();
-    let notify: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(notify);
+    let notify: std::sync::Arc<dyn Fn(bool) + Send + Sync> = std::sync::Arc::new(notify);
     std::thread::spawn(move || {
         let forced = std::env::var("NACRE_BRIGHTNESS").is_ok_and(|v| v == "software");
         let hardware = if forced { None } else { start_wmi(notify.clone()) };
@@ -307,7 +307,7 @@ pub fn spawn(notify: impl Fn() + Send + Sync + 'static) -> Brightness {
                         LEVEL.store(100, Ordering::Relaxed);
                     }
                 }
-                notify();
+                notify(false);
                 while let Ok(mut cmd) = rx.recv() {
                     while let Ok(next) = rx.try_recv() {
                         if matches!(next, Cmd::Set(_)) || matches!(cmd, Cmd::Refresh) {
@@ -339,14 +339,14 @@ pub fn spawn(notify: impl Fn() + Send + Sync + 'static) -> Brightness {
                             } else {
                                 crate::log::line("brightness", "kecerahan ditolak oleh monitor atau driver");
                             }
-                            notify();
+                            notify(true);
                         }
                         Cmd::Refresh => {
                             if !forced && !SOFT.load(Ordering::Relaxed) {
                                 displays::close(&mut outs);
                                 outs = displays::outputs();
                             }
-                            notify();
+                            notify(false);
                         }
                     }
                 }
@@ -357,7 +357,7 @@ pub fn spawn(notify: impl Fn() + Send + Sync + 'static) -> Brightness {
     Brightness { commands: tx }
 }
 
-fn start_wmi(notify: std::sync::Arc<dyn Fn() + Send + Sync>) -> Option<Sender<Cmd>> {
+fn start_wmi(notify: std::sync::Arc<dyn Fn(bool) + Send + Sync>) -> Option<Sender<Cmd>> {
     let (wtx, wrx) = channel::<Cmd>();
     let (rtx, rrx) = channel::<bool>();
     let n1 = notify.clone();
@@ -374,7 +374,7 @@ fn start_wmi(notify: std::sync::Arc<dyn Fn() + Send + Sync>) -> Option<Sender<Cm
             Some(v) => {
                 store(v as i32);
                 let _ = rtx.send(true);
-                n1();
+                n1(false);
             }
             None => {
                 crate::log::line("brightness", "panel tidak mendukung kecerahan WMI");
@@ -390,7 +390,7 @@ fn start_wmi(notify: std::sync::Arc<dyn Fn() + Send + Sync>) -> Option<Sender<Cm
                     if let Some(path) = path {
                         if set(&con, &path, p) {
                             store(p as i32);
-                            n1();
+                            n1(true);
                         } else {
                             crate::log::line("brightness", "set gagal (semua varian)");
                         }
@@ -399,7 +399,7 @@ fn start_wmi(notify: std::sync::Arc<dyn Fn() + Send + Sync>) -> Option<Sender<Cm
                 Cmd::Refresh => {
                     if let Some(v) = read(&con) {
                         store(v as i32);
-                        n1();
+                        n1(false);
                     }
                 }
             }
@@ -415,8 +415,10 @@ fn start_wmi(notify: std::sync::Arc<dyn Fn() + Send + Sync>) -> Option<Sender<Cm
         let Ok(events) = con.raw_notification::<Event>("SELECT * FROM WmiMonitorBrightnessEvent") else { return };
         for ev in events {
             let Ok(ev) = ev else { break };
-            store(ev.brightness.min(100) as i32);
-            n2();
+            let level = ev.brightness.min(100);
+            let moved = nacre_core::hud::moved(latest(), level);
+            store(level as i32);
+            n2(moved);
         }
     });
     Some(wtx)

@@ -216,6 +216,11 @@ pub fn dismiss_pill(key: &str) {
     send_pill_msg(PillMsg::Dismiss(key.to_string()));
 }
 
+pub fn brow(screen: nacre_core::display::Area) -> f32 {
+    let h = HWND(NOTCH_HWND.load(Ordering::Relaxed) as *mut _);
+    with(h, |n| if n.off || !n.shown || n.area != screen { 0.0 } else { (n.pill_screen_rect().3 - screen.y) as f32 / n.dpi }).unwrap_or(0.0)
+}
+
 pub fn begin_task_entry() -> bool {
     let h = NOTCH_HWND.load(Ordering::Relaxed);
     if h == 0 || !crate::prefs::get().notch_enabled {
@@ -2711,6 +2716,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             LRESULT(0)
         }
+        WM_NCHITTEST if crate::mission::is_open() => LRESULT(HTTRANSPARENT as isize),
         WM_MOUSEMOVE => {
             let (x, y) = xy(lp);
             with(hwnd, |d| {

@@ -55,9 +55,8 @@ struct Lights {
     bar: Option<Bar>,
     bg_for: isize,
     bg: [u8; 3],
-    hover: bool,
     down: Option<Button>,
-    drawn: Option<(Bar, bool, Option<Button>)>,
+    drawn: Option<(Bar, Option<Button>)>,
     shown: bool,
     skipped: isize,
     menu: Option<Menu>,
@@ -119,7 +118,6 @@ pub fn init(host: &Host) -> windows_core::Result<()> {
                 bar: None,
                 bg_for: 0,
                 bg: [255, 255, 255],
-                hover: false,
                 down: None,
                 drawn: None,
                 shown: false,
@@ -219,7 +217,6 @@ impl Lights {
             }
             self.shown = false;
         }
-        self.hover = false;
         self.down = None;
     }
 
@@ -233,7 +230,6 @@ impl Lights {
             return;
         }
         if h != self.target {
-            self.hover = false;
             self.down = None;
             self.bg_for = 0;
         }
@@ -287,12 +283,11 @@ impl Lights {
 
     fn draw(&mut self) {
         let Some(bar) = self.bar.clone() else { return };
-        let glyphs = self.hover || self.down.is_some();
-        let key = (bar.clone(), glyphs, self.down);
+        let key = (bar.clone(), self.down);
         if self.drawn.as_ref() == Some(&key) {
             return;
         }
-        let (bw, bh, buttons) = lights::render(bar.scale, glyphs, self.down);
+        let (bw, bh, buttons) = lights::render(bar.scale, self.down);
         let style = Style { px: (TITLE_PX * bar.scale).round() as i32, weight: 600 };
         let pad = (8.0 * bar.scale) as i32;
         let left_limit = bar.buttons.0 + bw as i32 + pad;
@@ -339,22 +334,10 @@ impl Lights {
         lights::hit(x - bar.buttons.0 as f32, y - bar.buttons.1 as f32, bar.scale)
     }
 
-    fn over_cluster(&self, lp: LPARAM) -> bool {
-        let Some(bar) = self.bar.as_ref() else { return false };
-        let (w, h) = lights::size(bar.scale);
-        let (x, y) = Self::local(lp);
-        x >= bar.buttons.0 as f32 && x < (bar.buttons.0 + w as i32) as f32 && y >= bar.buttons.1 as f32 && y < (bar.buttons.1 + h as i32) as f32
-    }
-
     fn on_move(&mut self, lp: LPARAM) {
         unsafe {
             let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: self.hwnd, dwHoverTime: 0 };
             let _ = TrackMouseEvent(&mut t);
-        }
-        let over = self.over_cluster(lp);
-        if over != self.hover {
-            self.hover = over;
-            self.draw();
         }
         let on_zoom = self.button_at(lp) == Some(Button::Zoom) && self.down.is_none();
         if on_zoom != self.tile_armed {
@@ -404,10 +387,6 @@ impl Lights {
             unsafe {
                 let _ = KillTimer(Some(self.hwnd), T_TILE);
             }
-        }
-        if self.hover {
-            self.hover = false;
-            self.draw();
         }
     }
 

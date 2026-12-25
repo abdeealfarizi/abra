@@ -1,7 +1,8 @@
 use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_SZ};
-
-const KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VirtualDesktops");
 
 fn binary(subkey: &str, value: PCWSTR) -> Option<Vec<u8>> {
     unsafe {
@@ -38,10 +39,31 @@ fn name_of(guid: &str) -> Option<String> {
     }
 }
 
+pub struct Seats {
+    manager: IVirtualDesktopManager,
+    ids: Vec<u8>,
+}
+
+impl Seats {
+    pub fn open() -> Option<Seats> {
+        let manager = unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER).ok()? };
+        Some(Seats { manager, ids: binary("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VirtualDesktops", w!("VirtualDesktopIDs"))? })
+    }
+
+    pub fn of(&self, hwnd: isize) -> Option<usize> {
+        let g = unsafe { self.manager.GetWindowDesktopId(HWND(hwnd as *mut _)).ok()? };
+        let mut key = [0u8; 16];
+        key[..4].copy_from_slice(&g.data1.to_le_bytes());
+        key[4..6].copy_from_slice(&g.data2.to_le_bytes());
+        key[6..8].copy_from_slice(&g.data3.to_le_bytes());
+        key[8..].copy_from_slice(&g.data4);
+        self.ids.as_chunks::<16>().0.iter().position(|c| *c == key)
+    }
+}
+
 pub fn list() -> (Vec<String>, usize) {
     let ids = binary("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VirtualDesktops", w!("VirtualDesktopIDs")).unwrap_or_default();
     let cur = binary("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VirtualDesktops", w!("CurrentVirtualDesktop"));
-    let _ = KEY;
     let mut names = Vec::new();
     let mut idx = 0;
     for (i, c) in ids.chunks_exact(16).enumerate() {

@@ -76,7 +76,7 @@ pub struct Audio {
 
 #[implement(IAudioEndpointVolumeCallback)]
 struct VolCb {
-    notify: Box<dyn Fn() + Send + Sync>,
+    notify: Box<dyn Fn(bool) + Send + Sync>,
 }
 
 impl IAudioEndpointVolumeCallback_Impl for VolCb_Impl {
@@ -85,7 +85,7 @@ impl IAudioEndpointVolumeCallback_Impl for VolCb_Impl {
             let d = unsafe { &*pnotify };
             LEVEL.store(d.fMasterVolume.to_bits(), Ordering::Relaxed);
             MUTED.store(d.bMuted.as_bool(), Ordering::Relaxed);
-            (self.notify)();
+            (self.notify)(true);
         }
         Ok(())
     }
@@ -130,7 +130,7 @@ impl Drop for Attached {
     }
 }
 
-fn attach(enumerator: &IMMDeviceEnumerator, notify: &std::sync::Arc<dyn Fn() + Send + Sync>) -> Option<Attached> {
+fn attach(enumerator: &IMMDeviceEnumerator, notify: &std::sync::Arc<dyn Fn(bool) + Send + Sync>) -> Option<Attached> {
     unsafe {
         let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
         if let (Some(n), Ok(mut g)) = (read_name(&device), NAME.lock()) {
@@ -138,7 +138,7 @@ fn attach(enumerator: &IMMDeviceEnumerator, notify: &std::sync::Arc<dyn Fn() + S
         }
         let ep: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
         let n = notify.clone();
-        let cb: IAudioEndpointVolumeCallback = VolCb { notify: Box::new(move || n()) }.into();
+        let cb: IAudioEndpointVolumeCallback = VolCb { notify: Box::new(move |moved| n(moved)) }.into();
         ep.RegisterControlChangeNotify(&cb).ok()?;
         if let Ok(v) = ep.GetMasterVolumeLevelScalar() {
             LEVEL.store(v.to_bits(), Ordering::Relaxed);
@@ -150,10 +150,10 @@ fn attach(enumerator: &IMMDeviceEnumerator, notify: &std::sync::Arc<dyn Fn() + S
     }
 }
 
-pub fn spawn(notify: impl Fn() + Send + Sync + 'static) -> Audio {
+pub fn spawn(notify: impl Fn(bool) + Send + Sync + 'static) -> Audio {
     let (tx, rx) = channel::<Cmd>();
     let tx_dev = tx.clone();
-    let notify: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(notify);
+    let notify: std::sync::Arc<dyn Fn(bool) + Send + Sync> = std::sync::Arc::new(notify);
     std::thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let Ok(enumerator) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else {
@@ -164,14 +164,14 @@ pub fn spawn(notify: impl Fn() + Send + Sync + 'static) -> Audio {
         let _ = enumerator.RegisterEndpointNotificationCallback(&dev_cb);
         let mut at = attach(&enumerator, &notify);
         AVAILABLE.store(at.is_some(), Ordering::Relaxed);
-        notify();
+        notify(false);
         while let Ok(cmd) = rx.recv() {
             match cmd {
                 Cmd::Refresh => {
                     drop(at.take());
                     at = attach(&enumerator, &notify);
                     AVAILABLE.store(at.is_some(), Ordering::Relaxed);
-                    notify();
+                    notify(false);
                 }
                 Cmd::SetLevel(v) => {
                     if let Some(a) = &at {

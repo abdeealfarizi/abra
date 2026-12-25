@@ -2,7 +2,7 @@ use super::{circle, line, poly, ring, rrect, Sym, P};
 
 const W: f32 = 0.075;
 
-pub const ALL: [Sym; 20] = [
+pub const ALL: [Sym; 24] = [
     Sym::ChevronLeft,
     Sym::ListLines,
     Sym::ColumnsLine,
@@ -23,6 +23,10 @@ pub const ALL: [Sym; 20] = [
     Sym::ChevronUp,
     Sym::Pencil,
     Sym::Eject,
+    Sym::Nib,
+    Sym::QuarterTurn,
+    Sym::Bell,
+    Sym::Cross,
 ];
 
 fn stroke(d: f32) -> bool {
@@ -86,6 +90,21 @@ pub fn shape(sym: Sym, p: P) -> bool {
             let body = poly(p, &[(0.12, 0.88), (0.21, 0.65), (0.73, 0.13), (0.87, 0.27), (0.35, 0.79)]) - 0.03;
             stroke(body) || (body <= 0.0 && line(p, (0.62, 0.24), (0.76, 0.38), W) <= 0.0)
         }
+        Sym::Nib => {
+            let fine = 0.06;
+            let legs = lines(p, fine, &[((0.41, 0.56), (0.30, 0.95)), ((0.59, 0.56), (0.70, 0.95))]);
+            ring(p, (0.5, 0.5), 0.45, fine) <= 0.0 || (circle(p, (0.5, 0.5), 0.45) <= 0.0 && (legs || poly(p, &[(0.5, 0.20), (0.385, 0.58), (0.615, 0.58)]) <= 0.0))
+        }
+        Sym::QuarterTurn => {
+            let bend = ring(p, (0.70, 0.345), 0.235, 0.06) <= 0.0 && p.0 >= 0.70 && p.1 <= 0.42;
+            rrect(p, (0.38, 0.66), (0.31, 0.31), 0.07).abs() <= 0.03 || bend || poly(p, &[(0.52, 0.11), (0.71, 0.0), (0.71, 0.22)]) <= 0.0
+        }
+        Sym::Bell => {
+            let dome = circle(p, (0.5, 0.36), 0.25) <= 0.0;
+            let skirt = poly(p, &[(0.25, 0.36), (0.75, 0.36), (0.80, 0.62), (0.90, 0.76), (0.10, 0.76), (0.20, 0.62)]) <= 0.0;
+            dome || skirt || circle(p, (0.5, 0.10), 0.055) <= 0.0 || (circle(p, (0.5, 0.80), 0.12) <= 0.0 && p.1 > 0.81)
+        }
+        Sym::Cross => lines(p, 0.12, &[((0.14, 0.14), (0.86, 0.86)), ((0.86, 0.14), (0.14, 0.86))]),
         Sym::Eject => poly(p, &[(0.5, 0.18), (0.86, 0.58), (0.14, 0.58)]) <= 0.04 || rrect(p, (0.5, 0.80), (0.40, 0.065), 0.04) <= 0.0,
         Sym::Cloud => stroke(cloud(p)),
         Sym::ClockLine => ring(p, (0.5, 0.5), 0.41, W) <= 0.0 || lines(p, W, &[((0.5, 0.25), (0.5, 0.52)), ((0.5, 0.52), (0.31, 0.52))]),

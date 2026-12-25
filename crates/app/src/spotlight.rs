@@ -424,7 +424,7 @@ impl Spot {
     }
 
     fn compact(&self) -> bool {
-        self.mode == Mode::Search && self.field.text().trim().is_empty()
+        self.mode == Mode::Search && self.token.is_none() && self.field.text().trim().is_empty()
     }
 
     fn panel_h(&self) -> f32 {
@@ -758,7 +758,7 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_THUMBS => {
             with_spot(|s| {
-                if s.mode == Mode::Files && s.field.is_empty() {
+                if matches!(s.mode, Mode::Files | Mode::Search) && s.field.is_empty() && !s.compact() {
                     s.rebuild_keeping();
                     s.render();
                 }

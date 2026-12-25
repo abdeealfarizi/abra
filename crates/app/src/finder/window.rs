@@ -552,9 +552,9 @@ impl Win {
         let grey = (!self.key && !over).then_some(self.tones.light_off);
         for (i, b) in Button::ALL.into_iter().enumerate() {
             let pressed = down == Some(i);
-            let key = format!("dot{i}{over}{pressed}{grey:?}{d}");
+            let key = format!("dot{i}{pressed}{grey:?}{d}");
             let Some((s, w, h)) = self.ink.raw(&key, || {
-                let (n, px) = lights::dot(b, d, over, pressed, grey);
+                let (n, px) = lights::dot(b, d, pressed, grey);
                 (n, n, px)
             }) else {
                 continue;

@@ -24,7 +24,9 @@ mod prefs;
 mod settings_win;
 mod services;
 mod notch;
+mod notices;
 mod hotcorners;
+mod label;
 mod launchpad;
 mod menubar;
 mod menulogo;
@@ -283,6 +285,9 @@ fn main() {
     if let Err(e) = widgets::init(&host.compositor) {
         log::line("widgets", &format!("gagal: {e}"));
     }
+    if let Err(e) = notices::init(&host.compositor) {
+        log::line("notices", &format!("gagal: {e}"));
+    }
     nacre_platform::sys::trim_later(20_000);
     if args.open_widgets {
         widgets::open_gallery();
@@ -315,6 +320,7 @@ fn main() {
         }
     }
     switcher::shutdown();
+    mission::shutdown();
     stage::shutdown();
     nacre_platform::clipboard::shutdown();
     macshortcuts::shutdown();

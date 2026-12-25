@@ -1,7 +1,7 @@
 use crate::popup::Popup;
 use crate::{motion, paths, prefs, services};
 use crate::dock::menu::{Item as MItem, Menu, MENU_CLOSE, MENU_PICK};
-use nacre_core::controls::{self, tile, Category, Kind, Placed, Size};
+use nacre_core::controls::{self, tile, Category, Entrance, Kind, Placed, Redraw, Size};
 use nacre_core::symbols::{self, Sym};
 use nacre_platform::icons::Bitmap;
 use nacre_platform::media::{self, ArtUpdate, Command};
@@ -176,6 +176,7 @@ struct Cc {
     cache: HashMap<String, (CompositionDrawingSurface, i32, i32)>,
     top: i32,
     intro: bool,
+    entrance: Entrance,
     intro_items: Vec<(ContainerVisual, Vector3, u32)>,
     closing: bool,
     pending_remove: Option<Kind>,
@@ -185,6 +186,9 @@ struct Cc {
 const T_CLOSE: usize = 1;
 const T_INTRO: usize = 2;
 const T_REMOVE: usize = 3;
+const T_SETTLE: usize = 4;
+const POP_MS: u32 = 360;
+const SETTLE_PAUSE_MS: u32 = 40;
 
 thread_local! {
     static CC: RefCell<Option<Cc>> = const { RefCell::new(None) };
@@ -228,6 +232,7 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
                 cache: HashMap::new(),
                 top: 30,
                 intro: false,
+                entrance: Entrance::default(),
                 intro_items: Vec::new(),
                 closing: false,
                 pending_remove: None,
@@ -355,15 +360,48 @@ impl Cc {
                 let _ = PostMessageW(Some(HWND(ctl as *mut _)), WM_AIR, WPARAM(0), LPARAM(0));
             }));
         }
-        self.intro = true;
-        self.build();
-        self.intro = false;
+        self.entrance.open();
+        self.build_staged();
         if let Some(p) = &self.panel {
             let _ = p.popup.root().SetOpacity(0.0);
             p.popup.show();
         }
         unsafe {
             SetTimer(Some(self.ctl), T_INTRO, 60, None);
+        }
+    }
+
+    fn build_staged(&mut self) {
+        self.intro = true;
+        self.build();
+        self.intro = false;
+    }
+
+    fn refresh(&mut self) {
+        if self.panel.is_none() || self.edit || self.closing {
+            return;
+        }
+        match self.entrance.news() {
+            Redraw::Now => self.build(),
+            Redraw::Staged => self.build_staged(),
+            Redraw::Later => {}
+        }
+    }
+
+    fn settle(&mut self) {
+        unsafe {
+            let _ = KillTimer(Some(self.ctl), T_SETTLE);
+        }
+        if self.panel.as_ref().is_some_and(|p| p.drag.is_some() || p.slider.is_some()) {
+            self.settle_in(SETTLE_PAUSE_MS);
+        } else if self.entrance.settle() {
+            self.refresh();
+        }
+    }
+
+    fn settle_in(&self, ms: u32) {
+        unsafe {
+            SetTimer(Some(self.ctl), T_SETTLE, ms, None);
         }
     }
 
@@ -377,9 +415,12 @@ impl Cc {
         }
         let Some(p) = self.panel.as_ref() else { return };
         let _ = motion::pop_in(&self.comp, p.popup.root(), Vector3 { X: pad() + p.w - 24.0 * p.dpi, Y: pad(), Z: 0.0 }, 0.45, 1.025, 0, motion::CC_OPEN_MS);
+        let last = items.iter().map(|(_, _, delay)| delay + POP_MS).max().unwrap_or(0).max(motion::CC_OPEN_MS);
         for (v, center, delay) in items {
-            let _ = motion::pop_in(&self.comp, &v, center, 0.7, 1.04, delay, 360);
+            let _ = motion::pop_in(&self.comp, &v, center, 0.7, 1.04, delay, POP_MS);
         }
+        self.entrance.play();
+        self.settle_in(last + SETTLE_PAUSE_MS);
     }
 
     fn close(&mut self) {
@@ -389,7 +430,9 @@ impl Cc {
         nacre_platform::input::end_dismiss();
         unsafe {
             let _ = KillTimer(Some(self.ctl), T_INTRO);
+            let _ = KillTimer(Some(self.ctl), T_SETTLE);
         }
+        self.entrance.close();
         self.intro_items.clear();
         self.edit = false;
         if let Some(g) = self.gallery.take() {
@@ -1703,9 +1746,7 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                         c.bt = s.bluetooth;
                     }
                 }
-                if c.panel.is_some() && !c.edit {
-                    c.build();
-                }
+                c.refresh();
             });
             LRESULT(0)
         }
@@ -1717,8 +1758,8 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                         c.ssid = l.map(|(name, _)| name).filter(|n| !n.is_empty());
                     }
                 }
-                if c.ssid != before && c.panel.is_some() && !c.edit {
-                    c.build();
+                if c.ssid != before {
+                    c.refresh();
                 }
             });
             LRESULT(0)
@@ -1737,8 +1778,8 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                         changed = true;
                     }
                 }
-                if changed && c.panel.is_some() && !c.edit {
-                    c.build();
+                if changed {
+                    c.refresh();
                 }
             });
             LRESULT(0)
@@ -1753,6 +1794,10 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_TIMER if wp.0 == T_REMOVE => {
             with(|c| c.finish_remove());
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == T_SETTLE => {
+            with(|c| c.settle());
             LRESULT(0)
         }
         WM_TIMER if wp.0 == T_INTRO => {

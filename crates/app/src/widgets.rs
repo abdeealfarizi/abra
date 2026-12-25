@@ -2,6 +2,7 @@ use crate::dock::menu::{Item as MItem, Menu, MENU_CLOSE, MENU_PICK};
 use crate::popup::Popup;
 use crate::{motion, paths, prefs};
 use nacre_core::island::calendar;
+use nacre_core::notch::typeset;
 use nacre_core::widgets::{self, Category, Kind, Placed};
 use nacre_platform::text::{measure, render, render_face, Style, ICON_FACE};
 use nacre_platform::{launch, log, sys, time};
@@ -31,8 +32,10 @@ const SNAP_MS: f32 = 220.0;
 const CMD_EDIT: usize = 1;
 const CMD_REMOVE: usize = 2;
 const MARGIN: f32 = 26.0;
-const RADIUS: f32 = 32.0;
+pub const RADIUS: f32 = 32.0;
 const PREVIEW: f32 = 0.6;
+const GALLERY: (f32, f32) = (860.0, 500.0);
+const GALLERY_GAP: f32 = 12.0;
 const RED: [u8; 3] = [255, 59, 48];
 const ORANGE: [u8; 3] = [255, 149, 0];
 const GREEN: [u8; 3] = [52, 199, 89];
@@ -42,7 +45,7 @@ static FLOAT: AtomicBool = AtomicBool::new(false);
 
 type Rect = (f32, f32, f32, f32);
 
-struct Hand {
+pub struct Hand {
     v: SpriteVisual,
     which: u8,
     offset: Option<i32>,
@@ -243,6 +246,10 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
     Ok(())
 }
 
+pub fn windows() -> Vec<isize> {
+    with(|m| m.list.iter().map(|w| w.popup.hwnd.0 as isize).collect()).unwrap_or_default()
+}
+
 pub fn wallpaper_changed() {
     with(|m| {
         for w in m.list.iter_mut() {
@@ -253,6 +260,38 @@ pub fn wallpaper_changed() {
 
 pub fn open_gallery() {
     with(|m| m.open_gallery());
+}
+
+pub fn close_gallery() {
+    with(|m| m.close_gallery());
+}
+
+pub fn glassy() -> bool {
+    style() == 1
+}
+
+pub fn open_app(kind: Kind) {
+    Mgr::open_app(kind);
+}
+
+pub fn mark(kind: Kind) -> String {
+    with(|m| m.sig_for(kind)).unwrap_or_default()
+}
+
+pub fn draw_in(p: &ContainerVisual, kind: Kind, dpi: f32) -> Vec<Hand> {
+    with(|m| {
+        let own = std::mem::replace(&mut m.dpi, dpi);
+        let (w, h) = widgets::size_of(kind, dpi);
+        let hands = m.draw(p, kind, w, h, false);
+        m.dpi = own;
+        m.turn(&hands, false);
+        hands
+    })
+    .unwrap_or_default()
+}
+
+pub fn turn(hands: &[Hand]) {
+    with(|m| m.turn(hands, true));
 }
 
 impl Mgr {
@@ -577,7 +616,7 @@ impl Mgr {
                 let local = sys::utc_offset_min();
                 for (k, city) in widgets::CITIES.iter().enumerate() {
                     let cx = pad + slot * (k as f32 + 0.5);
-                    let cy = 14.0 * d + r;
+                    let cy = (h - 2.0 * r - 36.0 * d) / 2.0 + r;
                     self.face(p, cx, cy, r, Some(city.offset_min), false, &mut hands);
                     let (_, _, day, diff) = widgets::city_time(utc, local, city.offset_min);
                     let when = match day {
@@ -585,8 +624,8 @@ impl Mgr {
                         1 => prefs::tr("Besok"),
                         _ => prefs::tr("Kemarin"),
                     };
-                    self.text(p, city.name, 11.5 * d, 600, fg, cx, cy + r + 7.0 * d, 1, 1.0);
-                    let rel = if diff == 0 { when.to_string() } else { format!("{when} {diff:+}{}", prefs::tr("JAM")) };
+                    self.text(p, prefs::tr(city.name), 11.5 * d, 600, fg, cx, cy + r + 7.0 * d, 1, 1.0);
+                    let rel = if diff == 0 { when.to_string() } else { format!("{when} {}", widgets::apart(diff, prefs::tr("JAM"))) };
                     self.text(p, &rel, 9.5 * d, 500, fg, cx, cy + r + 23.0 * d, 1, 0.6);
                 }
             }
@@ -696,12 +735,17 @@ impl Mgr {
     }
 
     fn turn_hands(&mut self, i: usize, animate: bool) {
+        if let Some(wd) = self.list.get(i) {
+            self.turn(&wd.hands, animate);
+        }
+    }
+
+    fn turn(&self, hands: &[Hand], animate: bool) {
         let n = time::local_now();
         let utc = utc_minutes();
         let local = sys::utc_offset_min();
         let comp = self.comp.clone();
-        let Some(wd) = self.list.get(i) else { return };
-        for h in &wd.hands {
+        for h in hands {
             let (hh, mm) = match h.offset {
                 None => (n.hour, n.minute),
                 Some(o) => {
@@ -811,8 +855,13 @@ impl Mgr {
         self.list[i].pos = pos;
         self.move_to(i, pos, true);
         let size = (self.list[i].size.0 as i32, self.list[i].size.1 as i32);
-        let spot = self.slot_for(Some(i), size, pos);
-        self.show_slot((spot.0, spot.1, size.0, size.1));
+        let c = cursor();
+        if crate::notices::over(c.0, c.1) {
+            self.hide_slot();
+        } else {
+            let spot = self.slot_for(Some(i), size, pos);
+            self.show_slot((spot.0, spot.1, size.0, size.1));
+        }
         unsafe {
             let _ = SetWindowPos(self.list[i].popup.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
@@ -946,6 +995,7 @@ impl Mgr {
         if i >= self.list.len() {
             return;
         }
+        self.hide_slot();
         if self.pending_remove.is_some() {
             self.finish_remove();
         }
@@ -1015,12 +1065,14 @@ impl Mgr {
             return;
         }
         let d = self.dpi;
-        let (gw, gh) = (760.0 * d, 500.0 * d);
+        let (gw, gh) = (GALLERY.0 * d, GALLERY.1 * d);
         let mut glass = prefs::glass((gw, gh), 26.0 * d, prefs::Role::Themed);
         glass.blur_sigma = glass.blur_sigma.max(22.0);
         let Ok(mut popup) = Popup::new_with(&self.comp, w!("AbraWidgetGallery"), Some(gallery_proc), WINDOW_EX_STYLE(0), glass, true) else { return };
         let mon = self.mon;
-        let _ = popup.set_rect(mon.x + ((mon.w as f32 - gw) / 2.0) as i32, mon.y + (mon.h as f32 - gh - 110.0 * d).max(40.0 * d) as i32, gw as i32, gh as i32);
+        let middle = mon.x + ((mon.w as f32 - gw) / 2.0) as i32;
+        let beside = crate::notices::left_edge() - (gw + GALLERY_GAP * d) as i32;
+        let _ = popup.set_rect(middle.min(beside).max(mon.x), mon.y + (mon.h as f32 - gh - 110.0 * d).max(40.0 * d) as i32, gw as i32, gh as i32);
         let _ = popup.panel.set_radius(26.0 * d);
         self.gallery = Some(Gallery { popup, cat: None, query: String::new(), cards: vec![], cats: vec![], done: (0.0, 0.0, 0.0, 0.0), conts: vec![], hover: None, tracking: false, press: None, closing: false });
         self.refresh_gallery();
@@ -1056,6 +1108,7 @@ impl Mgr {
             self.cache.clear();
             nacre_platform::sys::trim_later(5000);
         }
+        crate::notices::gallery_closed();
     }
 
     fn refresh_gallery(&mut self) {
@@ -1115,7 +1168,7 @@ impl Mgr {
             .filter(|k| query.is_empty() || prefs::tr(k.title()).to_lowercase().contains(&query) || prefs::tr(k.category().title()).to_lowercase().contains(&query))
             .collect();
         let (mut cx, mut cy) = (x0, 52.0 * d);
-        let row_h = widgets::size_of(Kind::Clock, d).1 * PREVIEW + 62.0 * d;
+        let row_h = widgets::size_of(Kind::Clock, d).1 * PREVIEW + 76.0 * d;
         let right = gw - 20.0 * d;
         let mut cards = Vec::new();
         for k in list {
@@ -1147,7 +1200,10 @@ impl Mgr {
                 });
             }
             self.text(&card, prefs::tr(k.title()), 12.0 * d, 600, fg, cx + cell_w / 2.0, cy + ph + 8.0 * d, 1, 1.0);
-            self.text(&card, prefs::tr(k.desc()), 10.5 * d, 400, fg, cx + cell_w / 2.0, cy + ph + 26.0 * d, 1, 0.6);
+            let small = Style { px: (10.5 * d).round() as i32, weight: 400 };
+            for (i, line) in typeset::wrap(prefs::tr(k.desc()), cell_w + 14.0 * d, 2, |s| measure(s, &small).0 as f32).iter().enumerate() {
+                self.text(&card, line, 10.5 * d, 400, fg, cx + cell_w / 2.0, cy + ph + (26.0 + i as f32 * 14.0) * d, 1, 0.6);
+            }
             conts.push((r, card, 1.06));
             cards.push((k, r));
             cx += cell_w + 22.0 * d;
@@ -1428,11 +1484,15 @@ unsafe extern "system" fn gallery_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             let _ = ReleaseCapture();
             with(|m| {
                 if let Some(dg) = m.drag.take() {
-                    m.drop_at(dg.idx);
+                    let c = cursor();
+                    match m.list.get(dg.idx).map(|w| w.kind) {
+                        Some(kind) if crate::notices::over(c.0, c.1) && crate::notices::take(kind) => m.remove(dg.idx),
+                        _ => m.drop_at(dg.idx),
+                    }
                     return;
                 }
                 let press = m.gallery.as_mut().and_then(|g| g.press.take());
-                if let Some((k, _)) = press {
+                if let Some((k, _)) = press.filter(|(k, _)| !crate::notices::take(*k)) {
                     m.add(k, None);
                 }
             });

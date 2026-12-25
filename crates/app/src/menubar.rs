@@ -1320,7 +1320,7 @@ impl Bar {
             BATT => launch::open("ms-settings:batterysaver"),
             CLOCK => {
                 crate::controlcenter::close();
-                keys::chord(&[keys::WIN, 0x4E]);
+                crate::notices::toggle();
             }
             _ => {}
         }

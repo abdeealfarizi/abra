@@ -5,6 +5,8 @@ mod preview;
 mod tooltip;
 mod view;
 
+pub use view::rounded_clip;
+
 use crate::paths;
 use nacre_core::dock::items::{key_of, merge, package_family, Item, Pin};
 use nacre_core::dock::layout::{hit, layout, Layout, Metrics, Slot};
@@ -273,6 +275,20 @@ pub fn reveal_for(ms: u32) {
         d.revealing = true;
         d.update_visibility();
         timer(d.hwnd, TIMER_REVEAL, ms);
+    });
+}
+
+pub fn card_area() -> Option<(i32, i32, i32, i32)> {
+    let h = HWND(DOCK_HWND.load(Ordering::Relaxed) as *mut _);
+    with_dock(h, |d| (!d.off).then(|| d.card_screen_rect())).flatten()
+}
+
+pub fn hold(on: bool) {
+    let h = HWND(DOCK_HWND.load(Ordering::Relaxed) as *mut _);
+    with_dock(h, |d| {
+        kill(d.hwnd, TIMER_REVEAL);
+        d.revealing = on;
+        d.update_visibility();
     });
 }
 
@@ -805,7 +821,8 @@ impl Dock {
     pub fn refresh_windows(&mut self) {
         kill(self.hwnd, TIMER_WINDOWS);
         *PENDING_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        let wins = enumerate::list(std::process::id());
+        let mut wins = enumerate::list(std::process::id());
+        wins.retain(|w| crate::mission::on_stage(&w.title));
         tracker::prune(focus::is_alive);
         let mut items = merge(&self.pins, &wins, &tracker::recent, &mut self.seen);
         self.heal_pins(&mut items);

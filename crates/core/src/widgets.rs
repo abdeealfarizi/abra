@@ -233,6 +233,11 @@ pub const CITIES: [City; 4] = [
     City { name: "Dubai", offset_min: 4 * 60 },
 ];
 
+pub fn apart(hours: i32, unit: &str) -> String {
+    let unit = if hours.abs() == 1 { unit.strip_suffix('S').unwrap_or(unit) } else { unit };
+    format!("{hours:+}{unit}")
+}
+
 pub fn city_time(utc_min: i32, local_offset_min: i32, city_offset_min: i32) -> (u32, u32, i32, i32) {
     let local = utc_min + local_offset_min;
     let there = utc_min + city_offset_min;
@@ -377,5 +382,13 @@ mod tests {
         assert!(at(36, 20)[1] > 200, "kanan (jam 3) masuk progres");
         assert!(at(4, 20)[1] < 120, "kiri (jam 9) belum");
         assert_eq!(at(20, 20)[3], 0, "tengah kosong");
+    }
+
+    #[test]
+    fn one_hour_apart_is_singular() {
+        assert_eq!(apart(1, "HRS"), "+1HR");
+        assert_eq!(apart(-1, "HRS"), "-1HR");
+        assert_eq!(apart(2, "HRS"), "+2HRS");
+        assert_eq!(apart(1, "JAM"), "+1JAM");
     }
 }

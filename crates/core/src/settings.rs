@@ -1084,6 +1084,49 @@ pub fn spot_look(s: &Settings, system_dark: bool) -> Look {
     l
 }
 
+pub fn row_look(s: &Settings, system_dark: bool) -> Look {
+    let themed = look(s, system_dark, s.dock_material);
+    if s.dock_material == Material::Black {
+        return readable(themed);
+    }
+    let (sigma_k, sat_k) = match s.style {
+        BlurStyle::Clear => (1.0, 1.0),
+        BlurStyle::Frosted => (2.0, 0.95),
+        BlurStyle::Vivid => (1.4, 1.1),
+    };
+    let (alpha, tone) = if themed.dark { (120.0, 46) } else { (88.0, 172) };
+    let veil = (alpha + (50.0 - s.transparency.min(100) as f32) * 1.2).clamp(60.0, 230.0);
+    let mut l = Look {
+        blur_sigma: lerp(3.0, 8.0, s.blur.min(100) as f32 / 100.0) * sigma_k,
+        saturation: 1.35 * sat_k,
+        tint: [veil.round() as u8, tone, tone, tone],
+        rim: [if themed.dark { 90 } else { 170 }, 255, 255, 255],
+        fused: true,
+        ..themed
+    };
+    crate::theme::tune(&mut l, s.preset);
+    l
+}
+
+pub fn spaces_look(s: &Settings, system_dark: bool) -> Look {
+    let themed = look(s, system_dark, Material::Blur);
+    let tint = if themed.dark { [70, 0, 0, 0] } else { [36, 255, 255, 255] };
+    Look { blur_sigma: 30.0, saturation: 1.2, tint, rim: [0, 255, 255, 255], fused: true, ..themed }
+}
+
+pub fn sheet_look(s: &Settings, system_dark: bool) -> Look {
+    let themed = look(s, system_dark, Material::Blur);
+    let tint = if themed.dark { [214, 30, 30, 32] } else { [217, 255, 255, 255] };
+    Look { blur_sigma: 40.0, saturation: 1.9, tint, rim: [if themed.dark { 60 } else { 0 }, 255, 255, 255], fused: true, ..themed }
+}
+
+pub fn notice_look(s: &Settings, system_dark: bool) -> Look {
+    let themed = look(s, system_dark, Material::Blur);
+    let tint = if themed.dark { [150, 30, 30, 32] } else { [168, 255, 255, 255] };
+    let fg = if themed.dark { [255; 3] } else { [0; 3] };
+    Look { blur_sigma: 24.0, saturation: 1.6, tint, rim: [if themed.dark { 70 } else { 90 }, 255, 255, 255], fused: true, fg, ..themed }
+}
+
 pub fn readable(mut l: Look) -> Look {
     l.tint[0] = l.tint[0].max(if l.dark { 130 } else { 186 });
     l.blur_sigma = l.blur_sigma.max(16.0);
@@ -1127,6 +1170,66 @@ mod tests {
         let seen = Settings { access_told: true, ..Settings::default() };
         assert!(Settings::parse(&seen.serialize()).access_told);
         assert!(!Settings::parse(&Settings::default().serialize()).access_told);
+    }
+
+    #[test]
+    fn notice_cards_match_the_tahoe_picture() {
+        let l = notice_look(&Settings { theme: Theme::Light, ..Settings::default() }, false);
+        let over = |back: [f32; 3]| {
+            let luma = 0.2126 * back[0] + 0.7152 * back[1] + 0.0722 * back[2];
+            let a = l.tint[0] as f32 / 255.0;
+            [0, 1, 2].map(|i| (luma + (back[i] - luma) * l.saturation).clamp(0.0, 255.0) * (1.0 - a) + l.tint[i + 1] as f32 * a)
+        };
+        for (got, want) in over([41.0, 115.0, 165.0]).iter().zip([175.0, 212.0, 238.0]) {
+            assert!((got - want).abs() < 8.0, "{got} {want}");
+        }
+        assert!(!l.dark && l.fg == [0, 0, 0]);
+        let d = notice_look(&Settings { theme: Theme::Dark, ..Settings::default() }, false);
+        assert!(d.dark && d.fg == [255, 255, 255]);
+    }
+
+    #[test]
+    fn small_windows_take_the_wallpaper_colour_like_about_this_mac() {
+        let l = sheet_look(&Settings { theme: Theme::Light, ..Settings::default() }, false);
+        let m = crate::theme::fused_matrix(l.tint, l.saturation);
+        let seen = [0usize, 1, 2].map(|to| ([80.0, 140.0, 190.0].iter().enumerate().map(|(from, c)| c * m[from * 4 + to]).sum::<f32>() + m[16 + to] * 255.0).min(255.0));
+        for (got, want) in seen.into_iter().zip([222.0, 249.0, 255.0]) {
+            assert!((got - want).abs() < 12.0, "{seen:?}");
+        }
+        let d = sheet_look(&Settings { theme: Theme::Dark, ..Settings::default() }, false);
+        assert!(d.dark && d.tint[0] >= 200 && d.tint[1] < 60 && l.blur_sigma >= 30.0);
+    }
+
+    #[test]
+    fn switcher_glass_matches_the_measured_tahoe_panel() {
+        let of = |theme| row_look(&Settings { theme, transparency: 50, blur: 50, ..Settings::default() }, false);
+        let (light, dark) = (of(Theme::Light), of(Theme::Dark));
+        let through = |l: &Look, c: [f32; 3]| {
+            let m = crate::theme::fused_matrix(l.tint, l.saturation);
+            [0usize, 1, 2].map(|to| (0..3).map(|from| c[from] * m[from * 4 + to]).sum::<f32>() + m[16 + to] * 255.0)
+        };
+        for (behind, seen) in [([253.0, 253.0, 253.0], [225.0, 225.0, 225.0]), ([43.0, 49.0, 61.0], [85.0, 91.0, 102.0]), ([95.0, 189.0, 232.0], [112.0, 196.0, 233.0])] {
+            for (got, want) in through(&light, behind).into_iter().zip(seen) {
+                assert!((got - want).abs() < 11.0, "{behind:?}: {got} {want}");
+            }
+        }
+        assert!(!light.dark && light.fg[0] < 60 && dark.dark && dark.fg == [255, 255, 255]);
+        assert!(light.fused && (4.0..7.0).contains(&light.blur_sigma));
+        let black = row_look(&Settings { dock_material: Material::Black, ..Settings::default() }, false);
+        assert!(black.dark && black.tint[0] > 200);
+    }
+
+    #[test]
+    fn the_spaces_bar_lightens_the_wallpaper_like_tahoe() {
+        let light = spaces_look(&Settings { theme: Theme::Light, ..Settings::default() }, false);
+        let m = crate::theme::fused_matrix(light.tint, light.saturation);
+        let seen = [0usize, 1, 2].map(|to| (0..3).map(|from| [52.0, 128.0, 176.0][from] * m[from * 4 + to]).sum::<f32>() + m[16 + to] * 255.0);
+        for (got, want) in seen.into_iter().zip([76.0, 148.0, 197.0]) {
+            assert!((got - want).abs() < 9.0, "{seen:?}");
+        }
+        assert!(light.fg[0] < 60 && light.rim[0] == 0);
+        let dark = spaces_look(&Settings { theme: Theme::Dark, ..Settings::default() }, false);
+        assert_eq!(dark.fg, [255, 255, 255]);
     }
 
     #[test]

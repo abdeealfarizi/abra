@@ -1,5 +1,5 @@
 use super::rows::{RKind, Run};
-use super::{hit, HitKind, Rect, Spot, BUTTONS};
+use super::{hit, Filter, HitKind, Rect, Spot, Token, BUTTONS};
 use nacre_core::spotlayout as lay;
 use nacre_core::spotlight::{self as model, Mode, ACTIONS};
 use nacre_platform::clipboard;
@@ -292,6 +292,9 @@ impl Spot {
             HitKind::Pick(t) => {
                 self.token = Some(t);
                 self.chip_scroll = 0.0;
+                if matches!(t, Token::Filter(Filter::Files) | Token::Type(_)) {
+                    self.request_recents();
+                }
                 self.rebuild_rows();
                 self.render();
             }

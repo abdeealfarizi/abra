@@ -22,11 +22,11 @@ pub fn register_island(h: HWND) {
     ISLAND.store(h.0 as isize, Ordering::Relaxed);
 }
 
-fn post_all(msg: u32) {
+fn post_all(msg: u32, moved: bool) {
     for h in [HUD.load(Ordering::Relaxed), ISLAND.load(Ordering::Relaxed)] {
         if h != 0 {
             unsafe {
-                let _ = PostMessageW(Some(HWND(h as *mut _)), msg, WPARAM(0), LPARAM(0));
+                let _ = PostMessageW(Some(HWND(h as *mut _)), msg, WPARAM(moved as usize), LPARAM(0));
             }
         }
     }
@@ -36,9 +36,9 @@ pub fn init() {
     if AUDIO.get().is_some() {
         return;
     }
-    let a = audio::spawn(|| post_all(WM_VOLUME));
+    let a = audio::spawn(|moved| post_all(WM_VOLUME, moved));
     let _ = AUDIO.set(a.commands);
-    let b = brightness::spawn(|| post_all(WM_BRIGHT));
+    let b = brightness::spawn(|moved| post_all(WM_BRIGHT, moved));
     let _ = BRIGHT.set(b.commands);
 }
 

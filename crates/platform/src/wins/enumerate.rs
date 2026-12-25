@@ -2,7 +2,7 @@ use nacre_core::dock::items::Win;
 use std::ffi::c_void;
 use windows::core::BOOL;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWM_CLOAKED_SHELL};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -85,14 +85,23 @@ fn is_cloaked(hwnd: HWND) -> bool {
     }
 }
 
+fn on_another_desktop(hwnd: HWND) -> bool {
+    let mut cloaked = 0u32;
+    unsafe {
+        DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut c_void, 4).is_ok() && cloaked == DWM_CLOAKED_SHELL
+    }
+}
+
 struct Ctx {
+    away: bool,
     own_pid: u32,
     out: Vec<Win>,
 }
 
 unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let ctx = &mut *(lparam.0 as *mut Ctx);
-    if !IsWindowVisible(hwnd).as_bool() || is_cloaked(hwnd) {
+    let wanted = if ctx.away { on_another_desktop(hwnd) } else { !is_cloaked(hwnd) };
+    if !IsWindowVisible(hwnd).as_bool() || !wanted {
         return BOOL(1);
     }
     let title = text_of(hwnd);
@@ -148,7 +157,15 @@ unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
 }
 
 pub fn list(own_pid: u32) -> Vec<Win> {
-    let mut ctx = Ctx { own_pid, out: Vec::new() };
+    gather(own_pid, false)
+}
+
+pub fn list_away(own_pid: u32) -> Vec<Win> {
+    gather(own_pid, true)
+}
+
+fn gather(own_pid: u32, away: bool) -> Vec<Win> {
+    let mut ctx = Ctx { away, own_pid, out: Vec::new() };
     unsafe {
         let _ = EnumWindows(Some(each), LPARAM(&mut ctx as *mut Ctx as isize));
     }

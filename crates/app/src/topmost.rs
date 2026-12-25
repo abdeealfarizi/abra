@@ -65,7 +65,7 @@ unsafe extern "system" fn collect(h: HWND, lp: LPARAM) -> BOOL {
     BOOL(1)
 }
 
-const BASE_LAYERS: [&str; 5] = ["NacreEdgeStrip", "NacreDock", "AbraMenuBar", "AbraNotchShadow", "AbraNotch"];
+const BASE_LAYERS: [&str; 8] = ["NacreEdgeStrip", "AbraMenuBar", "AbraMissionWall", "AbraMissionStage", "AbraMission", "NacreDock", "AbraNotchShadow", "AbraNotch"];
 
 fn class_of(h: HWND) -> String {
     let mut buf = [0u16; 64];

@@ -1,26 +1,26 @@
-use crate::page::{inside, Page};
+use crate::lift::Lift;
+use crate::page::{inside, Page, Rect};
 use crate::popup::Popup;
 use crate::prefs::{self, tr};
-use nacre_core::about::{device, Specs};
+use nacre_core::about::{button_width, device, plate, row, split, Plate, Specs, CODE_Y, NAME_Y, PICTURE, PLATE_W};
 use nacre_core::lights::{self, Button};
 use nacre_platform::{launch, log, monitors};
 use nacre_ui::gfx::Gfx;
-use nacre_ui::glass::{GlassParams, Tier};
+use nacre_ui::glass::GlassParams;
 use std::cell::RefCell;
 use std::sync::Mutex;
 use windows::core::w;
-use windows::UI::Color;
 use windows::UI::Composition::{Compositor, SpriteVisual};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const W: f32 = 320.0;
-const H: f32 = 452.0;
-const RADIUS: f32 = 26.0;
-const LIGHTS_AT: (f32, f32) = (14.0, 12.0);
-const BUTTON: (f32, f32, f32, f32) = (98.0, 372.0, 124.0, 28.0);
+const RADIUS: f32 = 17.0;
+const LIGHTS_AT: (f32, f32) = (16.0, 16.0);
+const LIGHTS_PITCH: f32 = 23.0;
+const BUTTON_RADIUS: f32 = 6.0;
+const HOME: &str = "https://github.com/abdeealfarizi/abra";
 const WM_SPECS: u32 = WM_APP + 171;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
@@ -28,11 +28,13 @@ static SPECS: Mutex<Option<Specs>> = Mutex::new(None);
 
 struct About {
     popup: Popup,
+    lift: Option<Lift>,
+    link: (f32, f32),
+    more: f32,
     sprite: SpriteVisual,
     gfx: Gfx,
     comp: Compositor,
     dpi: f32,
-    hover: bool,
     down: Option<Hit>,
 }
 
@@ -40,6 +42,7 @@ struct About {
 enum Hit {
     Close,
     More,
+    Home,
 }
 
 thread_local! {
@@ -62,24 +65,36 @@ pub fn open(comp: &Compositor) {
     }
 }
 
-fn base(dark: bool) -> Color {
-    if dark { Color { A: 255, R: 40, G: 40, B: 43 } } else { Color { A: 255, R: 246, G: 246, B: 248 } }
+type Row = (&'static str, String);
+
+fn rows(s: &Specs) -> Vec<Row> {
+    [("Prosesor", &s.cpu), ("Grafis", &s.gpu), ("Memori", &s.memory), ("Nomor seri", &s.serial), ("Windows", &s.windows)]
+        .into_iter()
+        .filter(|r| !r.1.is_empty())
+        .map(|(label, value)| (label, value.clone()))
+        .collect()
+}
+
+fn specs() -> Specs {
+    SPECS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+}
+
+fn sheet(s: &Specs) -> Plate {
+    let n = rows(s).len();
+    plate(if n == 0 { 5 } else { n })
 }
 
 fn create(comp: &Compositor) -> windows_core::Result<()> {
     let mon = monitors::under_cursor();
     let dpi = mon.scale();
-    let look = prefs::look(prefs::Role::Themed);
-    let mut glass = prefs::apply(GlassParams::dark((10.0, 10.0), RADIUS * dpi), &look);
-    glass.solid = base(look.dark);
+    let glass = prefs::apply(GlassParams::dark((10.0, 10.0), RADIUS * dpi), &prefs::sheet_look());
     let mut popup = Popup::new_with(comp, w!("AbraAbout"), Some(proc), WINDOW_EX_STYLE(0), glass, true)?;
-    popup.panel.set_tier(Tier::Solid)?;
-    let (pw, ph) = ((W * dpi).round() as i32, (H * dpi).round() as i32);
+    let (pw, ph) = ((PLATE_W * dpi).round() as i32, (sheet(&specs()).h * dpi).round() as i32);
     popup.set_rect(mon.area.x + (mon.area.w - pw) / 2, mon.area.y + (mon.area.h - ph) * 2 / 5, pw, ph)?;
     let sprite = comp.CreateSpriteVisual()?;
     popup.content.Children()?.InsertAtTop(&sprite)?;
     let hwnd = popup.hwnd;
-    let about = About { popup, sprite, gfx: Gfx::shared(comp)?, comp: comp.clone(), dpi, hover: false, down: None };
+    let about = About { popup, lift: Lift::window(comp).ok(), link: (0.0, 0.0), more: button_width(0.0), sprite, gfx: Gfx::shared(comp)?, comp: comp.clone(), dpi, down: None };
     WIN.with(|c| *c.borrow_mut() = Some(about));
     prefs::listen(hwnd);
     if SPECS.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
@@ -100,6 +115,7 @@ fn create(comp: &Compositor) -> windows_core::Result<()> {
         a.draw();
         a.popup.show_active();
         a.popup.zoom_in(&a.comp);
+        a.shade(true);
     });
     Ok(())
 }
@@ -115,52 +131,94 @@ fn close() {
 }
 
 impl About {
+    fn shade(&mut self, fade: bool) {
+        let (hwnd, rect, d) = (self.popup.hwnd, self.popup.rect, self.dpi);
+        if let Some(l) = &mut self.lift {
+            let _ = l.show(&self.gfx, hwnd, rect, RADIUS, d, fade);
+        }
+    }
+
+    fn settle(&mut self) {
+        let h = (sheet(&specs()).h * self.dpi).round() as i32;
+        let (x, y, w, old) = self.popup.rect;
+        if h != old {
+            let _ = self.popup.set_rect(x, y, w, h);
+            self.shade(false);
+        }
+        self.draw();
+    }
+
     fn draw(&mut self) {
         let d = self.dpi;
-        let dark = prefs::look(prefs::Role::Themed).dark;
-        let ink = if dark { [245, 245, 247] } else { [29, 29, 31] };
-        let soft = if dark { [160, 160, 166] } else { [110, 110, 115] };
-        let (pw, ph) = (self.popup.rect.2 as u32, self.popup.rect.3 as u32);
-        let mut p = Page::new(pw, ph, d);
-        let s = SPECS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+        let dark = prefs::sheet_look().dark;
+        let ink = if dark { [255; 3] } else { [0; 3] };
+        let (main, soft, faint) = if dark { ((ink, 0.85), (ink, 0.55), (ink, 0.26)) } else { ((ink, 0.85), (ink, 0.5), (ink, 0.26)) };
+        let mut p = Page::new(self.popup.rect.2 as u32, self.popup.rect.3 as u32, d);
+        let s = specs();
+        let at = sheet(&s);
 
-        let pressed = (self.down == Some(Hit::Close)).then_some(Button::Close);
-        let (lw, lh, dots) = lights::render_some(d, self.hover, pressed, &[Button::Close], if dark { 84 } else { 214 });
-        let (iw, ih) = ((160.0 * d) as u32, (100.0 * d) as u32);
-        let art = device(iw, ih, s.laptop);
-        p.put(&dots, lw, lh, LIGHTS_AT.0, LIGHTS_AT.1, None);
-        p.put(&art, iw, ih, (W - 160.0) / 2.0, 46.0, None);
-        p.line(&s.model, 21.0, 700, ink, W / 2.0, 164.0, 0.5, W - 36.0);
-        p.line(&s.code, 12.0, 400, soft, W / 2.0, 193.0, 0.5, W - 60.0);
-        let rows = [("Prosesor", &s.cpu), ("Memori", &s.memory), ("Grafis", &s.gpu), ("Nomor seri", &s.serial), ("Windows", &s.windows)];
-        for (i, (label, value)) in rows.iter().filter(|r| !r.1.is_empty()).enumerate() {
-            let y = 228.0 + i as f32 * 25.0;
-            p.line(tr(label), 12.0, 600, ink, 116.0, y, 1.0, 100.0);
-            p.line(value, 12.0, 400, soft, 124.0, y, 0.0, W - 124.0 - 16.0);
+        for b in Button::ALL {
+            let live = b == Button::Close;
+            let cx = LIGHTS_AT.0 + b.index() as f32 * LIGHTS_PITCH;
+            if live {
+                let (n, dot) = lights::dot(b, d, self.down == Some(Hit::Close), None);
+                let half = n as f32 / 2.0 / d;
+                p.put(&dot, n, n, cx - half, LIGHTS_AT.1 - half, None);
+            } else {
+                p.dab(cx, LIGHTS_AT.1, lights::BIG / 2.0, (ink, 0.16), |x, y| x.hypot(y) <= lights::BIG / 2.0);
+            }
         }
+        let (iw, ih) = ((PICTURE.2 * d).round() as u32, (PICTURE.3 * d).round() as u32);
+        p.put(&device(iw, ih, s.laptop), iw, ih, PICTURE.0, PICTURE.1, None);
+        let middle = PLATE_W / 2.0;
+        p.cap(&s.model, 24.0, 700, main, middle, NAME_Y, 0.5, PLATE_W - 32.0);
+        p.cap(&s.code, 11.0, 400, faint, middle, CODE_Y, 0.5, PLATE_W - 60.0);
+
+        let list = rows(&s);
+        let widest = |all: &mut dyn Iterator<Item = f32>| all.fold(0.0f32, f32::max);
+        let labels = widest(&mut list.iter().map(|r| p.width(tr(r.0), 11.0, 400)));
+        let values = widest(&mut list.iter().map(|r| p.width(&r.1, 11.0, 400)));
+        let (edge, from, room) = split(labels, values);
+        for (i, (label, value)) in list.iter().enumerate() {
+            p.cap(tr(label), 11.0, 400, main, edge, row(i), 1.0, labels + 1.0);
+            p.cap(value, 11.0, 400, soft, from, row(i), 0.0, room + 1.0);
+        }
+
+        self.more = button_width(p.width(tr("Info Lainnya…"), 13.0, 400));
+        let more = self.more_rect();
         let press = self.down == Some(Hit::More);
-        p.rounded(BUTTON, BUTTON.3 / 2.0, if dark { [255, 255, 255] } else { [0, 0, 0] }, match (dark, press) { (true, false) => 0.14, (true, true) => 0.24, (false, false) => 0.07, (false, true) => 0.14 });
-        p.line(tr("Info Lainnya…"), 12.5, 500, ink, W / 2.0, BUTTON.1 + 5.5, 0.5, BUTTON.2 - 12.0);
-        p.line(&format!("ABRA {}", env!("CARGO_PKG_VERSION")), 10.5, 400, soft, W / 2.0, 416.0, 0.5, W - 40.0);
+        p.rounded(more, BUTTON_RADIUS, ink, match (dark, press) { (false, false) => 0.06, (false, true) => 0.14, (true, false) => 0.12, (true, true) => 0.22 });
+        p.cap(tr("Info Lainnya…"), 13.0, 400, main, middle, more.1 + more.3 / 2.0, 0.5, more.2 - 10.0);
+
+        let wide = p.cap(tr("Kode Sumber dan Lisensi"), 11.0, 400, faint, middle, at.foot[0], 0.5, PLATE_W - 32.0);
+        self.link = (middle - wide / 2.0, wide);
+        p.rounded((self.link.0, at.foot[0] + 6.0, wide, 1.0), 0.0, ink, 0.26);
+        p.cap(&format!("ABRA {}", env!("CARGO_PKG_VERSION")), 11.0, 400, faint, middle, at.foot[1], 0.5, PLATE_W - 32.0);
+        p.cap("\u{00A9} 2026 Abdee Alfarizi", 11.0, 400, faint, middle, at.foot[2], 0.5, PLATE_W - 32.0);
 
         if let Err(e) = p.show(&self.gfx, &self.comp, &self.sprite) {
             log::line("about", &format!("gambar gagal: {e}"));
         }
     }
 
+    fn more_rect(&self) -> Rect {
+        let (y, h) = sheet(&specs()).button;
+        ((PLATE_W - self.more) / 2.0, y, self.more, h)
+    }
+
     fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         let (x, y) = (x as f32 / self.dpi, y as f32 / self.dpi);
-        if lights::hit(x - LIGHTS_AT.0, y - LIGHTS_AT.1, 1.0) == Some(Button::Close) {
+        if (x - LIGHTS_AT.0).hypot(y - LIGHTS_AT.1) <= lights::BIG / 2.0 + 1.0 {
             return Some(Hit::Close);
         }
-        inside(BUTTON, x, y).then_some(Hit::More)
+        if inside((self.link.0, sheet(&specs()).foot[0] - 8.0, self.link.1, 16.0), x, y) {
+            return Some(Hit::Home);
+        }
+        inside(self.more_rect(), x, y).then_some(Hit::More)
     }
 
     fn retheme(&mut self) {
-        let look = prefs::look(prefs::Role::Themed);
-        let mut glass = prefs::apply(GlassParams::dark((10.0, 10.0), RADIUS * self.dpi), &look);
-        glass.solid = base(look.dark);
-        let _ = self.popup.panel.set_params(glass);
+        let _ = self.popup.panel.set_params(prefs::apply(GlassParams::dark((10.0, 10.0), RADIUS * self.dpi), &prefs::sheet_look()));
         self.draw();
     }
 }
@@ -175,25 +233,19 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let (x, y) = point(lp);
             let mut p = POINT { x, y };
             let _ = ScreenToClient(hwnd, &mut p);
-            let over = with(|a| a.hit(p.x, p.y).is_some() || (p.y as f32) < 40.0 * a.dpi && (p.x as f32) < 84.0 * a.dpi).unwrap_or(false);
+            let over = with(|a| a.hit(p.x, p.y).is_some() || (p.y as f32) < 32.0 * a.dpi && (p.x as f32) < 72.0 * a.dpi).unwrap_or(false);
             LRESULT(if over { HTCLIENT } else { HTCAPTION } as isize)
         }
         WM_MOUSEMOVE => {
-            with(|a| {
-                if !a.hover {
-                    a.hover = true;
-                    let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
-                    let _ = TrackMouseEvent(&mut t);
-                    a.draw();
-                }
-            });
+            let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+            let _ = TrackMouseEvent(&mut t);
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
             with(|a| {
-                a.hover = false;
-                a.down = None;
-                a.draw();
+                if a.down.take().is_some() {
+                    a.draw();
+                }
             });
             LRESULT(0)
         }
@@ -215,6 +267,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             match done.flatten() {
                 Some(Hit::Close) => close(),
                 Some(Hit::More) => launch::open("ms-settings:about"),
+                Some(Hit::Home) => launch::open(HOME),
                 None => {}
             }
             LRESULT(0)
@@ -228,7 +281,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_SPECS => {
-            with(|a| a.draw());
+            with(|a| a.settle());
+            LRESULT(0)
+        }
+        WM_MOVE => {
+            let (x, y) = point(lp);
+            with(|a| {
+                a.popup.rect.0 = x;
+                a.popup.rect.1 = y;
+                a.shade(false);
+            });
             LRESULT(0)
         }
         m if m == prefs::WM_PREFS => {

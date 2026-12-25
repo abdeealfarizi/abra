@@ -315,6 +315,57 @@ pub fn from_text_sized(s: &str) -> (Vec<Kind>, std::collections::HashMap<Kind, S
     (kinds, sizes)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Stage {
+    #[default]
+    Still,
+    Waiting,
+    Playing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Redraw {
+    Now,
+    Staged,
+    Later,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Entrance {
+    stage: Stage,
+    late: bool,
+}
+
+impl Entrance {
+    pub fn open(&mut self) {
+        *self = Entrance { stage: Stage::Waiting, late: false };
+    }
+
+    pub fn play(&mut self) {
+        self.stage = Stage::Playing;
+    }
+
+    pub fn news(&mut self) -> Redraw {
+        match self.stage {
+            Stage::Still => Redraw::Now,
+            Stage::Waiting => Redraw::Staged,
+            Stage::Playing => {
+                self.late = true;
+                Redraw::Later
+            }
+        }
+    }
+
+    pub fn settle(&mut self) -> bool {
+        self.stage = Stage::Still;
+        std::mem::take(&mut self.late)
+    }
+
+    pub fn close(&mut self) {
+        *self = Entrance::default();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,5 +450,40 @@ mod tests {
         assert_eq!(from_text(&to_text(&l)), l);
         assert_eq!(from_text(""), default_layout());
         assert_eq!(from_text("wifi,wifi,nope,sound"), vec![Kind::Wifi, Kind::Sound]);
+    }
+
+    #[test]
+    fn news_before_the_entrance_keeps_the_stagger() {
+        let mut e = Entrance::default();
+        assert_eq!(e.news(), Redraw::Now);
+        e.open();
+        assert_eq!(e.news(), Redraw::Staged);
+        assert_eq!(e.news(), Redraw::Staged);
+        e.play();
+        assert!(!e.settle());
+    }
+
+    #[test]
+    fn news_during_the_entrance_waits_for_its_end() {
+        let mut e = Entrance::default();
+        e.open();
+        e.play();
+        assert_eq!(e.news(), Redraw::Later);
+        assert!(e.settle());
+        assert_eq!(e.news(), Redraw::Now);
+        assert!(!e.settle());
+    }
+
+    #[test]
+    fn closing_forgets_the_waiting_news() {
+        let mut e = Entrance::default();
+        e.open();
+        e.play();
+        e.news();
+        e.close();
+        assert_eq!(e.news(), Redraw::Now);
+        e.open();
+        e.play();
+        assert!(!e.settle());
     }
 }

@@ -111,6 +111,22 @@ pub fn spot_look() -> Look {
     settings::spot_look(&get(), sys::apps_dark())
 }
 
+pub fn sheet_look() -> Look {
+    settings::sheet_look(&get(), sys::apps_dark())
+}
+
+pub fn notice_look() -> Look {
+    settings::notice_look(&get(), sys::apps_dark())
+}
+
+pub fn row_look() -> Look {
+    settings::row_look(&get(), sys::apps_dark())
+}
+
+pub fn spaces_look() -> Look {
+    settings::spaces_look(&get(), sys::apps_dark())
+}
+
 pub fn control_look() -> Look {
     settings::control_look(&get(), sys::apps_dark())
 }

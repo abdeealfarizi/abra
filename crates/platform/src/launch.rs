@@ -3,7 +3,7 @@ use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_ESCAPE,
 };
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GetForegroundWindow, GetWindowThreadProcessId, PostMessageW, SC_TASKLIST, SW_SHOWNORMAL,
     WM_SYSCOMMAND,
@@ -43,6 +43,16 @@ pub fn open(path: &str) {
     off_thread(move || unsafe {
         if !diverted(&path, "") {
             ShellExecuteW(None, w!("open"), &HSTRING::from(path.as_str()), None, None, SW_SHOWNORMAL);
+        }
+    });
+}
+
+pub fn app(id: &str) {
+    let path = format!("shell:AppsFolder\\{id}");
+    off_thread(move || unsafe {
+        let name = HSTRING::from(path.as_str());
+        if SHCreateItemFromParsingName::<_, _, IShellItem>(&name, None).is_ok() {
+            ShellExecuteW(None, w!("open"), &name, None, None, SW_SHOWNORMAL);
         }
     });
 }
@@ -93,6 +103,15 @@ pub fn toggle_start(was_open_at_press: bool) {
 
 pub fn properties(path: &str) -> bool {
     shell_verb(path, w!("properties"), false)
+}
+
+pub fn edit_picture(path: &str) {
+    let path = path.to_string();
+    off_thread(move || {
+        if !shell_verb(&path, w!("edit"), true) {
+            run_visible("mspaint.exe", &format!("\"{path}\""));
+        }
+    });
 }
 
 pub fn eject(drive: &str) {

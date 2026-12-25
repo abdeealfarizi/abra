@@ -10,9 +10,10 @@ pub enum Access {
     Wifi,
     Radios,
     Calendar,
+    Notices,
 }
 
-pub const ALL: [Access; 3] = [Access::Wifi, Access::Radios, Access::Calendar];
+pub const ALL: [Access; 4] = [Access::Wifi, Access::Radios, Access::Calendar, Access::Notices];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Consent {
@@ -39,6 +40,7 @@ impl Access {
             Access::Wifi => "ms-settings:privacy-location",
             Access::Radios => "ms-settings:privacy-radios",
             Access::Calendar => "ms-settings:privacy-calendar",
+            Access::Notices => "ms-settings:privacy-notifications",
         }
     }
 
@@ -47,6 +49,7 @@ impl Access {
             Access::Wifi => "wiFiControl",
             Access::Radios => "radios",
             Access::Calendar => "appointments",
+            Access::Notices => "userNotificationListener",
         };
         AppCapability::Create(&HSTRING::from(name)).ok()
     }

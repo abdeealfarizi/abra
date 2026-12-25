@@ -3,7 +3,7 @@ use nacre_core::lift;
 use nacre_ui::gfx::Gfx;
 use nacre_ui::host::{attach, Surface};
 use windows::core::w;
-use windows::UI::Composition::{CompositionStretch, Compositor, SpriteVisual};
+use windows::UI::Composition::{CompositionNineGridBrush, CompositionStretch, Compositor, SpriteVisual};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -20,6 +20,7 @@ pub struct Lift {
     drawn: Option<(i32, i32)>,
     margin: i32,
     parts: Vec<SpriteVisual>,
+    cast: &'static lift::Cast,
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -28,6 +29,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
+}
+
+pub fn shade(comp: &Compositor, gfx: &Gfx, radius: f32, scale: f32, cast: &lift::Cast) -> Result<(CompositionNineGridBrush, i32)> {
+    let l = lift::render_cast(radius, scale, cast);
+    let src = comp.CreateSurfaceBrushWithSurface(&gfx.surface_from_bgra(l.side, l.side, &l.bgra)?)?;
+    src.SetStretch(CompositionStretch::Fill)?;
+    let grid = comp.CreateNineGridBrush()?;
+    grid.SetSource(&src)?;
+    grid.SetInsets(l.margin as f32 + (radius * scale).floor())?;
+    Ok((grid, l.margin as i32))
 }
 
 impl Lift {
@@ -48,7 +59,7 @@ impl Lift {
             Ok((surface, sprite))
         };
         match build() {
-            Ok((surface, sprite)) => Ok(Lift { hwnd, comp: comp.clone(), surface, sprite, drawn: None, margin: 0, parts: Vec::new() }),
+            Ok((surface, sprite)) => Ok(Lift { hwnd, comp: comp.clone(), surface, sprite, drawn: None, margin: 0, parts: Vec::new(), cast: &lift::PANEL }),
             Err(e) => {
                 unsafe {
                     let _ = DestroyWindow(hwnd);
@@ -58,12 +69,18 @@ impl Lift {
         }
     }
 
+    pub fn window(comp: &Compositor) -> Result<Lift> {
+        let mut l = Lift::new(comp)?;
+        l.cast = &lift::WINDOW;
+        Ok(l)
+    }
+
     fn paint(&mut self, gfx: &Gfx, radius: f32, scale: f32) -> Result<()> {
         let key = ((radius * 10.0) as i32, (scale * 100.0) as i32);
         if self.drawn == Some(key) {
             return Ok(());
         }
-        let l = lift::render(radius, scale);
+        let l = lift::render_cast(radius, scale, self.cast);
         let src = self.comp.CreateSurfaceBrushWithSurface(&gfx.surface_from_bgra(l.side, l.side, &l.bgra)?)?;
         src.SetStretch(CompositionStretch::Fill)?;
         let grid = self.comp.CreateNineGridBrush()?;
@@ -104,13 +121,8 @@ impl Lift {
     }
 
     pub fn cover(&mut self, gfx: &Gfx, under: HWND, area: (i32, i32, i32, i32), radius: f32, scale: f32, bodies: &[Body]) -> Result<()> {
-        let l = lift::render(radius, scale);
-        let src = self.comp.CreateSurfaceBrushWithSurface(&gfx.surface_from_bgra(l.side, l.side, &l.bgra)?)?;
-        src.SetStretch(CompositionStretch::Fill)?;
-        let grid = self.comp.CreateNineGridBrush()?;
-        grid.SetSource(&src)?;
-        grid.SetInsets(l.margin as f32 + (radius * scale).floor())?;
-        self.margin = l.margin as i32;
+        let (grid, margin) = shade(&self.comp, gfx, radius, scale, &lift::PANEL)?;
+        self.margin = margin;
         self.sprite.SetSize(Vector2 { X: 0.0, Y: 0.0 })?;
         for old in self.parts.drain(..) {
             self.surface.root.Children()?.Remove(&old)?;

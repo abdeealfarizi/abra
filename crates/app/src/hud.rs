@@ -533,6 +533,10 @@ impl Hud {
     fn on_message(&mut self, m: u32, w: WPARAM, l: LPARAM) {
         match m {
             WM_VOLUME | WM_BRIGHT => {
+                if w.0 == 0 {
+                    self.update_values(false);
+                    return;
+                }
                 if ENABLED.load(Ordering::Relaxed) {
                     osd::hide_native();
                 }

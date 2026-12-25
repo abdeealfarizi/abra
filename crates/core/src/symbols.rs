@@ -116,6 +116,10 @@ pub enum Sym {
     ChevronUp,
     Pencil,
     Eject,
+    Nib,
+    QuarterTurn,
+    Bell,
+    Cross,
 }
 
 pub fn for_command(id: usize) -> Option<Sym> {

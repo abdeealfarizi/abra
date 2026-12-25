@@ -60,7 +60,6 @@ struct Setup {
     dpi: f32,
     step: u8,
     word: usize,
-    hover: bool,
     down: Option<Hit>,
     spots: Vec<(Rect, Hit)>,
     solo: bool,
@@ -120,7 +119,7 @@ fn create(comp: &Compositor, step: u8, solo: bool) -> windows_core::Result<()> {
     let board = consent::board(move || unsafe {
         let _ = PostMessageW(Some(HWND(target as *mut _)), WM_ACCESS, WPARAM(0), LPARAM(0));
     });
-    WIN.with(|c| *c.borrow_mut() = Some(Setup { popup, sprite, gfx, comp: comp.clone(), dpi, step, word: 0, hover: false, down: None, spots: vec![], solo, told: false, board, states: None }));
+    WIN.with(|c| *c.borrow_mut() = Some(Setup { popup, sprite, gfx, comp: comp.clone(), dpi, step, word: 0, down: None, spots: vec![], solo, told: false, board, states: None }));
     prefs::listen(hwnd);
     with(|a| {
         a.draw();
@@ -170,7 +169,7 @@ impl Setup {
         let mut p = Page::new(self.popup.rect.2 as u32, self.popup.rect.3 as u32, d);
         self.spots.clear();
         let pressed = (self.down == Some(Hit::Close)).then_some(Button::Close);
-        let (lw, lh, dots) = lights::render_some(d, self.hover, pressed, &[Button::Close], if dark { 84 } else { 214 });
+        let (lw, lh, dots) = lights::render_some(d, pressed, &[Button::Close], if dark { 84 } else { 214 });
         p.put(&dots, lw, lh, LIGHTS_AT.0, LIGHTS_AT.1, None);
         match self.step {
             0 => self.hello(&mut p, &ink, &s),
@@ -372,23 +371,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(if over { HTCLIENT } else { HTCAPTION } as isize)
         }
         WM_MOUSEMOVE => {
-            let (x, y) = point(lp);
-            with(|a| {
-                let near = (y as f32) < 40.0 * a.dpi && (x as f32) < 84.0 * a.dpi;
-                let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
-                let _ = TrackMouseEvent(&mut t);
-                if near != a.hover {
-                    a.hover = near;
-                    a.draw();
-                }
-            });
+            let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+            let _ = TrackMouseEvent(&mut t);
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
             with(|a| {
-                if a.hover || a.down.is_some() {
-                    a.hover = false;
-                    a.down = None;
+                if a.down.take().is_some() {
                     a.draw();
                 }
             });

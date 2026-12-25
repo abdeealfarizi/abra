@@ -21,11 +21,11 @@ impl Button {
         }
     }
 
-    fn colors(self) -> ([u8; 3], [u8; 3], [u8; 3]) {
+    fn colors(self) -> ([u8; 3], [u8; 3]) {
         match self {
-            Button::Close => ([255, 95, 87], [226, 70, 63], [77, 0, 0]),
-            Button::Minimize => ([254, 188, 46], [225, 161, 22], [153, 87, 0]),
-            Button::Zoom => ([40, 200, 64], [18, 172, 40], [0, 100, 0]),
+            Button::Close => ([255, 95, 87], [226, 70, 63]),
+            Button::Minimize => ([254, 188, 46], [225, 161, 22]),
+            Button::Zoom => ([40, 200, 64], [18, 172, 40]),
         }
     }
 }
@@ -53,34 +53,11 @@ pub fn hit(x: f32, y: f32, scale: f32) -> Option<Button> {
     })
 }
 
-fn segment_dist(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-    ((p.0 - a.0 - t * dx).powi(2) + (p.1 - a.1 - t * dy).powi(2)).sqrt()
+pub fn render(scale: f32, pressed: Option<Button>) -> (u32, u32, Vec<u8>) {
+    render_some(scale, pressed, &Button::ALL, 0)
 }
 
-fn in_triangle(p: (f32, f32), a: (f32, f32), b: (f32, f32), c: (f32, f32)) -> bool {
-    let side = |p1: (f32, f32), p2: (f32, f32)| (p.0 - p2.0) * (p1.1 - p2.1) - (p1.0 - p2.0) * (p.1 - p2.1);
-    let (d1, d2, d3) = (side(a, b), side(b, c), side(c, a));
-    let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
-    let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
-    !(neg && pos)
-}
-
-fn glyph(b: Button, u: f32, v: f32) -> bool {
-    let p = (u, v);
-    match b {
-        Button::Close => segment_dist(p, (-2.4, -2.4), (2.4, 2.4)) <= 0.6 || segment_dist(p, (-2.4, 2.4), (2.4, -2.4)) <= 0.6,
-        Button::Minimize => segment_dist(p, (-3.0, 0.0), (3.0, 0.0)) <= 0.65,
-        Button::Zoom => in_triangle(p, (-3.1, -3.1), (1.3, -3.1), (-3.1, 1.3)) || in_triangle(p, (3.1, 3.1), (-1.3, 3.1), (3.1, -1.3)),
-    }
-}
-
-pub fn render(scale: f32, glyphs: bool, pressed: Option<Button>) -> (u32, u32, Vec<u8>) {
-    render_some(scale, glyphs, pressed, &Button::ALL, 0)
-}
-
-pub fn render_some(scale: f32, glyphs: bool, pressed: Option<Button>, live: &[Button], grey: u8) -> (u32, u32, Vec<u8>) {
+pub fn render_some(scale: f32, pressed: Option<Button>, live: &[Button], grey: u8) -> (u32, u32, Vec<u8>) {
     let (w, h) = size(scale);
     let mut out = vec![0u8; (w * h * 4) as usize];
     const SS: usize = 4;
@@ -99,7 +76,7 @@ pub fn render_some(scale: f32, glyphs: bool, pressed: Option<Button>, live: &[Bu
                         if d > r {
                             continue;
                         }
-                        let c = shade(b, (u, v), live.contains(&b), grey, glyphs, pressed == Some(b));
+                        let c = shade(b, d, live.contains(&b), grey, pressed == Some(b));
                         acc[0] += c[2] as f32;
                         acc[1] += c[1] as f32;
                         acc[2] += c[0] as f32;
@@ -119,16 +96,13 @@ pub fn render_some(scale: f32, glyphs: bool, pressed: Option<Button>, live: &[Bu
 
 pub const BIG: f32 = 14.0;
 
-fn shade(b: Button, (u, v): (f32, f32), on: bool, grey: u8, glyphs: bool, pressed: bool) -> [u8; 3] {
-    let (fill, border, mark) = if on { b.colors() } else { ([grey; 3], [grey; 3], [grey; 3]) };
-    if glyphs && glyph(b, u, v) {
-        return mark;
-    }
-    let c = if u.hypot(v) > DIAMETER / 2.0 - 0.5 { border } else { fill };
+fn shade(b: Button, from_center: f32, on: bool, grey: u8, pressed: bool) -> [u8; 3] {
+    let (fill, border) = if on { b.colors() } else { ([grey; 3], [grey; 3]) };
+    let c = if from_center > DIAMETER / 2.0 - 0.5 { border } else { fill };
     if pressed { c.map(|k| (k as f32 * 0.82) as u8) } else { c }
 }
 
-pub fn dot(b: Button, scale: f32, glyphs: bool, pressed: bool, grey: Option<u8>) -> (u32, Vec<u8>) {
+pub fn dot(b: Button, scale: f32, pressed: bool, grey: Option<u8>) -> (u32, Vec<u8>) {
     const SS: usize = 5;
     let k = scale * BIG / DIAMETER;
     let n = (BIG * scale).ceil() as usize + 2;
@@ -138,9 +112,9 @@ pub fn dot(b: Button, scale: f32, glyphs: bool, pressed: bool, grey: Option<u8>)
         let mut sum = [0.0; 4];
         for j in 0..SS * SS {
             let at = |cell: usize, sub: usize| ((cell * SS + sub) as f32 + 0.5 - half) / SS as f32 / k;
-            let p = (at(i % n, j % SS), at(i / n, j / SS));
-            if p.0.hypot(p.1) <= DIAMETER / 2.0 {
-                let c = shade(b, p, grey.is_none(), grey.unwrap_or(0), glyphs, pressed);
+            let from_center = at(i % n, j % SS).hypot(at(i / n, j / SS));
+            if from_center <= DIAMETER / 2.0 {
+                let c = shade(b, from_center, grey.is_none(), grey.unwrap_or(0), pressed);
                 for (s, v) in sum.iter_mut().zip([c[2], c[1], c[0], 255]) {
                     *s += v as f32;
                 }
@@ -298,7 +272,7 @@ mod tests {
     fn one_big_light_sits_in_the_middle_of_its_picture() {
         for scale in [1.0, 1.25, 1.5, 2.0] {
             for b in Button::ALL {
-                let (n, px) = dot(b, scale, false, false, None);
+                let (n, px) = dot(b, scale, false, None);
                 assert_eq!(px.len(), (n * n * 4) as usize);
                 let a = |x: u32, y: u32| px[((y * n + x) * 4 + 3) as usize];
                 let across = (0..n).map(|x| a(x, n / 2) as f32 / 255.0).sum::<f32>() / scale;
@@ -310,9 +284,9 @@ mod tests {
     }
 
     #[test]
-    fn a_grey_light_has_no_sign() {
-        let (_, off) = dot(Button::Close, 1.0, true, false, Some(212));
-        assert_eq!(off, dot(Button::Zoom, 1.0, false, false, Some(212)).1);
+    fn grey_lights_all_look_the_same() {
+        let (_, off) = dot(Button::Close, 1.0, false, Some(212));
+        assert_eq!(off, dot(Button::Zoom, 1.0, false, Some(212)).1);
     }
 
     #[test]
@@ -332,19 +306,33 @@ mod tests {
     }
 
     #[test]
-    fn render_is_premultiplied_and_glyphs_only_on_hover() {
-        let (w, h, plain) = render(1.0, false, None);
+    fn render_is_premultiplied_and_darkens_when_pressed() {
+        let (w, h, plain) = render(1.0, None);
         assert_eq!(plain.len(), (w * h * 4) as usize);
         assert!(plain.chunks(4).all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
         let mid = ((10 * w + 10) * 4) as usize;
         assert_eq!(&plain[mid..mid + 4], &[87, 95, 255, 255]);
-        let corner = 0;
-        assert_eq!(plain[corner + 3], 0);
-        let (_, _, hover) = render(1.0, true, None);
-        assert_ne!(plain, hover);
-        let (_, _, down) = render(1.0, false, Some(Button::Minimize));
+        assert_eq!(plain[3], 0);
+        let (_, _, down) = render(1.0, Some(Button::Minimize));
         let m = ((10 * w + 30) * 4) as usize;
         assert!(down[m + 2] < plain[m + 2]);
+    }
+
+    #[test]
+    fn the_face_of_a_light_is_one_plain_color() {
+        for b in Button::ALL {
+            let (n, px) = dot(b, 2.0, false, None);
+            let mid = n as f32 / 2.0;
+            let at = |x: u32, y: u32| &px[((y * n + x) * 4) as usize..][..4];
+            let face = at(n / 2, n / 2);
+            for y in 0..n {
+                for x in 0..n {
+                    if (x as f32 + 0.5 - mid).hypot(y as f32 + 0.5 - mid) < BIG - 3.0 {
+                        assert_eq!(at(x, y), face);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
