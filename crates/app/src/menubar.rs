@@ -34,7 +34,14 @@ const T_APP: usize = 3;
 const T_FS: usize = 4;
 const T_SIG: usize = 5;
 const T_EDGE: usize = 6;
+const T_WALL: usize = 7;
+// Windows announces a new wallpaper before it reports its path, so look again once it has settled.
+const WALL_SETTLE_MS: u32 = 1_500;
 const WM_RAIL_EDGE: u32 = WM_APP + 76;
+// Dark ink used on light Rail backgrounds.
+const DARK_INK: [u8; 3] = [18, 18, 22];
+// Average opacity of the black top shade under a transparent Rail (stops 40, 18, 0 of 255).
+const RAIL_SHADE: f32 = 0.07;
 static RAIL_SMART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static RAIL_EDGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static RAIL_ZONE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(40);
@@ -85,6 +92,8 @@ struct Bar {
     bt: Option<bool>,
     radios: Option<radio::Radios>,
     dark_text: bool,
+    // The wallpaper behind the transparent Rail is light enough that dark text reads better.
+    wall_light: bool,
     shadow: bool,
     native: Vec<nacre_platform::menus::Top>,
     native_hwnd: isize,
@@ -229,6 +238,7 @@ fn apply_prefs() {
                     services::register_bar(hwnd);
                     with_bar(|b| {
                         b.refresh_app();
+                        b.measure_wall();
                         b.relayout();
                         b.render();
                         b.sync_behavior();
@@ -379,6 +389,7 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
         bt: None,
         radios: Some(radios),
         dark_text: false,
+        wall_light: false,
         shadow: false,
         native: vec![],
         native_hwnd: 0,
@@ -467,7 +478,7 @@ impl Bar {
         if self.shadow {
             [0, 0, 0]
         } else if self.dark_text {
-            [18, 18, 22]
+            DARK_INK
         } else {
             [255, 255, 255]
         }
@@ -545,7 +556,8 @@ impl Bar {
         use nacre_core::settings::BarStyle;
         let before = self.dark_text;
         let p = prefs::get();
-        self.dark_text = p.menubar_glass && !p.menubar_material && p.menubar_style == BarStyle::Light;
+        let clear = !p.menubar_glass && !p.menubar_material;
+        self.dark_text = (p.menubar_glass && !p.menubar_material && p.menubar_style == BarStyle::Light) || (clear && self.wall_light);
         before != self.dark_text
     }
 
@@ -556,7 +568,39 @@ impl Bar {
         }
     }
 
+    /// Looks at the wallpaper behind the transparent Rail and decides whether dark text
+    /// (without the shadow pass) reads better than white. Returns whether that changed.
+    fn measure_wall(&mut self) -> bool {
+        let p = prefs::get();
+        let light = if !p.menubar_glass && !p.menubar_material {
+            let virt = nacre_platform::monitors::list().iter().fold(None::<(i32, i32, i32, i32)>, |acc, m| {
+                let a = m.area;
+                Some(match acc {
+                    None => (a.x, a.y, a.x + a.w, a.y + a.h),
+                    Some((l, t, r, b)) => (l.min(a.x), t.min(a.y), r.max(a.x + a.w), b.max(a.y + a.h)),
+                })
+            });
+            let virt = virt.map(|(l, t, r, b)| nacre_core::display::Area::new(l, t, r - l, b - t)).unwrap_or(self.area);
+            match nacre_platform::wallpaper::top_luminance(self.area, virt, self.h) {
+                Some(lum) => {
+                    let dark = nacre_core::wallpaper::prefers_dark_text(lum * (1.0 - RAIL_SHADE), DARK_INK);
+                    if dark != self.wall_light {
+                        log::line("menubar", &format!("wallpaper luminance {lum:.3}: dark text {dark}"));
+                    }
+                    dark
+                }
+                None => false,
+            }
+        } else {
+            false
+        };
+        let changed = light != self.wall_light;
+        self.wall_light = light;
+        changed
+    }
+
     fn apply_look(&mut self) {
+        self.measure_wall();
         self.update_text_color();
         self.apply_bg();
         self.cache.clear();
@@ -1435,6 +1479,17 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        // New wallpaper or new monitor layout: the strip behind the Rail may have changed
+        // brightness. The sampler caches by file, so other setting changes cost little.
+        WM_SETTINGCHANGE | WM_DISPLAYCHANGE => {
+            SetTimer(Some(hwnd), T_WALL, WALL_SETTLE_MS, None);
+            with_bar(|b| {
+                if b.measure_wall() {
+                    b.recheck_color();
+                }
+            });
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
         WM_MOUSEMOVE => {
             let (x, _) = xy(lp);
             with_bar(|b| {
@@ -1527,6 +1582,15 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 }
                 b.relayout();
                 b.render();
+            });
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == T_WALL => {
+            let _ = KillTimer(Some(hwnd), T_WALL);
+            with_bar(|b| {
+                if b.measure_wall() {
+                    b.recheck_color();
+                }
             });
             LRESULT(0)
         }
