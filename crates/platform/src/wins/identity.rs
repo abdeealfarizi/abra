@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
@@ -94,6 +97,57 @@ pub fn packaged_shell_path(path: &str) -> Option<String> {
     r
 }
 
+pub fn is_web_app_args(args: &str) -> bool {
+    let lower = args.to_ascii_lowercase();
+    lower.contains("-taskbar-tab") || lower.contains("--app-id=")
+}
+
+/// Edge installs its web apps as small packages of their own, so their windows
+/// carry a packaged AUMID (`family_publisher!App`) while the process is still
+/// `msedge.exe`. The Start entry of a package has no link arguments to read.
+pub fn is_edge_app(aumid: &str, exe_file: &str) -> bool {
+    let Some((family, app)) = aumid.split_once('!') else { return false };
+    let publisher = family.rsplit_once('_').map(|(_, p)| p).unwrap_or("");
+    exe_file.eq_ignore_ascii_case("msedge.exe")
+        && !app.is_empty()
+        && publisher.len() == 13
+        && publisher.chars().all(|c| c.is_ascii_alphanumeric())
+        && !family.to_ascii_lowercase().starts_with("microsoft.microsoftedge")
+}
+
+fn link_args(aumid: &str) -> Option<String> {
+    use windows::core::HSTRING;
+    use windows::Win32::Storage::EnhancedStorage::PKEY_Link_Arguments;
+    use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName};
+    unsafe {
+        let item: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(shell_path(aumid)), None).ok()?;
+        let args = match item.GetString(&PKEY_Link_Arguments) {
+            Ok(p) => {
+                let text = p.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(p.0 as *const _));
+                text
+            }
+            Err(_) => String::new(),
+        };
+        Some(args)
+    }
+}
+
+static WEB_APPS: Mutex<Option<HashMap<String, (Option<bool>, Instant)>>> = Mutex::new(None);
+
+const RETRY: Duration = Duration::from_secs(30);
+
+pub fn is_web_app(aumid: &str) -> bool {
+    if let Some((v, at)) = WEB_APPS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(aumid).copied()) {
+        if v.is_some() || at.elapsed() < RETRY {
+            return v.unwrap_or(false);
+        }
+    }
+    let v = link_args(aumid).map(|a| is_web_app_args(&a));
+    WEB_APPS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(aumid.to_string(), (v, Instant::now()));
+    v.unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,5 +194,24 @@ mod tests {
         assert_eq!(packaged_shell_path(r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"), None);
         assert_eq!(packaged_shell_path(r"C:\Users\u\AppData\Local\Microsoft\WindowsApps\wt.exe"), None);
         assert_eq!(packaged_shell_path(r"C:\Users\u\AppData\Local\Microsoft\WindowsApps\Microsoft.WindowsTerminal_8wekyb3d8bbwe\wt.exe"), None);
+    }
+
+    #[test]
+    fn edge_web_apps_are_known_by_their_package() {
+        assert!(is_edge_app("example.com-6900CD12_40xaz9sbqjac6!App", "msedge.exe"));
+        assert!(!is_edge_app("MSEdge", "msedge.exe"));
+        assert!(!is_edge_app("Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!App", "msedge.exe"));
+        assert!(!is_edge_app("example.com-6900CD12_40xaz9sbqjac6!App", "other.exe"));
+        assert!(!is_edge_app("example!App", "msedge.exe"));
+    }
+
+    #[test]
+    fn only_web_app_shortcuts_split_from_their_browser() {
+        assert!(!is_web_app_args(""));
+        assert!(!is_web_app_args("--source-shortcut-location=start-menu"));
+        assert!(!is_web_app_args("--profile-directory=\"Profile 1\""));
+        assert!(is_web_app_args("\"-taskbar-tab\" \"0000\" \"-new-window\" \"https://example.com/\""));
+        assert!(is_web_app_args("--profile-directory=Default --app-id=abcdef"));
+        assert!(is_web_app_args("--profile-directory=Default --APP-ID=abcdef --app-url=https://example.com/"));
     }
 }
