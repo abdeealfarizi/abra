@@ -138,6 +138,7 @@ enum Action {
     RecentApps,
     DockStart,
     DockLaunchpad,
+    HudPercent,
     AboveFull,
     ClipHistory,
     MacKeys,
@@ -897,6 +898,7 @@ impl Win {
                         RowDef::Toggle(prefs::tr("Sembunyikan ikon desktop saat ABRA berjalan"), s.hide_desktop_icons, Action::HideIcons),
                         RowDef::Toggle(prefs::tr("Selalu di atas jendela layar penuh"), s.above_fullscreen, Action::AboveFull),
                         RowDef::Toggle(prefs::tr("Pintasan cepat (Alt+` ganti jendela app)"), s.mac_shortcuts, Action::MacKeys),
+                        RowDef::Toggle(prefs::tr("Persentase di bilah volume & kecerahan"), s.hud_percent, Action::HudPercent),
                     ],
                 ),
                 (
@@ -1919,6 +1921,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::DownloadsStack) => prefs::update(|s| s.downloads_stack = !s.downloads_stack),
                 Some(Action::RecentApps) => prefs::update(|s| s.recent_apps = !s.recent_apps),
                 Some(Action::DockStart) => prefs::update(|s| s.dock_start = !s.dock_start),
+                Some(Action::HudPercent) => prefs::update(|s| s.hud_percent = !s.hud_percent),
                 Some(Action::DockLaunchpad) => prefs::update(|s| s.dock_launchpad = !s.dock_launchpad),
                 Some(Action::HideIcons) => prefs::update(|s| s.hide_desktop_icons = !s.hide_desktop_icons),
                 Some(Action::BarStyle(m)) => prefs::update(|s| match m {
