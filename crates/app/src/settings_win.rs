@@ -124,6 +124,9 @@ enum Action {
     DockOn,
     MenuBarOn,
     Clock24,
+    RailTray,
+    RailTrayColor,
+    TrayApp(u32),
     BarStyle(u8),
     HotCycle(usize),
     StageOn,
@@ -194,6 +197,20 @@ enum Thumb {
 const ACCENT_KEEP: u8 = 254;
 
 const ACCENT_NAMES: [&str; 9] = ["Multiwarna", "Biru", "Ungu", "Merah Muda", "Merah", "Oranye", "Kuning", "Hijau", "Grafit"];
+
+/// Labels are `&'static str`; tray app names are few and bounded, so each
+/// distinct one is leaked once.
+fn intern(s: String) -> &'static str {
+    static SEEN: std::sync::Mutex<Option<std::collections::HashMap<String, &'static str>>> = std::sync::Mutex::new(None);
+    let mut g = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let map = g.get_or_insert_with(std::collections::HashMap::new);
+    if let Some(v) = map.get(&s) {
+        return v;
+    }
+    let v: &'static str = Box::leak(s.clone().into_boxed_str());
+    map.insert(s, v);
+    v
+}
 
 fn row_label(r: &RowDef) -> &'static str {
     match r {
@@ -1029,7 +1046,7 @@ impl Win {
                         nacre_core::settings::BarStyle::Dark => 2,
                     }
                 };
-                vec![(
+                let mut groups = vec![(
                     None,
                     vec![
                         RowDef::Toggle(prefs::tr("Aktifkan Rail"), s.menubar, Action::MenuBarOn),
@@ -1047,6 +1064,7 @@ impl Win {
                             cur,
                         ),
                         RowDef::Toggle(prefs::tr("Jam 24 jam"), s.clock_24h, Action::Clock24),
+                        RowDef::Toggle(prefs::tr("Ikon tray di Rail"), s.rail_tray, Action::RailTray),
                         RowDef::Seg(
                             prefs::tr("Persentase baterai"),
                             vec![(prefs::tr("Di dalam"), Action::BatteryPct(1)), (prefs::tr("Di luar"), Action::BatteryPct(2)), (prefs::tr("Sembunyi"), Action::BatteryPct(0))],
@@ -1071,7 +1089,22 @@ impl Win {
                         }
                         rows
                     },
-                )]
+                )];
+                if s.rail_tray {
+                    let rows = &mut groups[0].1;
+                    let at = rows.iter().position(|r| matches!(r, RowDef::Toggle(_, _, Action::RailTray))).map_or(rows.len(), |i| i + 1);
+                    rows.insert(at, RowDef::Toggle(prefs::tr("Warna asli ikon tray"), s.rail_tray_color, Action::RailTrayColor));
+                }
+                if s.menubar && s.rail_tray {
+                    let apps = crate::menubar::tray_apps();
+                    if !apps.is_empty() {
+                        groups.push((
+                            Some(prefs::tr("Ikon yang tampil di Rail")),
+                            apps.into_iter().map(|(k, name, on)| RowDef::Toggle(intern(name), on, Action::TrayApp(k))).collect(),
+                        ));
+                    }
+                }
+                groups
             }
             4 => {
                 use nacre_core::settings::IconStyle;
@@ -1942,6 +1975,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     }
                 }),
                 Some(Action::Clock24) => prefs::update(|s| s.clock_24h = !s.clock_24h),
+                Some(Action::RailTray) => prefs::update(|s| s.rail_tray = !s.rail_tray),
+                Some(Action::RailTrayColor) => prefs::update(|s| s.rail_tray_color = !s.rail_tray_color),
+                Some(Action::TrayApp(k)) => crate::menubar::toggle_tray_app(k),
                 Some(Action::DockOn) => prefs::update(|s| s.dock_enabled = !s.dock_enabled),
                 Some(Action::NotchOn) => prefs::update(|s| s.notch_enabled = !s.notch_enabled),
                 Some(Action::Refraction) => prefs::update(|s| s.refraction = !s.refraction),

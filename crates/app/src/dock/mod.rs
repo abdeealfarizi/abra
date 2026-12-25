@@ -2,7 +2,7 @@ mod custom_icons;
 pub mod menu;
 mod pins;
 mod preview;
-mod tooltip;
+pub mod tooltip;
 mod view;
 
 use crate::paths;

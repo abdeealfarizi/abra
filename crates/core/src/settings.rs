@@ -390,6 +390,8 @@ pub struct Settings {
     pub dock_reveal: Reveal,
     pub rail_reveal: Reveal,
     pub notch_reveal: Reveal,
+    pub rail_tray: bool,
+    pub rail_tray_color: bool,
     pub notch_scale: u8,
     pub island_gap: u8,
     pub update_check: bool,
@@ -490,6 +492,8 @@ impl Default for Settings {
             dock_reveal: Reveal::Quick,
             rail_reveal: Reveal::Quick,
             notch_reveal: Reveal::Quick,
+            rail_tray: false,
+            rail_tray_color: false,
             notch_scale: 100,
             island_gap: 7,
             update_check: true,
@@ -729,6 +733,8 @@ impl Settings {
                 "dock_reveal" => s.dock_reveal = Reveal::parse(v).unwrap_or(s.dock_reveal),
                 "rail_reveal" => s.rail_reveal = Reveal::parse(v).unwrap_or(s.rail_reveal),
                 "notch_reveal" => s.notch_reveal = Reveal::parse(v).unwrap_or(s.notch_reveal),
+                "rail_tray" => s.rail_tray = parse_bool(v).unwrap_or(s.rail_tray),
+                "rail_tray_color" => s.rail_tray_color = parse_bool(v).unwrap_or(s.rail_tray_color),
                 "notch_scale" => s.notch_scale = v.trim_end_matches('%').parse::<u16>().map(|n| n.clamp(80, 130) as u8).unwrap_or(s.notch_scale),
                 "island_gap" => s.island_gap = v.parse::<u16>().map(|n| n.min(40) as u8).unwrap_or(s.island_gap),
                 "update_check" => s.update_check = parse_bool(v).unwrap_or(s.update_check),
@@ -770,7 +776,7 @@ impl Settings {
 
     pub fn serialize(&self) -> String {
         format!(
-            "# ABRA settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\nrefraction={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nover_fullscreen={}\nclipboard_history={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nrail={}\nnotch_scale={}\nisland_gap={}\nupdate_check={}\nnotch_glow={}\npill_devices={}\npill_notices={}\npill_reminders={}\ntodo_hotkey={}\ndeck_screen={}\nrail_screen={}\nnotch_screen={}\nwidget_screen={}\npreset={}\nvisualizer={}\nfont={}\nreduce_motion={}\nfocus_cat={}\nfocus_mins={}\nbreak_mins={}\nfocus_name={}\nmeeting_companion={}\ncapsule={}\ncapsule_layout={}\ncapsule_decor={}\naccent_rgb={}\ndock_reveal={}\nrail_reveal={}\nnotch_reveal={}\ndock_start={}\ndock_launchpad={}\n",
+            "# ABRA settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\nrefraction={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nover_fullscreen={}\nclipboard_history={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nrail={}\nnotch_scale={}\nisland_gap={}\nupdate_check={}\nnotch_glow={}\npill_devices={}\npill_notices={}\npill_reminders={}\ntodo_hotkey={}\ndeck_screen={}\nrail_screen={}\nnotch_screen={}\nwidget_screen={}\npreset={}\nvisualizer={}\nfont={}\nreduce_motion={}\nfocus_cat={}\nfocus_mins={}\nbreak_mins={}\nfocus_name={}\nmeeting_companion={}\ncapsule={}\ncapsule_layout={}\ncapsule_decor={}\naccent_rgb={}\ndock_reveal={}\nrail_reveal={}\nnotch_reveal={}\ndock_start={}\ndock_launchpad={}\nrail_tray={}\nrail_tray_color={}\n",
             self.takeover,
             self.dock.key(),
             self.notch.key(),
@@ -868,7 +874,9 @@ impl Settings {
             self.rail_reveal.key(),
             self.notch_reveal.key(),
             self.dock_start,
-            self.dock_launchpad
+            self.dock_launchpad,
+            self.rail_tray,
+            self.rail_tray_color
         )
     }
 }
@@ -1229,6 +1237,22 @@ menubar_material=true
         let g = Settings::parse("dock_start=banana\n");
         assert!(g.dock_start && g.dock_launchpad);
         let s = Settings { dock_start: false, ..Default::default() };
+        assert_eq!(Settings::parse(&s.serialize()), s);
+    }
+
+    #[test]
+    fn rail_tray_icons_are_single_colour_by_default() {
+        assert!(!Settings::default().rail_tray_color);
+        assert!(Settings::parse(&Settings::parse("rail_tray_color=1\n").serialize()).rail_tray_color);
+        assert!(!Settings::parse("rail_tray_color=banana\n").rail_tray_color);
+    }
+
+    #[test]
+    fn rail_tray_is_off_by_default_and_round_trips() {
+        assert!(!Settings::default().rail_tray);
+        assert!(Settings::parse(&Settings::parse("rail_tray=1\n").serialize()).rail_tray);
+        assert!(!Settings::parse("rail_tray=banana\n").rail_tray);
+        let s = Settings { rail_tray: true, ..Default::default() };
         assert_eq!(Settings::parse(&s.serialize()), s);
     }
 
