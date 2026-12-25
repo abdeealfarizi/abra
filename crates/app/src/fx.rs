@@ -307,8 +307,15 @@ pub fn restore(target: isize, icon: (i32, i32, i32, i32), dock: isize) -> bool {
         fx.play(s.surface.clone(), icon, (x, y, w, h), Kind::Restore);
         fx.snap = Some(s);
         fx.pending_restore = Some((target, dock));
+        let zoomed = unsafe {
+            let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            GetWindowPlacement(HWND(target as *mut _), &mut wp).is_ok() && wp.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0
+        };
+        tracker::expect_foreground(target, (x, y, w, h), zoomed, START_DELAY + Kind::Restore.ms() + 400);
+        let ms = Kind::Restore.ms();
+        let handoff = if genie_on() { (ms as f32 * nacre_core::genie::HANDOFF) as u32 } else { ms - 30 };
         unsafe {
-            SetTimer(Some(fx.hwnd), T_RESTORE, START_DELAY + Kind::Restore.ms() - 30, None);
+            SetTimer(Some(fx.hwnd), T_RESTORE, START_DELAY + handoff, None);
         }
         true
     })
@@ -566,7 +573,7 @@ impl Fx {
     }
 
     fn begin_open(&mut self, h: isize) {
-        if self.opened.contains(&h) || self.opening.as_ref().is_some_and(|o| o.hwnd == h) {
+        if self.opened.contains(&h) || self.opening.as_ref().is_some_and(|o| o.hwnd == h) || self.pending_restore.is_some_and(|(t, _)| t == h) {
             return;
         }
         if !openable(h, self.screen) {
@@ -934,6 +941,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 T_OPEN_END => fx.end_open(),
                 T_CAPTURE | T_REFRESH => fx.capture_current(),
                 T_HIDE => {
+                    if fx.pending_restore.is_some() {
+                        snapshot::dwm_flush();
+                        tracker::clear_expected();
+                    }
                     fx.hide_overlay();
                     fx.pending_restore = None;
                 }

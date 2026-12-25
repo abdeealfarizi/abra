@@ -7,6 +7,7 @@ pub struct Rect {
 }
 
 const LAG: f32 = 0.72;
+pub const HANDOFF: f32 = 0.7;
 const NECK: f32 = 1.55;
 
 fn smooth(x: f32) -> f32 {
@@ -134,6 +135,18 @@ mod tests {
                 let bottom = y + sy * (WIN.h / n as f32);
                 assert!(bottom >= y2 - 0.01, "celah di tau={tau} irisan {i}: bawah {bottom} < atas berikutnya {y2}");
             }
+        }
+    }
+
+    #[test]
+    fn restore_is_already_the_full_window_at_handoff() {
+        let n = 120;
+        let tau = tau_at(HANDOFF, true);
+        for i in 0..n {
+            let ((x, y), (sx, sy)) = slice(i, n, tau, WIN, ICON);
+            let y0 = WIN.y + i as f32 * WIN.h / n as f32;
+            assert!((x - WIN.x).abs() < 0.5 && (y - y0).abs() < 0.5, "irisan {i} belum di tempat: x={x} y={y}");
+            assert!((sx - 1.0).abs() < 1e-3 && sy >= 1.0, "irisan {i} belum penuh: sx={sx} sy={sy}");
         }
     }
 

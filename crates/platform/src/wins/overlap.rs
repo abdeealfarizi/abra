@@ -62,13 +62,51 @@ fn frame_rect(h: HWND) -> Option<RECT> {
     Some(r)
 }
 
+/// Keputusan murni untuk satu jendela; semua koordinat relatif terhadap area monitor.
+pub fn decide(frame: (i32, i32, i32, i32), screen: (i32, i32), work: (i32, i32, i32, i32), zoomed: bool, caption: bool, exclusive: bool, dock: (i32, i32, i32, i32)) -> Overlap {
+    let (l, t, r, b) = frame;
+    let (cx, cy) = ((l + r) / 2, (t + b) / 2);
+    if cx < 0 || cy < 0 || cx >= screen.0 || cy >= screen.1 {
+        return Overlap::default();
+    }
+    let fullscreen = is_fullscreen(frame, screen, work, zoomed, caption) || exclusive;
+    if fullscreen || zoomed {
+        return Overlap { overlapped: true, fullscreen };
+    }
+    let hit = b > dock.1 && t < dock.3 && r > dock.0 && l < dock.2;
+    Overlap { overlapped: hit, fullscreen: false }
+}
+
+/// Jendela yang sedang dipulihkan dari Deck (lihat `tracker::expect_foreground`) dinilai
+/// seperti jendela fokus, memakai kotak akhirnya, bila kotak itu berada di `area`.
+fn incoming_on(dock: (i32, i32, i32, i32), area: nacre_core::display::Area) -> Option<Overlap> {
+    let i = super::tracker::incoming()?;
+    let (x, y, w, hh) = i.rect;
+    if !area.contains(x + w / 2, y + hh / 2) {
+        return None;
+    }
+    let screen = area.size();
+    let h = HWND(i.hwnd as *mut _);
+    let caption = unsafe { GetWindowLongW(h, GWL_STYLE) } as u32 & WS_CAPTION.0 == WS_CAPTION.0;
+    let work = work_area(h).map(|w| (w.0 - area.x, w.1 - area.y, w.2 - area.x, w.3 - area.y)).unwrap_or((0, 0, screen.0, screen.1));
+    let frame = (x - area.x, y - area.y, x + w - area.x, y + hh - area.y);
+    let dock = (dock.0 - area.x, dock.1 - area.y, dock.2 - area.x, dock.3 - area.y);
+    Some(decide(frame, screen, work, i.zoomed, caption, exclusive_fullscreen(), dock))
+}
+
 pub fn evaluate(fg: isize, own_pid: u32, dock: (i32, i32, i32, i32), area: nacre_core::display::Area) -> Overlap {
+    if let Some(o) = incoming_on(dock, area) {
+        return o;
+    }
     judge(fg, own_pid, dock, area, true)
 }
 
 /// Seperti `evaluate`, tetapi per monitor: bila jendela fokus tidak berada di `area`,
 /// yang dinilai adalah jendela teratas (z-order) di monitor itu, bukan jendela fokus.
 pub fn evaluate_on(fg: isize, own_pid: u32, dock: (i32, i32, i32, i32), area: nacre_core::display::Area) -> Overlap {
+    if let Some(o) = incoming_on(dock, area) {
+        return o;
+    }
     if fg != 0 && fg_on(fg, own_pid, area) {
         return judge(fg, own_pid, dock, area, true);
     }
@@ -176,20 +214,11 @@ fn judge(fg: isize, own_pid: u32, dock: (i32, i32, i32, i32), area: nacre_core::
         r.top -= area.y;
         r.bottom -= area.y;
         let dock = (dock.0 - area.x, dock.1 - area.y, dock.2 - area.x, dock.3 - area.y);
-        let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
-        if cx < 0 || cy < 0 || cx >= screen.0 || cy >= screen.1 {
-            return none;
-        }
         let frame = (r.left, r.top, r.right, r.bottom);
         let zoomed = IsZoomed(h).as_bool();
         let caption = GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
         let work = work_area(h).map(|w| (w.0 - area.x, w.1 - area.y, w.2 - area.x, w.3 - area.y)).unwrap_or((0, 0, screen.0, screen.1));
-        let fullscreen = is_fullscreen(frame, screen, work, zoomed, caption) || (d3d && exclusive_fullscreen());
-        if fullscreen || zoomed {
-            return Overlap { overlapped: true, fullscreen };
-        }
-        let hit = r.bottom > dock.1 && r.top < dock.3 && r.right > dock.0 && r.left < dock.2;
-        Overlap { overlapped: hit, fullscreen: false }
+        decide(frame, screen, work, zoomed, caption, d3d && exclusive_fullscreen(), dock)
     }
 }
 
@@ -225,6 +254,18 @@ mod tests {
     fn plain_maximized_window_is_not_fullscreen() {
         assert!(!is_fullscreen((0, 0, 1920, 1080), SCREEN, FULL_WORK, true, true));
         assert!(!is_fullscreen((0, 30, 1920, 1000), SCREEN, RESERVED_WORK, true, true));
+    }
+
+    #[test]
+    fn an_incoming_window_hides_bars_it_will_cover() {
+        let (screen, work) = ((1600, 900), (0, 0, 1600, 900));
+        let visor = (650, 0, 950, 40);
+        let maxed = decide((0, 0, 1600, 900), screen, work, true, true, false, visor);
+        assert_eq!(maxed, Overlap { overlapped: true, fullscreen: false });
+        assert!(decide((600, 20, 1000, 320), screen, work, false, true, false, visor).overlapped);
+        assert!(!decide((100, 300, 500, 600), screen, work, false, true, false, visor).overlapped);
+        assert_eq!(decide((1700, 0, 3300, 900), screen, work, true, true, false, visor), Overlap::default());
+        assert!(decide((0, 0, 1600, 900), screen, work, false, false, false, visor).fullscreen);
     }
 
     #[test]
