@@ -1,4 +1,4 @@
-use nacre_core::dock::items::{name_from_path, stale_name, Pin};
+use nacre_core::dock::items::{format_pins, name_from_path, parse_pins, stale_name, Pin};
 use std::io::Write;
 use std::path::Path;
 
@@ -35,30 +35,27 @@ fn default_pins() -> Vec<Pin> {
 }
 
 pub fn load(path: &Path) -> Vec<Pin> {
+    load_with_separators(path).0
+}
+
+pub fn load_with_separators(path: &Path) -> (Vec<Pin>, Vec<String>) {
     match std::fs::read_to_string(path) {
-        Ok(text) => text
-            .trim_start_matches('\u{feff}')
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .map(|l| match l.split_once('\t') {
-                Some((p, n)) if !n.trim().is_empty() => Pin { path: p.to_string(), name: n.trim().to_string() },
-                _ => Pin { path: l.to_string(), name: name_for(l) },
-            })
-            .collect(),
-        Err(_) => default_pins(),
+        Ok(text) => parse_pins(&text, &name_for),
+        Err(_) => (default_pins(), Vec::new()),
     }
 }
 
 pub fn save(path: &Path, pins: &[Pin]) -> std::io::Result<()> {
+    save_with_separators(path, pins, &[])
+}
+
+pub fn save_with_separators(path: &Path, pins: &[Pin], seps: &[String]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("tmp");
     let mut f = std::fs::File::create(&tmp)?;
-    for p in pins {
-        writeln!(f, "{}\t{}", p.path, p.name)?;
-    }
+    f.write_all(format_pins(pins, seps).as_bytes())?;
     f.sync_all()?;
     drop(f);
     std::fs::rename(&tmp, path)

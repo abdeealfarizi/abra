@@ -6,9 +6,9 @@ mod tooltip;
 mod view;
 
 use crate::paths;
-use nacre_core::dock::items::{key_of, merge, package_family, Item, Pin};
-use nacre_core::dock::layout::{hit, layout, Layout, Metrics, Slot};
-use nacre_core::dock::reorder;
+use nacre_core::dock::items::{hand_over_separator, key_of, merge, package_family, separator_after, separator_before_pins, Item, Pin, LEADING_SEPARATOR};
+use nacre_core::dock::layout::{hit, hit_separator, layout, Layout, Metrics, Slot};
+use nacre_core::dock::reorder::{self, Tok};
 use nacre_core::dock::ring::next_in_ring;
 use nacre_core::visibility::policy::{should_hide, Inputs, Mode};
 use nacre_platform::icons;
@@ -80,6 +80,8 @@ const CMD_TRASH_OPEN: usize = 9;
 const CMD_TRASH_EMPTY: usize = 10;
 const CMD_STACK_FOLDER: usize = 11;
 const CMD_FORGET: usize = 12;
+const CMD_SEP_ADD: usize = 13;
+const CMD_SEP_REMOVE: usize = 14;
 const CMD_STACK: usize = 100;
 const RECENTS_KEEP: usize = 8;
 const RECENTS_SHOW: usize = 3;
@@ -101,6 +103,7 @@ enum Entry {
     Launchpad,
     App(usize),
     Sep,
+    UserSep(Option<usize>),
     Trash,
     Downloads,
 }
@@ -114,6 +117,7 @@ struct MenuInfo {
     item: Option<Item>,
     trash: bool,
     special: Option<&'static str>,
+    sep: Option<String>,
 }
 
 struct Press {
@@ -155,6 +159,7 @@ pub struct Dock {
     opts: Options,
 
     pins: Vec<Pin>,
+    seps: Vec<String>,
     pins_path: PathBuf,
     recents: Vec<Pin>,
     recents_path: PathBuf,
@@ -340,10 +345,10 @@ impl Dock {
             custom_icons::install();
             nacre_platform::iconpack::configure(&paths::config_dir().join("iconpack"), crate::prefs::get().icon_pack);
             let pins_path = paths::config_dir().join("pins.txt");
-            let mut pins = pins::load(&pins_path);
+            let (mut pins, seps) = pins::load_with_separators(&pins_path);
             if pins::refresh_packaged_names(&mut pins) {
                 log::line("pins", "nama app paket diperbarui");
-                if let Err(e) = pins::save(&pins_path, &pins) {
+                if let Err(e) = pins::save_with_separators(&pins_path, &pins, &seps) {
                     log::line("pins", &format!("simpan gagal: {e}"));
                 }
             }
@@ -395,6 +400,7 @@ impl Dock {
                 pad_side: 10.0 * dpi,
                 opts,
                 pins,
+                seps,
                 pins_path,
                 recents,
                 recents_path,
@@ -702,13 +708,19 @@ impl Dock {
             self.entries.push(Entry::Launchpad);
         }
         let pinned = self.items.iter().filter(|i| i.pinned).count();
+        if separator_before_pins(&self.items, &self.seps) {
+            self.entries.push(Entry::UserSep(None));
+        }
         for i in 0..self.items.len() {
-            if i == pinned && pinned > 0 {
+            if i == pinned && pinned > 0 && !matches!(self.entries.last(), Some(Entry::UserSep(_))) {
                 self.entries.push(Entry::Sep);
             }
             self.entries.push(Entry::App(i));
+            if separator_after(&self.items, i, &self.seps) {
+                self.entries.push(Entry::UserSep(Some(i)));
+            }
         }
-        if !self.entries.is_empty() {
+        if !self.entries.is_empty() && !matches!(self.entries.last(), Some(Entry::UserSep(_))) {
             self.entries.push(Entry::Sep);
         }
         if crate::prefs::get().downloads_stack && nacre_platform::downloads::folder().is_some() {
@@ -716,7 +728,7 @@ impl Dock {
         }
         self.entries.push(Entry::Trash);
         for e in &self.entries {
-            self.slots.push(if matches!(e, Entry::Sep) { Slot::Separator } else { Slot::Item });
+            self.slots.push(if matches!(e, Entry::Sep | Entry::UserSep(_)) { Slot::Separator } else { Slot::Item });
         }
 
         if let Ok(kids) = self.content.Children() {
@@ -740,7 +752,7 @@ impl Dock {
                 Entry::Start if custom_icons::has(START_KEY) => View::app(&self.comp, &self.content, START_KEY.to_string(), icon, false, self.dpi),
                 Entry::Start => View::start(&self.comp, &self.content, icon),
                 Entry::Launchpad => View::app(&self.comp, &self.content, LAUNCHPAD_KEY.to_string(), icon, false, self.dpi),
-                Entry::Sep => View::separator(&self.comp, &self.content, self.m.separator, icon),
+                Entry::Sep | Entry::UserSep(_) => View::separator(&self.comp, &self.content, self.m.separator, icon),
                 Entry::Trash => View::app(&self.comp, &self.content, TRASH_PATH.to_string(), icon, false, self.dpi),
                 Entry::Downloads => View::app(&self.comp, &self.content, downloads_key(), icon, false, self.dpi),
                 Entry::App(i) => {
@@ -1215,29 +1227,61 @@ impl Dock {
         self.shift_neighbors(x);
     }
 
+    fn drag_plan(&self, from: usize, x: f32) -> Option<(Vec<usize>, Vec<Tok>, Vec<Tok>)> {
+        let rest = layout(&self.slots, None, self.win.0 as f32, &self.m);
+        let (mut slots, mut toks, mut centers) = (Vec::new(), Vec::new(), Vec::new());
+        for (s, e) in self.entries.iter().enumerate() {
+            let t = match e {
+                Entry::App(i) if self.items.get(*i).is_some_and(|it| it.pinned) => Tok::Pin(*i),
+                Entry::UserSep(_) => Tok::Sep,
+                _ => continue,
+            };
+            let c = rest.cells.get(s)?;
+            slots.push(s);
+            toks.push(t);
+            centers.push(c.x + c.w / 2.0);
+        }
+        let result = reorder::drop_with_separators(&toks, &centers, from, x);
+        Some((slots, toks, result))
+    }
+
     fn shift_neighbors(&mut self, x: f32) {
         let Some(dragged) = self.dragging else { return };
-        let rest = layout(&self.slots, None, self.win.0 as f32, &self.m);
-        let pinned_slots: Vec<usize> = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| matches!(e, Entry::App(i) if self.items.get(*i).is_some_and(|it| it.pinned)))
-            .map(|(s, _)| s)
-            .collect();
-        let Some(from) = pinned_slots.iter().position(|s| *s == dragged) else { return };
-        let centers: Vec<f32> = pinned_slots.iter().map(|s| rest.cells[*s].x + rest.cells[*s].w / 2.0).collect();
-        let mut order = pinned_slots.clone();
-        reorder::move_to(&mut order, from, reorder::target_index(&centers, x));
-        let mut display: Vec<usize> = (0..self.views.len()).collect();
-        for (k, pos) in pinned_slots.iter().enumerate() {
-            display[*pos] = order[k];
+        let Some(from) = self.press.as_ref().and_then(|p| p.pinned_item) else { return };
+        let Some((tok_slots, toks, result)) = self.drag_plan(from, x) else { return };
+        let (Some(&first), Some(&last)) = (tok_slots.first(), tok_slots.last()) else { return };
+        if last + 1 - first != tok_slots.len() {
+            return;
+        }
+        let mut slots = self.slots[..first].to_vec();
+        slots.extend(result.iter().map(|t| if *t == Tok::Sep { Slot::Separator } else { Slot::Item }));
+        slots.extend_from_slice(&self.slots[last + 1..]);
+        let l = layout(&slots, None, self.win.0 as f32, &self.m);
+        let view_of = |t: Tok| toks.iter().position(|o| *o == t).map(|k| tok_slots[k]);
+        let mut free: Vec<usize> = (0..toks.len()).filter(|k| toks[*k] == Tok::Sep).map(|k| tok_slots[k]).collect();
+        free.reverse();
+        let mut display: Vec<Option<usize>> = (0..first).map(Some).collect();
+        for t in &result {
+            display.push(match t {
+                Tok::Pin(_) => view_of(*t),
+                Tok::Sep => free.pop(),
+            });
+        }
+        display.extend((last + 1..self.views.len()).map(Some));
+        for s in free {
+            if let Some(v) = self.views.get(s) {
+                let _ = v.node.SetOpacity(0.0);
+            }
         }
         for (pos, view_idx) in display.iter().enumerate() {
-            if *view_idx == dragged {
+            let Some(view_idx) = *view_idx else { continue };
+            if view_idx == dragged {
                 continue;
             }
-            if let (Some(v), Some(c)) = (self.views.get(*view_idx), rest.cells.get(pos)) {
+            if let (Some(v), Some(c)) = (self.views.get(view_idx), l.cells.get(pos)) {
+                if matches!(v.kind, Kind::Separator) {
+                    let _ = v.node.SetOpacity(1.0);
+                }
                 let _ = v.place(c.x, c.w, 1.0, self.icon_y, self.dot_y, true);
             }
         }
@@ -1257,30 +1301,42 @@ impl Dock {
 
     fn finish_drag(&mut self, x: f32, y: f32, p: Press) {
         let Some(from) = p.pinned_item else { return };
-        let rest = layout(&self.slots, None, self.win.0 as f32, &self.m);
-        let centers: Vec<f32> = self
-            .entries
-            .iter()
-            .zip(rest.cells.iter())
-            .filter(|(e, _)| matches!(e, Entry::App(i) if self.items.get(*i).is_some_and(|it| it.pinned)))
-            .map(|(_, c)| c.x + c.w / 2.0)
-            .collect();
         let dropped_above = y < self.card_y - self.m.icon * 0.9;
         let changed = if dropped_above {
             let key = self.items.get(from).map(|i| i.key.clone());
             let before = self.pins.len();
             if let Some(k) = key {
+                hand_over_separator(&self.pins, &mut self.seps, &k);
                 self.pins.retain(|p| key_of(&p.path) != k);
             }
             self.pins.len() != before
         } else {
-            let to = reorder::target_index(&centers, x);
-            reorder::move_to(&mut self.pins, from, to)
+            let result = self.drag_plan(from, x).map(|(_, _, r)| r).unwrap_or_default();
+            let order: Vec<usize> = result.iter().filter_map(|t| if let Tok::Pin(i) = t { Some(*i) } else { None }).collect();
+            let mut seps: Vec<String> = result
+                .windows(2)
+                .filter_map(|w| match w {
+                    [Tok::Pin(i), Tok::Sep] => self.pins.get(*i).map(|p| key_of(&p.path)),
+                    _ => None,
+                })
+                .collect();
+            if result.first() == Some(&Tok::Sep) {
+                seps.push(LEADING_SEPARATOR.to_string());
+            }
+            let mut sorted = order.clone();
+            sorted.sort_unstable();
+            if sorted != (0..self.pins.len()).collect::<Vec<_>>() {
+                false
+            } else {
+                let pins: Vec<Pin> = order.iter().map(|i| self.pins[*i].clone()).collect();
+                let changed = pins != self.pins || seps.len() != self.seps.len() || seps.iter().any(|k| !self.seps.contains(k));
+                self.pins = pins;
+                self.seps = seps;
+                changed
+            }
         };
         if changed {
-            if let Err(e) = pins::save(&self.pins_path, &self.pins) {
-                log::line("pins", &format!("simpan gagal: {e}"));
-            }
+            self.save_pins();
         }
         log::line("dock", &format!("drag selesai dari={from} atas={dropped_above} berubah={changed}"));
         self.signature.clear();
@@ -1312,7 +1368,7 @@ impl Dock {
                     log::line("dock", &format!("luncurkan {}", it.path));
                 }
             }
-            Entry::Sep => {}
+            Entry::Sep | Entry::UserSep(_) => {}
             Entry::Trash => launch::open("shell:RecycleBinFolder"),
             Entry::Downloads => self.open_stack(),
         }
@@ -1346,13 +1402,18 @@ impl Dock {
     }
 
     fn menu_info(&self, x: f32) -> MenuInfo {
+        let sep = || match hit_separator(&self.slots, &self.layout, x, &self.m).and_then(|s| self.entries.get(s)) {
+            Some(Entry::UserSep(Some(i))) => self.items.get(*i).map(|it| it.key.clone()),
+            Some(Entry::UserSep(None)) => Some(LEADING_SEPARATOR.to_string()),
+            _ => None,
+        };
         match self.entry_at(x) {
-            Some((_, Entry::App(i))) => MenuInfo { item: self.items.get(i).cloned(), trash: false, special: None },
-            Some((_, Entry::Trash)) => MenuInfo { item: None, trash: true, special: None },
-            Some((_, Entry::Downloads)) => MenuInfo { item: None, trash: false, special: Some(DOWNLOADS_KEY) },
-            Some((_, Entry::Start)) => MenuInfo { item: None, trash: false, special: Some(START_KEY) },
-            Some((_, Entry::Launchpad)) => MenuInfo { item: None, trash: false, special: Some(LAUNCHPAD_KEY) },
-            _ => MenuInfo { item: None, trash: false, special: None },
+            Some((_, Entry::App(i))) => MenuInfo { item: self.items.get(i).cloned(), trash: false, special: None, sep: None },
+            Some((_, Entry::Trash)) => MenuInfo { item: None, trash: true, special: None, sep: None },
+            Some((_, Entry::Downloads)) => MenuInfo { item: None, trash: false, special: Some(DOWNLOADS_KEY), sep: None },
+            Some((_, Entry::Start)) => MenuInfo { item: None, trash: false, special: Some(START_KEY), sep: None },
+            Some((_, Entry::Launchpad)) => MenuInfo { item: None, trash: false, special: Some(LAUNCHPAD_KEY), sep: None },
+            _ => MenuInfo { item: None, trash: false, special: None, sep: sep() },
         }
     }
 
@@ -1369,6 +1430,9 @@ impl Dock {
             items.push(menu::Item::action(CMD_OPEN, crate::prefs::tr("Buka"), true));
             let can_pin = it.pinned || !it.path.contains('?');
             items.push(menu::Item::action(CMD_PIN, crate::prefs::tr(if it.pinned { "Hapus dari Deck" } else { "Simpan di Deck" }), can_pin));
+            if it.pinned && !self.seps.contains(&it.key) {
+                items.push(menu::Item::action(CMD_SEP_ADD, crate::prefs::tr("Tambah pemisah"), true));
+            }
             if !it.pinned && !it.running() {
                 items.push(menu::Item::action(CMD_FORGET, crate::prefs::tr("Hapus dari Deck"), true));
             }
@@ -1390,6 +1454,10 @@ impl Dock {
             if custom_icons::has(key) {
                 items.push(menu::Item::action(CMD_ICON_RESET, crate::prefs::tr("Kembalikan ikon asli"), true));
             }
+            items.push(menu::Item::separator());
+        }
+        if info.sep.is_some() {
+            items.push(menu::Item::action(CMD_SEP_REMOVE, crate::prefs::tr("Hapus pemisah"), true));
             items.push(menu::Item::separator());
         }
         let general = info.item.is_none() && !info.trash && (info.special.is_none() || info.special == Some(START_KEY));
@@ -1440,7 +1508,7 @@ impl Dock {
             items.push(menu::Item::separator());
         }
         items.push(menu::Item::action(CMD_STACK_FOLDER, crate::prefs::tr("Buka folder Unduhan"), true));
-        self.pending_menu = Some(MenuInfo { item: None, trash: false, special: Some(DOWNLOADS_KEY) });
+        self.pending_menu = Some(MenuInfo { item: None, trash: false, special: Some(DOWNLOADS_KEY), sep: None });
         if self.menu.is_none() {
             self.menu = Menu::new(&self.comp, self.hwnd, self.dpi, self.tier).ok();
         }
@@ -1456,6 +1524,14 @@ impl Dock {
             }
         } else {
             self.on_menu_close();
+        }
+    }
+
+    fn save_pins(&mut self) {
+        let pins = &self.pins;
+        self.seps.retain(|k| (k == LEADING_SEPARATOR && !pins.is_empty()) || pins.iter().any(|p| key_of(&p.path) == *k));
+        if let Err(e) = pins::save_with_separators(&self.pins_path, &self.pins, &self.seps) {
+            log::line("pins", &format!("simpan gagal: {e}"));
         }
     }
 
@@ -1477,9 +1553,7 @@ impl Dock {
             }
         }
         if changed {
-            if let Err(e) = pins::save(&self.pins_path, &self.pins) {
-                log::line("pins", &format!("simpan gagal: {e}"));
-            }
+            self.save_pins();
         }
     }
 
@@ -1569,9 +1643,7 @@ impl Dock {
         };
         log::line("dock", &format!("tambah app: {name} -> {target}"));
         self.pins.push(Pin { path: target, name });
-        if let Err(e) = pins::save(&self.pins_path, &self.pins) {
-            log::line("pins", &format!("simpan gagal: {e}"));
-        }
+        self.save_pins();
         self.signature.clear();
         self.refresh_windows();
     }
@@ -1623,13 +1695,25 @@ impl Dock {
             CMD_PIN => {
                 if let Some(it) = &info.item {
                     if it.pinned {
+                        hand_over_separator(&self.pins, &mut self.seps, &it.key);
                         self.pins.retain(|p| key_of(&p.path) != it.key);
                     } else if !it.path.contains('?') {
                         self.pins.push(Pin { path: it.path.clone(), name: it.name.clone() });
                     }
-                    if let Err(e) = pins::save(&self.pins_path, &self.pins) {
-                        log::line("pins", &format!("simpan gagal: {e}"));
+                    self.save_pins();
+                    self.signature.clear();
+                    self.refresh_windows();
+                }
+            }
+            CMD_SEP_ADD | CMD_SEP_REMOVE => {
+                let key = if cmd == CMD_SEP_ADD { info.item.as_ref().filter(|it| it.pinned).map(|it| it.key.clone()) } else { info.sep.clone() };
+                if let Some(k) = key {
+                    self.seps.retain(|s| *s != k);
+                    if cmd == CMD_SEP_ADD {
+                        self.seps.push(k.clone());
                     }
+                    log::line("dock", &format!("pemisah {} setelah {k}", if cmd == CMD_SEP_ADD { "ditambah" } else { "dihapus" }));
+                    self.save_pins();
                     self.signature.clear();
                     self.refresh_windows();
                 }

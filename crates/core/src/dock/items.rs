@@ -99,6 +99,67 @@ pub fn stale_name(stored: &str, old: &[String], fresh: &str) -> bool {
     !fresh.is_empty() && stored != fresh && old.iter().any(|o| !o.trim().is_empty() && o.trim() == stored)
 }
 
+pub const SEPARATOR_LINE: &str = "#separator";
+pub const LEADING_SEPARATOR: &str = "";
+
+pub fn parse_pins(text: &str, name_for: &dyn Fn(&str) -> String) -> (Vec<Pin>, Vec<String>) {
+    let mut pins: Vec<Pin> = Vec::new();
+    let mut seps: Vec<String> = Vec::new();
+    for l in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if l == SEPARATOR_LINE {
+            let k = pins.last().map(|p| key_of(&p.path)).unwrap_or_default();
+            if !seps.contains(&k) {
+                seps.push(k);
+            }
+            continue;
+        }
+        if l.is_empty() || l.starts_with('#') {
+            continue;
+        }
+        pins.push(match l.split_once('\t') {
+            Some((p, n)) if !n.trim().is_empty() => Pin { path: p.to_string(), name: n.trim().to_string() },
+            _ => Pin { path: l.to_string(), name: name_for(l) },
+        });
+    }
+    (pins, seps)
+}
+
+pub fn format_pins(pins: &[Pin], seps: &[String]) -> String {
+    let mut out = String::new();
+    if !pins.is_empty() && seps.iter().any(|k| k == LEADING_SEPARATOR) {
+        out += SEPARATOR_LINE;
+        out.push('\n');
+    }
+    for p in pins {
+        out += &format!("{}\t{}\n", p.path, p.name);
+        if seps.contains(&key_of(&p.path)) {
+            out += SEPARATOR_LINE;
+            out.push('\n');
+        }
+    }
+    out
+}
+
+pub fn hand_over_separator(pins: &[Pin], seps: &mut Vec<String>, key: &str) {
+    let Some(at) = pins.iter().position(|p| key_of(&p.path) == key) else { return };
+    if !seps.iter().any(|k| k == key) {
+        return;
+    }
+    seps.retain(|k| k != key);
+    let prev = if at == 0 { LEADING_SEPARATOR.to_string() } else { key_of(&pins[at - 1].path) };
+    if !seps.contains(&prev) {
+        seps.push(prev);
+    }
+}
+
+pub fn separator_after(items: &[Item], i: usize, seps: &[String]) -> bool {
+    items.get(i).is_some_and(|it| it.pinned && seps.contains(&it.key))
+}
+
+pub fn separator_before_pins(items: &[Item], seps: &[String]) -> bool {
+    items.first().is_some_and(|it| it.pinned) && seps.iter().any(|k| k == LEADING_SEPARATOR)
+}
+
 pub fn merge(pins: &[Pin], wins: &[Win], recent: &dyn Fn(isize) -> i64, seen: &mut Vec<String>) -> Vec<Item> {
     let mut items: Vec<Item> = pins
         .iter()
@@ -235,6 +296,81 @@ mod tests {
         let w = Win { hwnd: 1, path: "C:\\Office\\WINWORD.EXE".into(), title: "Doc1 - Word".into(), name: "Microsoft Word".into() };
         let items = merge(&[], &[w], &|_| 0, &mut seen);
         assert_eq!(items[0].name, "Microsoft Word");
+    }
+
+    fn names(pins: &[Pin]) -> Vec<&str> {
+        pins.iter().map(|p| p.name.as_str()).collect()
+    }
+
+    #[test]
+    fn separator_lines_attach_to_the_pin_before_them() {
+        let text = "#separator\nC:\\a.exe\tA\n#separator\n#separator\n# komentar\nC:\\b.exe\tB\nC:\\c.exe\tC\n#separator\n";
+        let (pins, seps) = parse_pins(text, &|p| name_from_path(p));
+        assert_eq!(names(&pins), ["A", "B", "C"]);
+        assert_eq!(seps, vec![LEADING_SEPARATOR.to_string(), key_of("C:\\a.exe"), key_of("C:\\c.exe")]);
+    }
+
+    #[test]
+    fn old_style_files_still_parse_without_separators() {
+        let (pins, seps) = parse_pins("\u{feff}C:\\a.exe\tA\r\n\r\nC:\\x\\b.exe\r\n", &|p| name_from_path(p));
+        assert_eq!(names(&pins), ["A", "b"]);
+        assert!(seps.is_empty());
+    }
+
+    #[test]
+    fn separators_round_trip_and_follow_their_pin_when_reordered() {
+        let mut pins = vec![pin("C:\\a.exe"), pin("C:\\b.exe"), pin("C:\\c.exe")];
+        let seps = vec![key_of("C:\\a.exe"), key_of("C:\\gone.exe")];
+        let text = format_pins(&pins, &seps);
+        assert_eq!(text, "C:\\a.exe\ta\n#separator\nC:\\b.exe\tb\nC:\\c.exe\tc\n");
+        let (back, back_seps) = parse_pins(&text, &|p| name_from_path(p));
+        assert_eq!(back, pins);
+        assert_eq!(back_seps, vec![key_of("C:\\a.exe")]);
+        crate::dock::reorder::move_to(&mut pins, 0, 2);
+        assert_eq!(format_pins(&pins, &back_seps), "C:\\b.exe\tb\nC:\\a.exe\ta\n#separator\nC:\\c.exe\tc\n");
+    }
+
+    #[test]
+    fn leading_and_trailing_separators_round_trip() {
+        let pins = vec![pin("C:\\a.exe"), pin("C:\\b.exe")];
+        let seps = vec![key_of("C:\\b.exe"), LEADING_SEPARATOR.to_string()];
+        let text = format_pins(&pins, &seps);
+        assert_eq!(text, "#separator\nC:\\a.exe\ta\nC:\\b.exe\tb\n#separator\n");
+        let (back, back_seps) = parse_pins(&text, &|p| name_from_path(p));
+        assert_eq!(back, pins);
+        assert_eq!(back_seps, vec![LEADING_SEPARATOR.to_string(), key_of("C:\\b.exe")]);
+        assert_eq!(format_pins(&[], &back_seps), "");
+    }
+
+    #[test]
+    fn unpinning_the_app_before_a_separator_keeps_the_separator() {
+        let (a, b, c) = (key_of("C:\\a.exe"), key_of("C:\\b.exe"), key_of("C:\\c.exe"));
+        let pins = [pin("C:\\a.exe"), pin("C:\\b.exe"), pin("C:\\c.exe")];
+        let mut seps = vec![b.clone()];
+        hand_over_separator(&pins, &mut seps, &b);
+        assert_eq!(seps, vec![a.clone()]);
+        hand_over_separator(&pins, &mut seps, &a);
+        assert_eq!(seps, vec![LEADING_SEPARATOR.to_string()]);
+        hand_over_separator(&pins, &mut seps, &c);
+        assert_eq!(seps, vec![LEADING_SEPARATOR.to_string()]);
+        let mut both = vec![a.clone(), b.clone()];
+        hand_over_separator(&pins, &mut both, &b);
+        assert_eq!(both, vec![a]);
+    }
+
+    #[test]
+    fn separators_show_at_both_ends_of_the_pinned_group() {
+        let mut seen = vec![];
+        let pins = [pin("C:\\a.exe"), pin("C:\\b.exe")];
+        let seps = vec![LEADING_SEPARATOR.to_string(), key_of("C:\\b.exe")];
+        let items = merge(&pins, &[win(1, "C:\\x.exe")], &|_| 0, &mut seen);
+        assert!(separator_before_pins(&items, &seps));
+        assert!(!separator_after(&items, 0, &seps));
+        assert!(separator_after(&items, 1, &seps), "pemisah di ujung kanan tetap tampil");
+        assert!(!separator_after(&items, 2, &seps));
+        assert!(!separator_after(&items, 9, &seps));
+        let only_running = merge(&[], &[win(1, "C:\\x.exe")], &|_| 0, &mut seen);
+        assert!(!separator_before_pins(&only_running, &seps));
     }
 
     #[test]

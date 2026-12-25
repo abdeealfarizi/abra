@@ -108,6 +108,11 @@ pub fn hit(slots: &[Slot], l: &Layout, x: f32, m: &Metrics) -> Option<usize> {
     None
 }
 
+pub fn hit_separator(slots: &[Slot], l: &Layout, x: f32, m: &Metrics) -> Option<usize> {
+    let half = m.gap / 2.0;
+    l.cells.iter().enumerate().position(|(i, c)| slots[i] == Slot::Separator && x >= c.x - half && x <= c.x + c.w + half)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,6 +186,16 @@ mod tests {
         assert_eq!(hit(&s, &l, l.cells[1].x + 2.0, &m()), None);
         assert_eq!(hit(&s, &l, l.cells[2].x + 10.0, &m()), Some(2));
         assert_eq!(hit(&s, &l, -50.0, &m()), None);
+    }
+
+    #[test]
+    fn separator_hit_test_finds_only_separators() {
+        let s = [Slot::Item, Slot::Separator, Slot::Item];
+        let l = layout(&s, None, 400.0, &m());
+        assert_eq!(hit_separator(&s, &l, l.cells[1].x + 2.0, &m()), Some(1));
+        assert_eq!(hit_separator(&s, &l, l.cells[0].x + 10.0, &m()), None);
+        assert_eq!(hit_separator(&s, &l, l.cells[2].x + 10.0, &m()), None);
+        assert_eq!(hit_separator(&s, &l, -50.0, &m()), None);
     }
 
     #[test]
