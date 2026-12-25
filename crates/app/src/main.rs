@@ -1,18 +1,23 @@
 #![windows_subsystem = "windows"]
 
+mod access;
 mod about;
+mod bartone;
+mod recents;
 mod desktop;
 mod page;
 mod quicklook;
 mod controlcenter;
 mod cursor;
 mod dock;
+mod finder;
 mod fx;
 mod lens;
 mod setup;
 mod shot;
 mod sound;
 mod gamemode;
+mod lift;
 mod lights;
 mod hud;
 mod prefs;
@@ -39,6 +44,7 @@ mod macshortcuts;
 mod single_instance;
 mod tasks;
 mod themes;
+mod tiling;
 mod updater;
 
 use nacre_core::visibility::policy::Mode;
@@ -171,6 +177,7 @@ fn main() {
 
     prefs::init();
     nacre_platform::text::prefer(prefs::get().font.faces());
+    finder::prepare();
     let pref = prefs::get();
     let host = match nacre_ui::host::Host::new() {
         Ok(h) => h,
@@ -267,6 +274,9 @@ fn main() {
     if let Err(e) = desktop::init(&host.compositor) {
         log::line("desktop", &format!("gagal: {e}"));
     }
+    if let Err(e) = finder::init(&host.compositor) {
+        log::line("finder", &format!("gagal: {e}"));
+    }
     if let Err(e) = shot::init(&host) {
         log::line("shot", &format!("gagal: {e}"));
     }
@@ -280,6 +290,8 @@ fn main() {
     sound::hello();
     if prefs::first_run() || std::env::var_os("NACRE_TEST_SETUP").is_some() {
         setup::open(&host.compositor);
+    } else if !prefs::get().access_told {
+        setup::explain_access(&host.compositor);
     }
     services::init();
     let _hud = if args.no_hud { None } else { hud::Hud::create(&host, args.glass).ok() };

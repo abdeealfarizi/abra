@@ -45,6 +45,16 @@ pub struct Volume {
     pub available: bool,
 }
 
+impl Volume {
+    pub fn heard(&self) -> f32 {
+        nacre_core::hud::slider::heard(self.level, self.muted)
+    }
+
+    pub fn silent(&self) -> bool {
+        nacre_core::hud::slider::silent(self.level, self.muted)
+    }
+}
+
 pub fn latest() -> Volume {
     Volume {
         level: f32::from_bits(LEVEL.load(Ordering::Relaxed)),

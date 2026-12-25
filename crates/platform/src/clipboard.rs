@@ -263,6 +263,33 @@ unsafe fn read_dib() -> Option<Vec<u8>> {
     Some(v)
 }
 
+unsafe fn read_wide() -> Option<String> {
+    let h = GetClipboardData(CF_UNICODETEXT).ok()?;
+    let g = windows::Win32::Foundation::HGLOBAL(h.0);
+    let p = GlobalLock(g) as *const u16;
+    if p.is_null() {
+        return None;
+    }
+    let room = (GlobalSize(g) / 2).min(200_000);
+    let mut n = 0usize;
+    while n < room && *p.add(n) != 0 {
+        n += 1;
+    }
+    let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+    let _ = GlobalUnlock(g);
+    Some(s)
+}
+
+pub fn paste_text() -> Option<String> {
+    let hwnd = HWND(HWND_LISTENER.load(Ordering::Relaxed) as *mut _);
+    unsafe {
+        OpenClipboard(Some(hwnd)).ok()?;
+        let text = if IsClipboardFormatAvailable(CF_UNICODETEXT).is_ok() { read_wide() } else { None };
+        let _ = CloseClipboard();
+        text
+    }
+}
+
 unsafe fn read_clip(hwnd: HWND) -> Option<Clip> {
     for _ in 0..6 {
         if OpenClipboard(Some(hwnd)).is_ok() {
@@ -288,18 +315,7 @@ unsafe fn read_clip(hwnd: HWND) -> Option<Clip> {
                 if IsClipboardFormatAvailable(CF_UNICODETEXT).is_err() {
                     return read_dib().map(Clip::Dib);
                 }
-                let h = GetClipboardData(CF_UNICODETEXT).ok()?;
-                let p = GlobalLock(windows::Win32::Foundation::HGLOBAL(h.0)) as *const u16;
-                if p.is_null() {
-                    return None;
-                }
-                let mut n = 0usize;
-                while *p.add(n) != 0 && n < 200_000 {
-                    n += 1;
-                }
-                let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
-                let _ = GlobalUnlock(windows::Win32::Foundation::HGLOBAL(h.0));
-                Some(Clip::Text(s))
+                read_wide().map(Clip::Text)
             })();
             let _ = CloseClipboard();
             return r;

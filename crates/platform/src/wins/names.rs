@@ -54,7 +54,20 @@ fn shell_name(path: &str) -> String {
     }
 }
 
+static FINDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn call_explorer_finder(on: bool) {
+    FINDER.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn is_finder(path: &str) -> bool {
+    FINDER.load(std::sync::atomic::Ordering::Relaxed) && path.eq_ignore_ascii_case(&super::guest::path())
+}
+
 pub fn friendly(path: &str) -> String {
+    if is_finder(path) {
+        return super::guest::NAME.to_string();
+    }
     if let Some((_, title)) = path.split_once('?') {
         return title.trim().to_string();
     }

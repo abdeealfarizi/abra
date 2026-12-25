@@ -9,6 +9,21 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_SYSCOMMAND,
 };
 
+type Divert = fn(&str, &str) -> bool;
+
+const LET_GO: std::time::Duration = std::time::Duration::from_millis(250);
+
+static DIVERT: std::sync::Mutex<Option<Divert>> = std::sync::Mutex::new(None);
+
+pub fn divert(f: Divert) {
+    *DIVERT.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+}
+
+fn diverted(file: &str, params: &str) -> bool {
+    let f = *DIVERT.lock().unwrap_or_else(|e| e.into_inner());
+    f.is_some_and(|f| f(file, params))
+}
+
 fn off_thread(job: impl FnOnce() + Send + 'static) {
     let spawned = std::thread::Builder::new().name("abra-launch".into()).spawn(move || {
         use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
@@ -26,7 +41,16 @@ fn off_thread(job: impl FnOnce() + Send + 'static) {
 pub fn open(path: &str) {
     let path = path.split('?').next().unwrap_or(path).to_string();
     off_thread(move || unsafe {
-        ShellExecuteW(None, w!("open"), &HSTRING::from(path.as_str()), None, None, SW_SHOWNORMAL);
+        if !diverted(&path, "") {
+            ShellExecuteW(None, w!("open"), &HSTRING::from(path.as_str()), None, None, SW_SHOWNORMAL);
+        }
+    });
+}
+
+pub fn explorer(folder: &str) {
+    let folder = format!("\"{folder}\"");
+    off_thread(move || unsafe {
+        ShellExecuteW(None, w!("open"), w!("explorer.exe"), &HSTRING::from(folder.as_str()), None, SW_SHOWNORMAL);
     });
 }
 
@@ -68,12 +92,26 @@ pub fn toggle_start(was_open_at_press: bool) {
 }
 
 pub fn properties(path: &str) -> bool {
-    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW};
+    shell_verb(path, w!("properties"), false)
+}
+
+pub fn eject(drive: &str) {
+    let drive = drive.to_string();
+    off_thread(move || {
+        std::thread::sleep(LET_GO);
+        if !shell_verb(&drive, w!("eject"), true) {
+            crate::log::line("launch", "keluarkan disk ditolak");
+        }
+    });
+}
+
+fn shell_verb(path: &str, verb: windows::core::PCWSTR, wait: bool) -> bool {
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
     let file = HSTRING::from(path);
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_INVOKEIDLIST,
-        lpVerb: w!("properties"),
+        fMask: if wait { SEE_MASK_INVOKEIDLIST | SEE_MASK_NOASYNC } else { SEE_MASK_INVOKEIDLIST },
+        lpVerb: verb,
         lpFile: windows::core::PCWSTR(file.as_ptr()),
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
@@ -94,6 +132,9 @@ pub fn show(file: &str, params: &str) {
     let file = system_tool(file);
     let params = params.to_string();
     off_thread(move || unsafe {
+        if diverted(&file, &params) {
+            return;
+        }
         let r = ShellExecuteW(None, w!("open"), &HSTRING::from(file.as_str()), &HSTRING::from(params.as_str()), None, SW_SHOWNORMAL);
         if r.0 as isize <= 32 {
             crate::log::line("launch", &format!("{file} gagal dibuka (kode {})", r.0 as isize));

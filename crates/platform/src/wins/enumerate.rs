@@ -113,6 +113,12 @@ unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
     }
     let mut pid = 0u32;
     GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == ctx.own_pid && super::guest::is(hwnd.0 as isize) {
+        let path = super::guest::path();
+        let name = super::names::friendly(&path);
+        ctx.out.push(Win { hwnd: hwnd.0 as isize, path, title, name });
+        return BOOL(1);
+    }
     if pid == 0 || pid == ctx.own_pid {
         return BOOL(1);
     }

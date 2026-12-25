@@ -1,4 +1,5 @@
 use crate::display::Screen;
+use crate::finder::habits::Habits;
 use crate::theme::{FontChoice, Preset, VisStyle};
 use crate::notch::glance::{Capsule, Decor, Layout};
 use crate::i18n::Lang;
@@ -350,6 +351,10 @@ pub struct Settings {
     pub ui_sounds: bool,
     pub volume_sound: bool,
     pub start_sound: bool,
+    pub access_told: bool,
+    pub spot_list: bool,
+    pub finder: bool,
+    pub finder_look: Habits,
     pub menubar: bool,
     pub clock_24h: bool,
     pub menubar_glass: bool,
@@ -455,10 +460,14 @@ impl Default for Settings {
             ui_sounds: true,
             volume_sound: false,
             start_sound: false,
+            access_told: false,
+            spot_list: false,
+            finder: true,
+            finder_look: Habits::default(),
             menubar: true,
             clock_24h: false,
             menubar_glass: false,
-            menubar_material: true,
+            menubar_material: false,
             menubar_style: BarStyle::Dark,
             hot: [HotAction::None; 4],
             stage: false,
@@ -533,6 +542,7 @@ impl Settings {
     pub fn parse(text: &str) -> Settings {
         let mut s = Settings::default();
         let mut legacy_glass = false;
+        let mut tahoe = false;
         for line in text.trim_start_matches('\u{feff}').lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -797,6 +807,11 @@ impl Settings {
                 "capsule_layout" => s.capsule_layout = Layout::parse(v).unwrap_or(s.capsule_layout),
                 "capsule_decor" => s.capsule_decor = Decor::parse(v).unwrap_or(s.capsule_decor),
                 "accent_rgb" => s.accent_rgb = parse_hex(v),
+                "access_told" => s.access_told = parse_bool(v).unwrap_or(s.access_told),
+                "spot_list" => s.spot_list = parse_bool(v).unwrap_or(s.spot_list),
+                "finder" => s.finder = parse_bool(v).unwrap_or(s.finder),
+                "finder_look" => s.finder_look = Habits::parse(v),
+                "tahoe" => tahoe = parse_bool(v).unwrap_or(false),
                 "autostart" => {
                     if let Some(b) = parse_bool(v) {
                         s.autostart = b;
@@ -808,12 +823,15 @@ impl Settings {
         if legacy_glass {
             s.menubar_glass = false;
         }
+        if !tahoe {
+            s.menubar_material = false;
+        }
         s
     }
 
     pub fn serialize(&self) -> String {
         format!(
-            "# ABRA settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nover_fullscreen={}\nclipboard_history={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nrail={}\nnotch_scale={}\nisland_gap={}\nupdate_check={}\nnotch_glow={}\npill_devices={}\npill_notices={}\npill_reminders={}\ntodo_hotkey={}\ndeck_screen={}\nrail_screen={}\nnotch_screen={}\nwidget_screen={}\npreset={}\nvisualizer={}\nfont={}\nreduce_motion={}\nfocus_cat={}\nfocus_mins={}\nbreak_mins={}\nfocus_name={}\nmeeting_companion={}\ncapsule={}\ncapsule_layout={}\ncapsule_decor={}\naccent_rgb={}\ndock_reveal={}\nrail_reveal={}\nnotch_reveal={}\ntraffic_lights={}\ngame_mode={}\ndesktop_menu={}\nquick_look={}\nmac_pointer={}\nui_sounds={}\nvolume_sound={}\nstart_sound={}\n",
+            "# ABRA settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nover_fullscreen={}\nclipboard_history={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nrail={}\nnotch_scale={}\nisland_gap={}\nupdate_check={}\nnotch_glow={}\npill_devices={}\npill_notices={}\npill_reminders={}\ntodo_hotkey={}\ndeck_screen={}\nrail_screen={}\nnotch_screen={}\nwidget_screen={}\npreset={}\nvisualizer={}\nfont={}\nreduce_motion={}\nfocus_cat={}\nfocus_mins={}\nbreak_mins={}\nfocus_name={}\nmeeting_companion={}\ncapsule={}\ncapsule_layout={}\ncapsule_decor={}\naccent_rgb={}\ndock_reveal={}\nrail_reveal={}\nnotch_reveal={}\ntraffic_lights={}\ngame_mode={}\ndesktop_menu={}\nquick_look={}\nmac_pointer={}\nui_sounds={}\nvolume_sound={}\nstart_sound={}\naccess_told={}\nspot_list={}\nfinder={}\nfinder_look={}\ntahoe=true\n",
             self.takeover,
             self.dock.key(),
             self.notch.key(),
@@ -916,7 +934,11 @@ impl Settings {
             self.mac_pointer,
             self.ui_sounds,
             self.volume_sound,
-            self.start_sound
+            self.start_sound,
+            self.access_told,
+            self.spot_list,
+            self.finder,
+            self.finder_look.text()
         )
     }
 }
@@ -951,6 +973,7 @@ pub struct Look {
     pub rim: [u8; 4],
     pub solid: [u8; 4],
     pub fg: [u8; 3],
+    pub fused: bool,
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -1007,7 +1030,56 @@ pub fn look(s: &Settings, system_dark: bool, material: Material) -> Look {
         Material::Glass => glass_rim(dark),
         Material::Blur => rim,
     };
-    let mut l = Look { dark, blur_sigma, saturation, tint: [a.round() as u8, tone.0, tone.1, tone.2], rim, solid, fg };
+    let mut l = Look { dark, blur_sigma, saturation, tint: [a.round() as u8, tone.0, tone.1, tone.2], rim, solid, fg, fused: false };
+    crate::theme::tune(&mut l, s.preset);
+    l
+}
+
+pub fn control_look(s: &Settings, system_dark: bool) -> Look {
+    let themed = look(s, system_dark, s.dock_material);
+    if s.dock_material == Material::Black {
+        return readable(themed);
+    }
+    let (sigma_k, sat_k) = match s.style {
+        BlurStyle::Clear => (1.0, 1.0),
+        BlurStyle::Frosted => (2.0, 0.9),
+        BlurStyle::Vivid => (1.4, 1.1),
+    };
+    let (alpha, tone) = if themed.dark { (150.0, (44, 43, 46)) } else { (128.0, (92, 88, 87)) };
+    let veil = (alpha + (50.0 - s.transparency.min(100) as f32) * 1.2).clamp(96.0, 230.0);
+    let mut l = Look {
+        dark: true,
+        blur_sigma: lerp(3.0, 8.0, s.blur.min(100) as f32 / 100.0) * sigma_k,
+        saturation: 2.66 * sat_k,
+        tint: [veil.round() as u8, tone.0, tone.1, tone.2],
+        rim: [120, 255, 255, 255],
+        solid: [245, 52, 52, 56],
+        fg: [255, 255, 255],
+        fused: true,
+    };
+    crate::theme::tune(&mut l, s.preset);
+    l
+}
+
+pub fn spot_look(s: &Settings, system_dark: bool) -> Look {
+    let themed = look(s, system_dark, s.dock_material);
+    if s.dock_material == Material::Black {
+        return readable(themed);
+    }
+    let (sigma_k, sat_k) = match s.style {
+        BlurStyle::Clear => (1.0, 1.0),
+        BlurStyle::Frosted => (1.6, 0.9),
+        BlurStyle::Vivid => (1.2, 1.1),
+    };
+    let (alpha, tone, saturation) = if themed.dark { (168.0, [26, 26, 28], 2.35) } else { (189.0, [255, 255, 255], 2.4) };
+    let veil = (alpha + (50.0 - s.transparency.min(100) as f32) * 0.5).clamp(140.0, 235.0);
+    let mut l = Look {
+        blur_sigma: lerp(10.0, 15.0, s.blur.min(100) as f32 / 100.0) * sigma_k,
+        saturation: saturation * sat_k,
+        tint: [veil.round() as u8, tone[0], tone[1], tone[2]],
+        fused: true,
+        ..themed
+    };
     crate::theme::tune(&mut l, s.preset);
     l
 }
@@ -1044,6 +1116,80 @@ mod tests {
     }
 
     #[test]
+    fn menu_bar_starts_clear_like_tahoe() {
+        let s = Settings::default();
+        assert!(!s.menubar_material && !s.menubar_glass);
+    }
+
+    #[test]
+    fn the_access_page_is_shown_once_even_to_people_who_update() {
+        assert!(!Settings::parse("dock_size=60\ntahoe=true\n").access_told);
+        let seen = Settings { access_told: true, ..Settings::default() };
+        assert!(Settings::parse(&seen.serialize()).access_told);
+        assert!(!Settings::parse(&Settings::default().serialize()).access_told);
+    }
+
+    #[test]
+    fn spotlight_glass_matches_the_measured_tahoe_panel() {
+        let of = |theme, transparency| spot_look(&Settings { theme, transparency, ..Settings::default() }, false);
+        let (light, dark) = (of(Theme::Light, 50), of(Theme::Dark, 50));
+        assert_eq!(light.tint, [189, 255, 255, 255]);
+        assert_eq!(dark.tint, [168, 26, 26, 28]);
+        assert!(light.fused && dark.fused && dark.dark && !light.dark);
+        assert!((2.1..=2.75).contains(&light.saturation));
+        assert!((12.0..=18.0).contains(&light.blur_sigma));
+        assert!(of(Theme::Light, 100).tint[0] >= 160);
+        assert!(of(Theme::Dark, 0).tint[0] > dark.tint[0]);
+        let black = spot_look(&Settings { dock_material: Material::Black, ..Settings::default() }, false);
+        assert!(!black.fused);
+    }
+
+    #[test]
+    fn the_app_list_view_is_remembered_and_starts_as_a_grid() {
+        assert!(!Settings::parse("dock_size=60\n").spot_list);
+        let on = Settings { spot_list: true, ..Settings::default() };
+        assert!(Settings::parse(&on.serialize()).spot_list);
+        assert!(!Settings::parse(&Settings::default().serialize()).spot_list);
+    }
+
+    #[test]
+    fn older_settings_move_to_the_clear_bar_once() {
+        let old = Settings::parse("menubar_material=true\ndock_size=60\n");
+        assert!(!old.menubar_material);
+        assert_eq!(old.dock_size, 60);
+        let mut chosen = old;
+        chosen.menubar_material = true;
+        assert!(Settings::parse(&chosen.serialize()).menubar_material);
+        let solid = Settings::parse("menubar_material=false\nmenubar_glass=true\nmenubar_style=dark\n");
+        assert!(solid.menubar_glass, "pilihan bar warna solid tidak diubah");
+    }
+
+    fn through(l: &Look, p: [f32; 3]) -> [f32; 3] {
+        let m = crate::theme::fused_matrix(l.tint, l.saturation);
+        [0, 1, 2].map(|c| ((m[c] * p[0] + m[4 + c] * p[1] + m[8 + c] * p[2]) + m[16 + c] * 255.0).clamp(0.0, 255.0).round())
+    }
+
+    #[test]
+    fn control_glass_turns_the_wallpaper_into_the_measured_tahoe_tile() {
+        let l = control_look(&Settings { theme: Theme::Light, ..Settings::default() }, false);
+        let got = through(&l, [52.0, 129.0, 181.0]);
+        for (g, want) in got.iter().zip([0.0, 120.0, 191.0]) {
+            assert!((g - want).abs() <= 20.0, "{got:?}");
+        }
+        assert!(got[2] - got[0] > 130.0, "warna wallpaper harus tetap jenuh: {got:?}");
+        assert_eq!(l.fg, [255, 255, 255]);
+    }
+
+    #[test]
+    fn control_glass_follows_dark_theme_and_the_transparency_slider() {
+        let of = |theme, transparency| control_look(&Settings { theme, transparency, ..Settings::default() }, false);
+        assert!(of(Theme::Dark, 50).tint[1] < of(Theme::Light, 50).tint[1]);
+        assert!(of(Theme::Light, 0).tint[0] > of(Theme::Light, 50).tint[0]);
+        assert!(of(Theme::Light, 100).tint[0] < of(Theme::Light, 50).tint[0]);
+        assert_eq!(of(Theme::Light, 50).tint[0], 128);
+    }
+
+    #[test]
     fn bar_styles_force_theme_and_are_denser_than_glass() {
         let mut s = Settings::default();
         s.menubar_style = BarStyle::Light;
@@ -1071,6 +1217,14 @@ menubar_style=glass
         let dark = look(&st, false, Material::Glass);
         assert!(light.tint[0] >= 50 && light.tint[0] <= 90 && light.tint[1] >= 240, "kaca terang cukup terang: {:?}", light.tint);
         assert!(dark.tint[0] >= 60);
+    }
+
+    #[test]
+    fn the_finder_is_on_until_it_is_turned_off() {
+        let old = Settings::parse("dock_size=60\n");
+        assert!(old.finder && old.finder_look == Habits::default());
+        let own = Settings { finder: false, finder_look: Habits { path: true, side_w: 240, ..Habits::default() }, ..Settings::default() };
+        assert_eq!(Settings::parse(&own.serialize()), own);
     }
 
     #[test]
@@ -1186,6 +1340,7 @@ dock_margin=900");
     fn blur_style_option_is_gone_and_always_clear() {
         let s = Settings::parse("style=vivid
 menubar_material=true
+tahoe=true
 ");
         assert_eq!(s.style, BlurStyle::Clear);
         assert!(s.menubar_material);

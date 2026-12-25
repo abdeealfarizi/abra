@@ -99,15 +99,7 @@ pub fn render_some(scale: f32, glyphs: bool, pressed: Option<Button>, live: &[Bu
                         if d > r {
                             continue;
                         }
-                        let on = live.contains(&b);
-                        let (fill, border, mark) = if on { b.colors() } else { ([grey; 3], [grey; 3], [grey; 3]) };
-                        let mut c = if d > r - 0.5 { border } else { fill };
-                        if pressed == Some(b) {
-                            c = c.map(|k| (k as f32 * 0.82) as u8);
-                        }
-                        if glyphs && glyph(b, u, v) {
-                            c = mark;
-                        }
+                        let c = shade(b, (u, v), live.contains(&b), grey, glyphs, pressed == Some(b));
                         acc[0] += c[2] as f32;
                         acc[1] += c[1] as f32;
                         acc[2] += c[0] as f32;
@@ -123,6 +115,40 @@ pub fn render_some(scale: f32, glyphs: bool, pressed: Option<Button>, live: &[Bu
         }
     }
     (w, h, out)
+}
+
+pub const BIG: f32 = 14.0;
+
+fn shade(b: Button, (u, v): (f32, f32), on: bool, grey: u8, glyphs: bool, pressed: bool) -> [u8; 3] {
+    let (fill, border, mark) = if on { b.colors() } else { ([grey; 3], [grey; 3], [grey; 3]) };
+    if glyphs && glyph(b, u, v) {
+        return mark;
+    }
+    let c = if u.hypot(v) > DIAMETER / 2.0 - 0.5 { border } else { fill };
+    if pressed { c.map(|k| (k as f32 * 0.82) as u8) } else { c }
+}
+
+pub fn dot(b: Button, scale: f32, glyphs: bool, pressed: bool, grey: Option<u8>) -> (u32, Vec<u8>) {
+    const SS: usize = 5;
+    let k = scale * BIG / DIAMETER;
+    let n = (BIG * scale).ceil() as usize + 2;
+    let half = (n * SS) as f32 / 2.0;
+    let mut out = Vec::with_capacity(n * n * 4);
+    for i in 0..n * n {
+        let mut sum = [0.0; 4];
+        for j in 0..SS * SS {
+            let at = |cell: usize, sub: usize| ((cell * SS + sub) as f32 + 0.5 - half) / SS as f32 / k;
+            let p = (at(i % n, j % SS), at(i / n, j / SS));
+            if p.0.hypot(p.1) <= DIAMETER / 2.0 {
+                let c = shade(b, p, grey.is_none(), grey.unwrap_or(0), glyphs, pressed);
+                for (s, v) in sum.iter_mut().zip([c[2], c[1], c[0], 255]) {
+                    *s += v as f32;
+                }
+            }
+        }
+        out.extend(sum.map(|v| (v / (SS * SS) as f32).round() as u8));
+    }
+    (n as u32, out)
 }
 
 pub struct Layer<'a> {
@@ -230,21 +256,6 @@ impl Tile {
         Tile::Fill,
         Tile::Center,
     ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Tile::Left => "Kiri",
-            Tile::Right => "Kanan",
-            Tile::Top => "Atas",
-            Tile::Bottom => "Bawah",
-            Tile::TopLeft => "Kiri atas",
-            Tile::TopRight => "Kanan atas",
-            Tile::BottomLeft => "Kiri bawah",
-            Tile::BottomRight => "Kanan bawah",
-            Tile::Fill => "Isi layar",
-            Tile::Center => "Tengah",
-        }
-    }
 }
 
 pub fn tile_rect(tile: Tile, work: (i32, i32, i32, i32), gap: i32, current: (i32, i32)) -> (i32, i32, i32, i32) {
@@ -281,6 +292,27 @@ mod tests {
         assert_eq!(size(1.5), (90, 30));
         assert_eq!(center(Button::Close, 1.0), (10.0, 10.0));
         assert_eq!(center(Button::Zoom, 2.0), (100.0, 20.0));
+    }
+
+    #[test]
+    fn one_big_light_sits_in_the_middle_of_its_picture() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for b in Button::ALL {
+                let (n, px) = dot(b, scale, false, false, None);
+                assert_eq!(px.len(), (n * n * 4) as usize);
+                let a = |x: u32, y: u32| px[((y * n + x) * 4 + 3) as usize];
+                let across = (0..n).map(|x| a(x, n / 2) as f32 / 255.0).sum::<f32>() / scale;
+                assert!((across - BIG).abs() < 0.8, "{b:?} {scale} {across}");
+                let ink = |left: bool| (0..n * n).filter(|i| (i % n < n / 2) == left).map(|i| px[(i * 4 + 3) as usize] as f32).sum::<f32>();
+                assert!((ink(true) - ink(false)).abs() / ink(true) < 0.20, "{b:?} {scale}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_grey_light_has_no_sign() {
+        let (_, off) = dot(Button::Close, 1.0, true, false, Some(212));
+        assert_eq!(off, dot(Button::Zoom, 1.0, false, false, Some(212)).1);
     }
 
     #[test]

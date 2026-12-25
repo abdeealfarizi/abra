@@ -1,6 +1,7 @@
-use crate::dock::menu::{Item as MItem, Menu, MENU_CLOSE, MENU_PICK};
+use crate::dock::menu::{Menu, MENU_CLOSE, MENU_PICK};
 use crate::prefs;
-use nacre_core::lights::{self, Button, Layer, Tile};
+use nacre_core::beak;
+use nacre_core::lights::{self, Button, Layer};
 use nacre_ui::glass::Tier;
 use nacre_platform::log;
 use nacre_platform::text::{self, Style};
@@ -28,8 +29,6 @@ const T_WATCH: usize = 1;
 const T_SETTLE: usize = 2;
 const T_TILE: usize = 3;
 const TILE_HOVER_MS: u32 = 650;
-const TILE_ID: usize = 100;
-const TILE_GAP: f32 = 8.0;
 const CORNER: f32 = 8.0;
 const TITLE_PX: f32 = 13.0;
 
@@ -376,27 +375,20 @@ impl Lights {
             return;
         }
         if self.menu.is_none() {
-            self.menu = Menu::new(&self.comp, self.hwnd, bar.scale, Tier::Full).ok();
+            self.menu = Menu::new(&self.comp, self.hwnd, bar.scale, Tier::Full).ok().map(Menu::without_keys);
         }
-        let mut items = vec![MItem::heading(prefs::tr("Pindahkan & Ubah Ukuran"))];
-        for (i, t) in Tile::ALL.iter().enumerate() {
-            if *t == Tile::TopLeft {
-                items.push(MItem::separator());
-                items.push(MItem::heading(prefs::tr("Isi & Atur")));
-            }
-            items.push(MItem::action(TILE_ID + i, prefs::tr(t.label()), true));
-        }
+        let items = crate::tiling::menu();
         let mut origin = POINT::default();
         unsafe {
             let _ = ClientToScreen(self.hwnd, &mut origin);
         }
-        let (cx, _) = lights::center(Button::Zoom, bar.scale);
+        let (cx, cy) = lights::center(Button::Zoom, bar.scale);
         let x = origin.x + bar.buttons.0 + cx as i32;
-        let y = origin.y + bar.h;
+        let y = origin.y + bar.buttons.1 + (cy + (lights::DIAMETER / 2.0 + beak::GAP) * bar.scale).round() as i32;
         let comp = self.comp.clone();
         let gfx = self.gfx.clone();
         if let Some(m) = self.menu.as_mut() {
-            let _ = m.show_below(&comp, &gfx, items, x, y);
+            let _ = m.show_beak(&comp, &gfx, items, x, y);
         }
     }
 
@@ -404,35 +396,6 @@ impl Lights {
         if let Some(m) = &self.menu {
             m.hide();
         }
-    }
-
-    fn apply_tile(&mut self, tile: Tile) {
-        let h = self.target;
-        if h == 0 {
-            return;
-        }
-        let t = HWND(h as *mut _);
-        unsafe {
-            if IsZoomed(t).as_bool() {
-                let _ = ShowWindow(t, SW_RESTORE);
-            }
-        }
-        let Some((fx, fy, fw, fh)) = snapshot::frame_rect(h) else { return };
-        let mut win = RECT::default();
-        if unsafe { GetWindowRect(t, &mut win) }.is_err() {
-            return;
-        }
-        let mon = nacre_platform::monitors::at(fx + fw / 2, fy + fh / 2);
-        let scale = unsafe { GetDpiForWindow(t) }.max(96) as f32 / 96.0;
-        let work = (mon.work.x, mon.work.y, mon.work.w, mon.work.h);
-        let (x, y, w, ht) = lights::tile_rect(tile, work, (TILE_GAP * scale) as i32, (fw, fh));
-        let (ml, mt) = (fx - win.left, fy - win.top);
-        let (mr, mb) = (win.right - (fx + fw), win.bottom - (fy + fh));
-        unsafe {
-            let _ = SetWindowPos(t, None, x - ml, y - mt, w + ml + mr, ht + mt + mb, SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-        log::line("lights", &format!("tile {tile:?} hwnd={h} -> ({x},{y},{w},{ht})"));
-        self.place(true);
     }
 
     fn on_leave(&mut self) {
@@ -601,8 +564,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let id = wp.0;
             with(|l| {
                 l.hide_menu();
-                if let Some(t) = id.checked_sub(TILE_ID).and_then(|i| Tile::ALL.get(i)) {
-                    l.apply_tile(*t);
+                if l.target != 0 && crate::tiling::pick(l.target, id) {
+                    l.place(true);
                 }
             });
             LRESULT(0)

@@ -281,7 +281,7 @@ fn is_own(hwnd: isize) -> bool {
     unsafe {
         let mut pid = 0u32;
         GetWindowThreadProcessId(HWND(hwnd as *mut _), Some(&mut pid));
-        pid == std::process::id()
+        !nacre_platform::wins::guest::outsider(hwnd, pid)
     }
 }
 
@@ -835,7 +835,7 @@ impl St {
                         let v = comp.CreateSpriteVisual()?;
                         v.SetBrush(&br)?;
                         v.SetSize(Vector2 { X: lw as f32, Y: lh as f32 })?;
-                        v.SetOffset(Vector3 { X: (tw - lw as f32) / 2.0, Y: 0.0, Z: 0.0 })?;
+                        v.SetOffset(Vector3 { X: nacre_platform::text::snap((tw - lw as f32) / 2.0), Y: 0.0, Z: 0.0 })?;
                         v.SetOpacity(0.0)?;
                         cont.Children()?.InsertAtTop(&v)?;
                         label = Some(v);

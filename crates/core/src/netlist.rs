@@ -35,6 +35,19 @@ pub fn merge(raw: Vec<Network>) -> Vec<Network> {
     out
 }
 
+pub fn follow(mut list: Vec<Network>, link: Option<(&str, u8)>) -> Vec<Network> {
+    if link.is_some_and(|(name, _)| !list.iter().any(|n| n.ssid == name)) {
+        return list;
+    }
+    for n in &mut list {
+        n.connected = link.is_some_and(|(name, _)| n.ssid == name);
+        if let Some((_, bars)) = link.filter(|_| n.connected) {
+            n.signal = bars.min(5) * 20;
+        }
+    }
+    merge(list)
+}
+
 pub fn bars(signal: u8) -> u8 {
     match signal {
         0..=39 => 1,
@@ -59,6 +72,26 @@ pub struct Device {
     pub kind: DevKind,
     pub addr: u64,
     pub audio: bool,
+    pub battery: Option<u8>,
+}
+
+pub fn bt_addr_from_instance(id: &str) -> Option<u64> {
+    let upper = id.to_ascii_uppercase();
+    if let Some(dev) = upper.strip_prefix("BTHLE\\DEV_").or_else(|| upper.strip_prefix("BTHENUM\\DEV_")) {
+        return address(dev.get(..12)?);
+    }
+    if !upper.starts_with("BTHENUM\\") {
+        return None;
+    }
+    let end = upper.find("_C00000000")?;
+    address(upper.get(end.checked_sub(12)?..end)?)
+}
+
+fn address(hex: &str) -> Option<u64> {
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u64::from_str_radix(hex, 16).ok().filter(|a| *a != 0)
 }
 
 pub fn bt_addr_from_path(path: &str) -> Option<u64> {
@@ -67,11 +100,7 @@ pub fn bt_addr_from_path(path: &str) -> Option<u64> {
         return None;
     }
     let end = l.find("_c00000000")?;
-    let hex = l.get(end.checked_sub(12)?..end)?;
-    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    u64::from_str_radix(hex, 16).ok().filter(|a| *a != 0)
+    address(l.get(end.checked_sub(12)?..end)?)
 }
 
 pub fn kind_from_cod(cod: u32) -> DevKind {
@@ -111,6 +140,7 @@ pub fn merge_devices(raw: Vec<Device>) -> Vec<Device> {
                     o.addr = d.addr;
                 }
                 o.audio |= d.audio;
+                o.battery = o.battery.or(d.battery);
             }
             None => out.push(d),
         }
@@ -138,12 +168,43 @@ mod tests {
     }
 
     #[test]
+    fn the_list_follows_the_live_connection() {
+        let start = || merge(vec![net("Rumah", 80, true, Some("Rumah")), net("Kantor", 60, false, Some("Kantor")), net("Cafe", 90, false, None)]);
+        let state = |l: Vec<Network>| l.into_iter().map(|n| (n.ssid, n.connected, n.signal)).collect::<Vec<_>>();
+        let weaker = state(follow(start(), Some(("Rumah", 2))));
+        assert_eq!(weaker[0], ("Rumah".into(), true, 40));
+        let moved = state(follow(start(), Some(("Kantor", 4))));
+        assert_eq!(moved[0], ("Kantor".into(), true, 80));
+        assert_eq!(moved.iter().filter(|n| n.1).count(), 1);
+        assert!(state(follow(start(), None)).iter().all(|n| !n.1));
+        assert_eq!(state(follow(start(), Some(("Profil Lain", 3))))[0], ("Rumah".into(), true, 80), "nama profil yang tidak ada di daftar tidak mengubah apa pun");
+    }
+
+    #[test]
     fn bars_thresholds() {
         assert_eq!(bars(0), 1);
         assert_eq!(bars(39), 1);
         assert_eq!(bars(40), 2);
         assert_eq!(bars(70), 3);
         assert_eq!(bars(100), 3);
+    }
+
+    #[test]
+    fn instance_ids_carry_the_bluetooth_address() {
+        let classic = "BTHENUM\\{0000111E-0000-1000-8000-00805F9B34FB}_LOCALMFG&0000\\7&1A2B3C4D&0&00112233AABB_C00000000";
+        assert_eq!(bt_addr_from_instance(classic), Some(0x0011_2233_AABB));
+        assert_eq!(bt_addr_from_instance("BTHENUM\\DEV_00112233AABB\\7&1A2B3C4D&0&BLUETOOTHDEVICE_00112233AABB"), Some(0x0011_2233_AABB));
+        assert_eq!(bt_addr_from_instance("BTHLE\\DEV_A1B2C3D4E5F6\\8&1A2B&0&A1B2C3D4E5F6"), Some(0xA1B2_C3D4_E5F6));
+        assert_eq!(bt_addr_from_instance("BTHLE\\DEV_A1B2"), None);
+        assert_eq!(bt_addr_from_instance("USB\\VID_1234&PID_5678\\00112233AABB_C00000000"), None);
+        assert_eq!(bt_addr_from_instance("BTHLE\\DEV_ééééééé"), None);
+    }
+
+    #[test]
+    fn merging_keeps_whichever_battery_is_known() {
+        let d = |battery| Device { name: "Headphone Uji".into(), battery, ..Default::default() };
+        assert_eq!(merge_devices(vec![d(None), d(Some(80))])[0].battery, Some(80));
+        assert_eq!(merge_devices(vec![d(Some(55)), d(None)])[0].battery, Some(55));
     }
 
     #[test]

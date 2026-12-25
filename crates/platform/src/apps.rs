@@ -14,7 +14,7 @@ pub struct App {
 static CACHE: Mutex<Option<Vec<App>>> = Mutex::new(None);
 static LOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn load() -> Vec<App> {
+pub fn load() -> Vec<App> {
     let mut out = Vec::new();
     unsafe {
         let Ok(folder) = SHGetKnownFolderItem::<IShellItem>(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None) else { return out };

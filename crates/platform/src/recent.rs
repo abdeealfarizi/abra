@@ -27,3 +27,8 @@ pub fn list(n: usize) -> Vec<(String, String)> {
     }
     out
 }
+
+pub fn clear() {
+    use windows::Win32::UI::Shell::{SHAddToRecentDocs, SHARD_PIDL};
+    unsafe { SHAddToRecentDocs(SHARD_PIDL.0 as u32, None) };
+}

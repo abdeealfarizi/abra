@@ -1,5 +1,14 @@
+pub mod finder;
+pub mod outline;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sym {
+    Sticks,
+    FolderLine,
+    Layers,
+    PlayLine,
+    Lens,
+    Docs,
     Wifi,
     Search,
     Control,
@@ -45,21 +54,110 @@ pub enum Sym {
     ArrowDown,
     Check,
     ArrowUp,
+    Laptop,
+    Sleep,
+    TriangleLeft,
+    LockLine,
+    Person,
+    Trash,
+    Photo,
+    Doc,
+    FolderPlus,
+    FolderGo,
+    Undo,
+    Redo,
+    Scissors,
+    Copy,
+    Clipboard,
+    SelectAll,
+    Printer,
+    Expand,
+    ZoomIn,
+    ZoomOut,
+    Sort,
+    Sparkles,
+    Widgets,
+    More,
+    SaveDown,
+    Star,
+    Globe,
+    TileLeft,
+    TileRight,
+    TileTop,
+    TileBottom,
+    TileTopLeft,
+    TileTopRight,
+    TileBottomLeft,
+    TileBottomRight,
+    TileFill,
+    TileCenter,
+    Location,
+    AirDrop,
+    Cast,
+    Contrast,
+    Viewfinder,
+    ChevronLeft,
+    ListLines,
+    ColumnsLine,
+    GalleryLine,
+    GroupLine,
+    GridLine,
+    ShareUp,
+    TagLine,
+    Dots,
+    DesktopLine,
+    DownCircle,
+    MusicNote,
+    Film,
+    House,
+    DriveLine,
+    Cloud,
+    ClockLine,
+    ChevronUp,
+    Pencil,
+    Eject,
 }
 
 pub fn for_command(id: usize) -> Option<Sym> {
     match id {
-        100 | 200 => Some(Sym::Info),
-        101 | 103 | 810 | 811 => Some(Sym::Gear),
+        100 => Some(Sym::Laptop),
+        101 | 810 | 811 => Some(Sym::Gear),
+        103 => Some(Sym::Control),
         102 => Some(Sym::Bag),
         105 | 809 => Some(Sym::Grid),
         106 | 808 => Some(Sym::Windows),
         104 => Some(Sym::XCircle),
-        110 => Some(Sym::Moon),
-        111 => Some(Sym::Restart),
+        107 => Some(Sym::Clock),
+        110 => Some(Sym::Sleep),
+        111 => Some(Sym::TriangleLeft),
         112 => Some(Sym::Power),
-        113 => Some(Sym::Lock),
-        201 | 202 => Some(Sym::EyeSlash),
+        113 => Some(Sym::LockLine),
+        114 => Some(Sym::Person),
+        _ => None,
+    }
+}
+
+pub fn for_accel(accel: &str) -> Option<Sym> {
+    let keys: String = accel.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
+    match keys.as_str() {
+        "ctrl+z" => Some(Sym::Undo),
+        "ctrl+y" | "ctrl+shift+z" => Some(Sym::Redo),
+        "ctrl+x" => Some(Sym::Scissors),
+        "ctrl+c" => Some(Sym::Copy),
+        "ctrl+v" => Some(Sym::Clipboard),
+        "ctrl+a" => Some(Sym::SelectAll),
+        "ctrl+f" => Some(Sym::Search),
+        "ctrl+p" => Some(Sym::Printer),
+        "ctrl+o" => Some(Sym::FolderGo),
+        "ctrl+s" => Some(Sym::SaveDown),
+        "ctrl+shift+n" | "ctrl+n" | "ctrl+t" => Some(Sym::Plus),
+        "ctrl+d" => Some(Sym::Star),
+        "ctrl+h" => Some(Sym::Clock),
+        "ctrl++" | "ctrl+=" => Some(Sym::ZoomIn),
+        "ctrl+-" => Some(Sym::ZoomOut),
+        "f5" | "ctrl+r" => Some(Sym::Restart),
+        "f11" => Some(Sym::Expand),
+        "delete" | "del" => Some(Sym::Trash),
         _ => None,
     }
 }
@@ -112,7 +210,7 @@ fn seg(p: P, a: P, b: P) -> f32 {
     len(p, (a.0 + t * dx, a.1 + t * dy))
 }
 
-fn poly(p: P, pts: &[P]) -> f32 {
+pub(crate) fn poly(p: P, pts: &[P]) -> f32 {
     let mut d = f32::MAX;
     let mut inside = false;
     let mut j = pts.len() - 1;
@@ -221,8 +319,9 @@ fn shape(sym: Sym, p: P) -> bool {
         }
         Sym::Grid => [(0.28, 0.28), (0.72, 0.28), (0.28, 0.72), (0.72, 0.72)].iter().any(|c| rrect(p, *c, (0.17, 0.17), 0.06) <= 0.0),
         Sym::Windows => {
-            let back = rrect(p, (0.40, 0.38), (0.30, 0.22), 0.06).abs() - 0.035 <= 0.0 && !(rrect(p, (0.60, 0.62), (0.32, 0.24), 0.06) <= 0.0);
-            let front = rrect(p, (0.60, 0.62), (0.30, 0.22), 0.06).abs() - 0.035 <= 0.0;
+            let front = rrect(p, (0.598, 0.588), (0.363, 0.275), 0.075);
+            let back = rrect(p, (0.397, 0.407), (0.358, 0.28), 0.075).abs() - 0.039 <= 0.0 && front > 0.088;
+            let front = front.abs() - 0.039 <= 0.0;
             back || front
         }
         Sym::XCircle => ring(p, (0.5, 0.5), 0.41, 0.075) <= 0.0 || line(p, (0.34, 0.34), (0.66, 0.66), 0.085) <= 0.0 || line(p, (0.66, 0.34), (0.34, 0.66), 0.085) <= 0.0,
@@ -248,13 +347,15 @@ fn shape(sym: Sym, p: P) -> bool {
             eye || line(p, (0.14, 0.84), (0.86, 0.16), 0.085) <= 0.0
         }
         Sym::Speaker | Sym::SpeakerWave | Sym::SpeakerLow | Sym::SpeakerMid | Sym::SpeakerMute => {
-            let body = (p.0 > 0.10 && p.0 < 0.30 && (p.1 - 0.5).abs() < 0.13)
-                || (p.0 >= 0.30 && p.0 < 0.52 && (p.1 - 0.5).abs() < 0.13 + (p.0 - 0.30) / 0.22 * 0.20);
+            let x = if sym == Sym::SpeakerMute { p.0 - 0.17 } else { p.0 };
+            let body = (x > 0.10 && x < 0.30 && (p.1 - 0.5).abs() < 0.13)
+                || ((0.30..0.52).contains(&x) && (p.1 - 0.5).abs() < 0.13 + (x - 0.30) / 0.22 * 0.20);
+            if sym == Sym::SpeakerMute {
+                let slash = line(p, (0.17, 0.19), (0.83, 0.81), 0.08);
+                return slash <= 0.0 || (body && slash > 0.055);
+            }
             if sym == Sym::Speaker {
                 return body;
-            }
-            if sym == Sym::SpeakerMute {
-                return body || line(p, (0.64, 0.38), (0.88, 0.62), 0.085) <= 0.0 || line(p, (0.88, 0.38), (0.64, 0.62), 0.085) <= 0.0;
             }
             let waves: &[f32] = match sym {
                 Sym::SpeakerLow => &[0.24],
@@ -334,10 +435,11 @@ fn shape(sym: Sym, p: P) -> bool {
                 })
         }
         Sym::Stage => {
-            let panel = rrect(p, (0.64, 0.5), (0.30, 0.31), 0.09).abs() - 0.036 <= 0.0;
-            let card_a = rrect(p, (0.11, 0.5), (0.055, 0.19), 0.04) <= 0.0;
-            panel || card_a
+            let panel = rrect(p, (0.638, 0.5), (0.32, 0.286), 0.07).abs() - 0.041 <= 0.0;
+            let cards = [0.246, 0.5, 0.754].iter().any(|y| rrect(p, (0.082, *y), (0.08, 0.08), 0.025) <= 0.0);
+            panel || cards
         }
+        other => outline::shape(other, p),
     }
 }
 
@@ -382,12 +484,62 @@ mod tests {
 
     #[test]
     fn menu_symbols_draw_and_command_map() {
-        assert_eq!(for_command(111), Some(Sym::Restart));
+        assert_eq!(for_command(100), Some(Sym::Laptop));
+        assert_eq!(for_command(110), Some(Sym::Sleep));
+        assert_eq!(for_command(111), Some(Sym::TriangleLeft));
+        assert_eq!(for_command(113), Some(Sym::LockLine));
+        assert_eq!(for_command(114), Some(Sym::Person));
         assert_eq!(for_command(999), None);
         for s in [Sym::Info, Sym::Gear, Sym::Bag, Sym::Grid, Sym::Windows, Sym::XCircle, Sym::Moon, Sym::Restart, Sym::Power, Sym::Lock, Sym::EyeSlash, Sym::Speaker, Sym::SpeakerWave, Sym::SpeakerLow, Sym::SpeakerMid, Sym::SpeakerMute, Sym::Sun, Sym::SunSmall, Sym::Bluetooth, Sym::Play, Sym::Pause, Sym::Backward, Sym::Forward, Sym::Plus, Sym::Minus, Sym::Calendar, Sym::Note, Sym::Stopwatch, Sym::Clock, Sym::Tray, Sym::Folder, Sym::Wifi1, Sym::Wifi2, Sym::ChevronRight, Sym::ChevronDown, Sym::Headphones, Sym::Keyboard, Sym::Mouse, Sym::ArrowDown, Sym::Check, Sym::ArrowUp] {
             let b = render(s, 40, [255, 255, 255]);
             let filled = b.chunks_exact(4).filter(|p| p[3] > 128).count();
             assert!(filled > 40 && filled < 40 * 40 * 3 / 4, "{s:?} terisi {filled}");
+        }
+    }
+
+    #[test]
+    fn app_menu_rows_stay_without_icons_like_finder() {
+        for id in [200, 201, 202, 203, 204] {
+            assert_eq!(for_command(id), None, "{id}");
+        }
+    }
+
+    #[test]
+    fn common_shortcuts_bring_their_menu_icon() {
+        assert_eq!(for_accel("Ctrl+Z"), Some(Sym::Undo));
+        assert_eq!(for_accel("Ctrl+Y"), Some(Sym::Redo));
+        assert_eq!(for_accel("Ctrl+Shift+Z"), Some(Sym::Redo));
+        assert_eq!(for_accel("ctrl + x"), Some(Sym::Scissors));
+        assert_eq!(for_accel("Ctrl+C"), Some(Sym::Copy));
+        assert_eq!(for_accel("Ctrl+V"), Some(Sym::Clipboard));
+        assert_eq!(for_accel("Ctrl+P"), Some(Sym::Printer));
+        assert_eq!(for_accel("Ctrl+F"), Some(Sym::Search));
+        assert_eq!(for_accel("F11"), Some(Sym::Expand));
+        assert_eq!(for_accel("Ctrl+Alt+Q"), None);
+        assert_eq!(for_accel(""), None);
+    }
+
+    #[test]
+    fn outline_symbols_draw_inside_their_box() {
+        for s in outline::ALL {
+            let b = render(s, 40, [255, 255, 255]);
+            let filled = b.as_chunks::<4>().0.iter().filter(|p| p[3] > 128).count();
+            assert!(filled > 60 && filled < 40 * 40 * 3 / 5, "{s:?} terisi {filled}");
+            let (_, w, h) = crop_ink(&b, 40, 40).unwrap();
+            assert!(w.max(h) >= 28, "{s:?} terlalu kecil {w}x{h}");
+        }
+    }
+
+    #[test]
+    fn left_and_right_outline_symbols_mirror_each_other() {
+        let n = 40;
+        for (a, b) in [(Sym::Undo, Sym::Redo), (Sym::TileLeft, Sym::TileRight), (Sym::TileTopLeft, Sym::TileTopRight)] {
+            let (l, r) = (render(a, n, [255; 3]), render(b, n, [255; 3]));
+            for y in 0..n {
+                for x in 0..n {
+                    assert!(alpha(&l, n, x, y).abs_diff(alpha(&r, n, n - 1 - x, y)) <= 64, "{a:?} {x},{y}");
+                }
+            }
         }
     }
 

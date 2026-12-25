@@ -54,6 +54,20 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
     update_with(true, f);
 }
 
+pub fn remember(f: impl FnOnce(&mut Settings)) {
+    let before = get();
+    let mut s = before;
+    f(&mut s);
+    if s == before {
+        return;
+    }
+    *CUR.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
+    let _ = std::fs::create_dir_all(paths::config_dir());
+    if let Err(e) = std::fs::write(file(), s.serialize()) {
+        log::line("prefs", &format!("simpan gagal: {e}"));
+    }
+}
+
 pub fn update_with(save: bool, f: impl FnOnce(&mut Settings)) {
     let before = get();
     let mut s = before;
@@ -93,6 +107,14 @@ pub fn readable() -> Look {
     settings::readable(look(Role::Themed))
 }
 
+pub fn spot_look() -> Look {
+    settings::spot_look(&get(), sys::apps_dark())
+}
+
+pub fn control_look() -> Look {
+    settings::control_look(&get(), sys::apps_dark())
+}
+
 pub fn bar_look() -> Look {
     settings::bar_look(&get(), sys::apps_dark())
 }
@@ -119,7 +141,8 @@ fn c(a: [u8; 4]) -> Color {
 }
 
 pub fn apply(base: GlassParams, l: &Look) -> GlassParams {
-    GlassParams { blur_sigma: l.blur_sigma, saturation: l.saturation, tint: c(l.tint), rim: c(l.rim), solid: c(l.solid), ..base }
+    let matrix = l.fused.then(|| nacre_core::theme::fused_matrix(l.tint, l.saturation));
+    GlassParams { blur_sigma: l.blur_sigma, saturation: l.saturation, tint: c(l.tint), rim: c(l.rim), solid: c(l.solid), matrix, lit: l.fused, ..base }
 }
 
 pub fn ui_scale() -> f32 {

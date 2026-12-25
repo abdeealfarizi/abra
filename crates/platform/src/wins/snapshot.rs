@@ -90,7 +90,7 @@ pub fn capture(hwnd: isize, shrink: u32) -> Option<Shot> {
         let s = shrink.max(1) as i32;
         let (ow, oh) = ((cw / s).max(1), (ch / s).max(1));
         let mut out = vec![0u8; (ow * oh * 4) as usize];
-        let radius = (9.0 / s as f32).max(2.0);
+        let radius = (super::guest::corner(hwnd).unwrap_or(9.0) / s as f32).max(2.0);
         if s == 1 && (ratio - 1.0).abs() < f32::EPSILON && cx + ow <= ww && cy + oh <= wh {
             for y in 0..oh {
                 let from = (((cy + y) * ww + cx) * 4) as usize;

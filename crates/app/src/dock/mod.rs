@@ -1114,19 +1114,19 @@ impl Dock {
             log::line("dock", &format!("perilaku → {mode:?} cadangan={appbar}"));
         }
         self.apply_metrics();
-        let (themed, dark) = (crate::prefs::look(crate::prefs::Role::Dock), crate::prefs::look(crate::prefs::Role::Dark));
+        let themed = crate::prefs::look(crate::prefs::Role::Dock);
         let base = GlassParams::dark((10.0, 10.0), 22.0 * self.dpi);
         let _ = self.panel.set_params(crate::prefs::apply(base, &themed));
         let _ = self.panel.set_radius(22.0 * self.dpi * crate::prefs::round(crate::prefs::Role::Dock));
-        let pd = crate::prefs::apply(base, &dark);
+        let floating = crate::prefs::apply(base, &crate::prefs::readable());
         if let Some(t) = self.tooltip.as_mut() {
-            t.apply_look(crate::prefs::apply(base, &crate::prefs::readable()));
+            t.apply_look(floating);
         }
         if let Some(p) = self.preview.as_mut() {
-            let _ = p.panel_mut().set_params(pd);
+            let _ = p.panel_mut().set_params(floating);
         }
         if let Some(m) = self.menu.as_mut() {
-            m.apply_look(pd);
+            m.apply_look(floating);
         }
         self.queue_lens();
     }
@@ -1208,11 +1208,16 @@ impl Dock {
         if self.dragging.is_some() {
             return;
         }
-        let Some(Entry::App(i)) = self.entries.get(slot).copied() else { return };
-        let Some(it) = self.items.get(i) else { return };
-        if !it.running() {
+        let running = match self.entries.get(slot) {
+            Some(Entry::App(i)) => self.items.get(*i).filter(|it| it.running()),
+            _ => None,
+        };
+        let Some(it) = running else {
+            if let Some(p) = self.preview.as_mut() {
+                p.hide();
+            }
             return;
-        }
+        };
         let wins: Vec<(isize, String, bool)> =
             it.hwnds.iter().map(|h| (*h, focus::title(*h), focus::is_minimized(*h))).collect();
         let icon = self.surfaces.get(&it.path).cloned();
@@ -1474,7 +1479,7 @@ impl Dock {
 
     fn on_middle_click(&mut self, x: f32) {
         if let Some((_, Entry::App(i))) = self.entry_at(x) {
-            if let Some(it) = self.items.get(i) {
+            if let Some(it) = self.items.get(i).filter(|it| !crate::finder::another(&it.path)) {
                 launch::open(&it.path);
             }
         }
@@ -1739,7 +1744,9 @@ impl Dock {
             }
             CMD_OPEN => {
                 if let Some(it) = &info.item {
-                    launch::open(&it.path);
+                    if !crate::finder::another(&it.path) {
+                        launch::open(&it.path);
+                    }
                 } else if let Some(key) = info.special {
                     if key == START_KEY {
                         launch::toggle_start(false);

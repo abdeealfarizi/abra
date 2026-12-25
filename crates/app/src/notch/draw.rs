@@ -200,6 +200,7 @@ impl Painter {
             if radius > 0.0 {
                 v.SetClip(&clip(&self.comp, w, h, radius)?)?;
             }
+            nacre_ui::gfx::crisp(&v)?;
             parent.Children()?.InsertAtTop(&v)?;
             Ok(v)
         };

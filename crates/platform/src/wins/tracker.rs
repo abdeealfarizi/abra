@@ -61,10 +61,19 @@ unsafe extern "system" fn callback(
     if hwnd.0.is_null() || id_object != 0 || id_child != 0 {
         return;
     }
+    spread(event, hwnd);
+}
+
+pub fn tell(event: u32, hwnd: isize) {
+    spread(event, HWND(hwnd as *mut _));
+}
+
+fn spread(event: u32, hwnd: HWND) {
+    let front = || unsafe { GetForegroundWindow() };
     if matches!(
         event,
         EVENT_SYSTEM_FOREGROUND | EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND | EVENT_OBJECT_DESTROY | EVENT_SYSTEM_MOVESIZEEND | EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED
-    ) || (event == EVENT_OBJECT_LOCATIONCHANGE && hwnd == GetForegroundWindow()) {
+    ) || (event == EVENT_OBJECT_LOCATIONCHANGE && hwnd == front()) {
         let fx: Vec<fn(u32, isize)> = FX_CALLBACKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
         for f in fx {
             f(event, hwnd.0 as isize);
@@ -73,7 +82,7 @@ unsafe extern "system" fn callback(
     if event == EVENT_OBJECT_UNCLOAKED {
         return;
     }
-    if event == EVENT_OBJECT_LOCATIONCHANGE && hwnd != GetForegroundWindow() {
+    if event == EVENT_OBJECT_LOCATIONCHANGE && hwnd != front() {
         return;
     }
     if event == EVENT_SYSTEM_FOREGROUND {

@@ -1,5 +1,6 @@
 use crate::dock::menu::{Item, Menu, MENU_CLOSE, MENU_PICK};
 use crate::prefs::{self, tr};
+use nacre_core::symbols::Sym;
 use nacre_platform::desktopview::{self as view, SortBy};
 use nacre_platform::{launch, log, monitors, screen};
 use nacre_ui::gfx::Gfx;
@@ -21,13 +22,11 @@ const NEW_FOLDER: usize = 1;
 const GET_INFO: usize = 2;
 const WALLPAPER: usize = 3;
 const WIDGETS: usize = 4;
-const SORT: usize = 5;
 const CLEAN_UP: usize = 6;
-const VIEW: usize = 7;
 const NATIVE: usize = 8;
 const SORT_AT: usize = 20;
 const SIZE_AT: usize = 40;
-const SORTS: [(SortBy, &str); 4] = [(SortBy::Name, "Nama"), (SortBy::Kind, "Jenis"), (SortBy::Modified, "Tanggal Diubah"), (SortBy::Size, "Ukuran")];
+const SORTS: [(SortBy, &str); 4] = [(SortBy::Name, "Nama"), (SortBy::Kind, "Jenis"), (SortBy::Modified, "Tanggal Diubah"), (SortBy::Size, "Finder:Ukuran")];
 const SIZES: [(i32, &str); 4] = [(32, "Kecil"), (48, "Sedang"), (72, "Besar"), (96, "Sangat besar")];
 
 static CTL: AtomicIsize = AtomicIsize::new(0);
@@ -85,27 +84,33 @@ pub fn intercept(msg: u32, at: POINT, extra: usize) -> bool {
             }
             return;
         }
+        let sorted = view::arranged_by().and_then(|by| SORTS.iter().position(|s| s.0 == by));
+        let sized = view::icon_size().and_then(|px| SIZES.iter().position(|s| s.0 == px));
+        let now = sorted.map_or(0, |i| i + 1) << 8 | sized.map_or(0, |i| i + 1);
         let packed = ((at.y as i16 as u16 as u32) << 16) | (at.x as i16 as u16 as u32);
         unsafe {
-            let _ = PostMessageW(Some(HWND(CTL.load(Ordering::Relaxed) as *mut _)), WM_OPEN, WPARAM(0), LPARAM(packed as isize));
+            let _ = PostMessageW(Some(HWND(CTL.load(Ordering::Relaxed) as *mut _)), WM_OPEN, WPARAM(now), LPARAM(packed as isize));
         }
     });
     true
 }
 
-fn main_items() -> Vec<Item> {
+fn main_items(now: usize) -> Vec<Item> {
+    let (sorted, sized) = ((now >> 8 & 0xFF).checked_sub(1), (now & 0xFF).checked_sub(1));
+    let sorts = SORTS.iter().enumerate().map(|(i, s)| Item::action(SORT_AT + i, tr(s.1), true).checked(sorted == Some(i))).collect();
+    let sizes = SIZES.iter().enumerate().map(|(i, s)| Item::action(SIZE_AT + i, tr(s.1), true).checked(sized == Some(i))).collect();
     vec![
-        Item::action(NEW_FOLDER, tr("Folder Baru"), true),
+        Item::action(NEW_FOLDER, tr("Folder Baru"), true).with_sym(Some(Sym::FolderPlus)),
         Item::separator(),
-        Item::action(GET_INFO, tr("Dapatkan Info"), true),
-        Item::action(WALLPAPER, tr("Ubah Wallpaper…"), true),
-        Item::action(WIDGETS, tr("Edit Widget\u{2026}"), true),
+        Item::action(GET_INFO, tr("Dapatkan Info"), true).with_sym(Some(Sym::Info)),
+        Item::action(WALLPAPER, tr("Ubah Wallpaper…"), true).with_sym(Some(Sym::Photo)),
+        Item::action(WIDGETS, tr("Edit Widget\u{2026}"), true).with_sym(Some(Sym::Widgets)),
         Item::separator(),
-        Item::action(SORT, tr("Urutkan Menurut"), true).with_accel("\u{203A}"),
-        Item::action(CLEAN_UP, tr("Rapikan"), true),
-        Item::action(VIEW, tr("Ukuran Ikon"), true).with_accel("\u{203A}"),
+        Item::action(0, tr("Urutkan Menurut"), true).with_sub(sorts).with_sym(Some(Sym::Sort)),
+        Item::action(CLEAN_UP, tr("Rapikan"), true).with_sym(Some(Sym::Sparkles)),
+        Item::action(0, tr("Ukuran Ikon"), true).with_sub(sizes).with_sym(Some(Sym::Grid)),
         Item::separator(),
-        Item::action(NATIVE, tr("Menu Windows Lainnya…"), true),
+        Item::action(NATIVE, tr("Menu Windows Lainnya…"), true).with_sym(Some(Sym::More)),
     ]
 }
 
@@ -150,11 +155,9 @@ impl Desk {
             }
             WALLPAPER => launch::open("ms-settings:personalization-background"),
             WIDGETS => crate::widgets::open_gallery(),
-            SORT => self.show(SORTS.iter().enumerate().map(|(i, s)| Item::action(SORT_AT + i, tr(s.1), true)).collect()),
             CLEAN_UP => {
                 view::clean_up();
             }
-            VIEW => self.show(SIZES.iter().enumerate().map(|(i, s)| Item::action(SIZE_AT + i, tr(s.1), true)).collect()),
             NATIVE => view::with_com(move || {
                 std::thread::sleep(std::time::Duration::from_millis(160));
                 view::native_menu(at);
@@ -177,7 +180,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_OPEN => {
             with(|d| {
                 d.at = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
-                d.show(main_items());
+                d.show(main_items(wp.0));
             });
             LRESULT(0)
         }

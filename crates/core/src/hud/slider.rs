@@ -19,6 +19,14 @@ pub fn percent(v: f32) -> u32 {
     (v.clamp(0.0, 1.0) * 100.0).round() as u32
 }
 
+pub fn heard(level: f32, muted: bool) -> f32 {
+    if muted { 0.0 } else { level.clamp(0.0, 1.0) }
+}
+
+pub fn silent(level: f32, muted: bool) -> bool {
+    heard(level, muted) < 0.005
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -45,6 +53,14 @@ mod tests {
                 assert!((value_at(p, 10.0, 120.0, inv) - v).abs() < 1e-5);
             }
         }
+    }
+
+    #[test]
+    fn muted_sound_reads_as_empty_and_silent() {
+        assert_eq!(heard(0.45, true), 0.0);
+        assert_eq!(heard(0.45, false), 0.45);
+        assert!(silent(0.45, true) && silent(0.0, false));
+        assert!(!silent(0.01, false));
     }
 
     #[test]

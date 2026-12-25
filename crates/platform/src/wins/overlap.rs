@@ -73,7 +73,7 @@ pub fn is_clear(rect: (i32, i32, i32, i32), own_pid: u32) -> bool {
             GetWindowThreadProcessId(h, Some(&mut pid));
             let mut cloaked = 0u32;
             let hidden = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut c_void, 4).is_ok() && cloaked != 0;
-            if pid == own_pid || hidden || is_shell_class(&class_of(h)) {
+            if pid == own_pid && !super::guest::is(h.0 as isize) || hidden || is_shell_class(&class_of(h)) {
                 continue;
             }
             if frame_rect(h).is_some_and(|r| r.left < rect.2 && r.right > rect.0 && r.top < rect.3 && r.bottom > rect.1) {
@@ -98,7 +98,7 @@ pub fn evaluate(fg: isize, own_pid: u32, dock: (i32, i32, i32, i32), area: nacre
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(h, Some(&mut pid));
-        if pid == own_pid || is_shell_class(&class_of(h)) {
+        if pid == own_pid && !super::guest::is(fg) || is_shell_class(&class_of(h)) {
             return none;
         }
         if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0 {

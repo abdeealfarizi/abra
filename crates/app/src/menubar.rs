@@ -7,7 +7,7 @@ use nacre_core::menubar::{self as lay, Gap, Item as LItem, Placed};
 use nacre_platform::icons::Bitmap;
 use nacre_platform::text::{measure, render, render_face, snap, Style, ICON_FACE};
 use nacre_platform::wins::{enumerate, focus, tracker};
-use nacre_platform::{keys, launch, log, radio, shell, sys, time};
+use nacre_platform::{keys, launch, log, radio, shell, sys, time, wifi};
 use nacre_ui::glass::Tier;
 use nacre_ui::gfx::Gfx;
 use std::cell::RefCell;
@@ -32,15 +32,26 @@ const T_CLOCK: usize = 1;
 const T_STATUS: usize = 2;
 const T_APP: usize = 3;
 const T_FS: usize = 4;
-const T_SIG: usize = 5;
 const T_EDGE: usize = 6;
 const WM_RAIL_EDGE: u32 = WM_APP + 76;
+const WM_TONE: u32 = WM_APP + 77;
+const WM_AIR: u32 = WM_APP + 78;
+const WM_SETTINGCHANGE: u32 = 0x001A;
 static RAIL_SMART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static RAIL_EDGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static RAIL_ZONE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(40);
 static RAIL_TOP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static RAIL_CTRL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(i32::MAX);
+static RAIL_H: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 static RAIL_L: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(i32::MIN);
 static RAIL_R: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(i32::MAX);
+pub fn control_anchor() -> Option<(i32, i32)> {
+    let o = std::sync::atomic::Ordering::Relaxed;
+    let h = RAIL_H.load(o);
+    (h > 0).then(|| (RAIL_CTRL.load(o), RAIL_TOP.load(o) + h))
+}
+
+const PILL_ALPHA: u8 = 44;
 const BAR_W: i32 = 600;
 const APP_W: i32 = 800;
 
@@ -82,6 +93,7 @@ struct Bar {
     tracking: bool,
     wifi: Option<bool>,
     wifi_bars: Option<u8>,
+    air: std::sync::mpsc::Receiver<wifi::Report>,
     bt: Option<bool>,
     radios: Option<radio::Radios>,
     dark_text: bool,
@@ -252,6 +264,8 @@ fn apply_prefs() {
                             }
                         }
                     });
+                    with_bar(|b| b.sample_tone());
+                    crate::recents::refresh();
                     log::line("menubar", "dibuat");
                     crate::hotcorners::raise();
                 }
@@ -306,7 +320,7 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
     let mut popup = Popup::new(comp, w!("AbraMenuBar"), Some(bar_proc), WINDOW_EX_STYLE(0), glass)?;
     let dpi = rail_dpi(&mon);
     let notch_h = services::notch_on(area).map(|(_, _, h)| h as f32 / dpi);
-    let h = (notch_h.unwrap_or(26.0) * dpi).round() as i32;
+    let h = lay::bar_height(dpi, notch_h) as i32;
     let tier = {
         let c = sys::conditions();
         if !c.transparency || c.battery_saver || c.remote_session { Tier::Solid } else { Tier::Full }
@@ -334,11 +348,13 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
     unsafe {
         SetTimer(Some(popup.hwnd), T_CLOCK, time::ms_to_next_minute().max(200), None);
         SetTimer(Some(popup.hwnd), T_STATUS, 60_000, None);
-        SetTimer(Some(popup.hwnd), T_SIG, 4_000, None);
     }
     let hw = popup.hwnd.0 as isize;
     let radios = radio::spawn(move || unsafe {
         let _ = PostMessageW(Some(HWND(hw as *mut _)), WM_APP + 22, WPARAM(0), LPARAM(0));
+    });
+    let air = wifi::join(move || unsafe {
+        let _ = PostMessageW(Some(HWND(hw as *mut _)), WM_AIR, WPARAM(0), LPARAM(0));
     });
     if let Ok(v) = std::env::var("NACRE_TEST_NETMENU") {
         std::thread::spawn(move || {
@@ -386,7 +402,8 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
         hover: None,
         tracking: false,
         wifi: None,
-        wifi_bars: nacre_platform::wifi::link().map(|l| l.1),
+        wifi_bars: None,
+        air,
         bt: None,
         radios: Some(radios),
         dark_text: false,
@@ -419,7 +436,7 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let mut pid = 0u32;
             GetWindowThreadProcessId(HWND(root as *mut _), Some(&mut pid));
             let shell = matches!(cls.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow" | "TopLevelWindowForOverflowXamlIsland");
-            if pid != std::process::id() && !shell {
+            if nacre_platform::wins::guest::outsider(root, pid) && !shell {
                 with_bar(|b| {
                     if b.refresh_app_for(root) {
                         b.relayout();
@@ -507,12 +524,6 @@ impl Bar {
                 }
                 let _ = self.bg.SetOpacity(1.0);
             }
-            None if !p.menubar_material => {
-                if let Ok(br) = self.top_shade() {
-                    let _ = self.bg.SetBrush(&br);
-                    let _ = self.bg.SetOpacity(1.0);
-                }
-            }
             None => {
                 let _ = self.bg.SetOpacity(0.0);
             }
@@ -520,6 +531,7 @@ impl Bar {
         let line = d.round().max(1.0);
         let _ = self.hair.SetSize(Vector2 { X: self.screen.0 as f32, Y: line });
         let _ = self.hair.SetOffset(Vector3 { X: 0.0, Y: self.h as f32 - line, Z: 0.0 });
+        let _ = nacre_ui::gfx::crisp(&self.hair);
         let hc = match (p.menubar_glass && !p.menubar_material, p.menubar_style) {
             _ if p.menubar_material => {
                 Some(if prefs::look(prefs::Role::Themed).dark { Color { A: 18, R: 255, G: 255, B: 255 } } else { Color { A: 22, R: 0, G: 0, B: 0 } })
@@ -539,23 +551,20 @@ impl Bar {
         }
     }
 
-    fn top_shade(&self) -> windows_core::Result<windows::UI::Composition::CompositionLinearGradientBrush> {
-        let g = self.comp.CreateLinearGradientBrush()?;
-        g.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        g.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        let stops = g.ColorStops()?;
-        for (o, a) in [(0.0, 40u8), (0.45, 18), (1.0, 0)] {
-            stops.Append(&self.comp.CreateColorGradientStopWithOffsetAndColor(o, Color { A: a, R: 0, G: 0, B: 0 })?)?;
-        }
-        Ok(g)
-    }
-
     fn update_text_color(&mut self) -> bool {
         use nacre_core::settings::BarStyle;
         let before = self.dark_text;
         let p = prefs::get();
-        self.dark_text = p.menubar_glass && !p.menubar_material && p.menubar_style == BarStyle::Light;
+        self.dark_text = match (p.menubar_material, p.menubar_glass) {
+            (true, _) => false,
+            (_, true) => p.menubar_style == BarStyle::Light,
+            _ => crate::bartone::dark_ink(),
+        };
         before != self.dark_text
+    }
+
+    fn sample_tone(&self) {
+        crate::bartone::refresh(self.area, self.h, self.popup.hwnd, WM_TONE);
     }
 
     fn recheck_color(&mut self) {
@@ -587,6 +596,7 @@ impl Bar {
         let mode = prefs::get().rail;
         RAIL_SMART.store(mode == Behavior::Smart, std::sync::atomic::Ordering::Relaxed);
         RAIL_ZONE.store(self.h + (12.0 * self.dpi) as i32, std::sync::atomic::Ordering::Relaxed);
+        RAIL_H.store(self.h, std::sync::atomic::Ordering::Relaxed);
         RAIL_TOP.store(self.area.y, std::sync::atomic::Ordering::Relaxed);
         RAIL_L.store(self.area.x, std::sync::atomic::Ordering::Relaxed);
         RAIL_R.store(self.area.right(), std::sync::atomic::Ordering::Relaxed);
@@ -657,7 +667,10 @@ impl Bar {
             })
             .filter(|n| !n.is_empty());
         let Some(name) = name else { return changed };
-        let path = wins.iter().find(|w| w.hwnd == fg).map(|w| w.path.clone()).unwrap_or_default();
+        let path = match nacre_platform::wins::guest::is(fg) {
+            true => nacre_core::appmenus::HOUSE.to_string(),
+            false => wins.iter().find(|w| w.hwnd == fg).map(|w| w.path.clone()).unwrap_or_default(),
+        };
         let profile_changed = nacre_core::appmenus::exe_of(&path) != nacre_core::appmenus::exe_of(&self.app_path);
         self.app_path = path;
         if name == self.app && !profile_changed {
@@ -677,7 +690,7 @@ impl Bar {
         let pad = 11.0 * d;
         let t = |s: &str, wgt: i32| self.text_w(s, wgt) + 2.0 * pad;
         let mut left = vec![
-            LItem { id: LOGO, width: self.h as f32 * 1.05 },
+            LItem { id: LOGO, width: lay::LOGO_W * d },
             LItem { id: APP, width: t(&self.app_label(), APP_W) },
         ];
         if self.native.is_empty() {
@@ -690,27 +703,29 @@ impl Bar {
                 left.push(LItem { id: NATIVE0 + i as u32, width: t(&top.title, BAR_W) });
             }
         }
-        let icon_w = 30.0 * d;
+        let icon_w = lay::ICON_W * d;
         let mut right = vec![
-            LItem { id: CLOCK, width: t(&self.clock_text(), BAR_W) },
+            LItem { id: CLOCK, width: self.text_w(&self.clock_text(), BAR_W) + 2.0 * lay::CLOCK_PAD * d },
             LItem { id: CTRL, width: icon_w },
             LItem { id: SEARCH, width: icon_w },
         ];
         if prefs::get().stage {
             right.push(LItem { id: STAGEI, width: icon_w });
         }
+        if let Some((pct, _)) = sys::battery() {
+            let extra = if prefs::get().battery_pct == 2 { self.small_w(&format!("{pct}%"), 12.0, BAR_W) + 5.0 * d } else { 0.0 };
+            right.push(LItem { id: BATT, width: lay::BATTERY_W * d + extra });
+        }
         if self.wifi.is_some() {
             right.push(LItem { id: WIFI, width: icon_w });
         }
-        if let Some((pct, _)) = sys::battery() {
-            let extra = if prefs::get().battery_pct == 2 { self.small_w(&format!("{pct}%"), 12.0, BAR_W) + 5.0 * d } else { 0.0 };
-            right.push(LItem { id: BATT, width: 40.0 * d + extra });
-        }
         let gap = services::notch_on(self.area).map(|(l, r, _)| Gap { left: l as f32, right: r as f32 });
-        let (l, r) = lay::layout(self.screen.0 as f32, 6.0 * d, &left, &right, gap);
+        let (l, r) = lay::layout(self.screen.0 as f32, lay::EDGE * d, &left, &right, gap);
         self.left = l;
         self.right = r;
-        let want_h = services::notch_on(self.area).map(|(_, _, h)| h).unwrap_or((26.0 * d).round() as i32);
+        let ctrl = self.rect_of(CTRL).map_or(self.screen.0 as f32, |(x, w)| x + w / 2.0);
+        RAIL_CTRL.store(ctrl.round() as i32, std::sync::atomic::Ordering::Relaxed);
+        let want_h = services::notch_on(self.area).map(|(_, _, h)| h).unwrap_or(lay::bar_height(d, None) as i32);
         if want_h != self.h {
             self.h = want_h;
             let _ = self.popup.set_rect(self.area.x, self.area.y, self.screen.0, self.h);
@@ -929,12 +944,15 @@ impl Bar {
         let mode = prefs::get().battery_pct;
         let inside = mode == 1;
         let (bw, bh) = if inside { ((29.0 * d).round() as u32, (14.0 * d).round() as u32) } else { ((25.0 * d).round() as u32, (12.0 * d).round() as u32) };
-        let fill = if charging { [52, 199, 89] } else if pct <= 10 { [255, 69, 58] } else { rgb };
-        let key = format!("batt3|{bw}|{bh}|{pct}|{rgb:?}|{fill:?}|{inside}");
+        let fill = if pct <= 10 && !charging { [255, 69, 58] } else { rgb };
+        let key = format!("batt3|{bw}|{bh}|{pct}|{rgb:?}|{fill:?}|{inside}|{charging}");
         let (surf, sw, sh) = match self.cache.get(&key).cloned() {
             Some(v) => v,
             None => {
                 let mut data = nacre_core::logo::render_battery_pill(bw, bh, pct, rgb, fill, inside);
+                if charging && !inside {
+                    nacre_core::logo::knock_bolt(&mut data, bw, bh);
+                }
                 if inside {
                     let style = Style { px: (9.5 * d).round() as i32, weight: BAR_W };
                     let label = pct.to_string();
@@ -1042,14 +1060,14 @@ impl Bar {
         use windows::UI::Composition::{CompositionObject, CompositionEasingFunction};
         use windows_core::{Interface, HSTRING};
         let cc = if crate::controlcenter::is_open() { Some(CTRL) } else { None };
-        let active = self.open.or(cc).or(self.hover).filter(|id| *id != CLOCK || self.open.is_none());
+        let active = self.open.or(cc).filter(|id| *id != CLOCK || self.open.is_none());
         let d = self.dpi;
         let ms = |v: u32| TimeSpan { Duration: v as i64 * 10_000 };
         match active.and_then(|id| self.rect_of(id)) {
             Some((x, w)) => {
-                let (ch, cy) = (self.h as f32 - 4.0 * d, 2.0 * d);
-                let nw = w - 4.0 * d;
-                let to = Vector3 { X: x + 2.0 * d, Y: cy, Z: 0.0 };
+                let ch = (lay::PILL_H * d).round();
+                let nw = w;
+                let to = Vector3 { X: x, Y: ((self.h as f32 - ch) / 2.0).round(), Z: 0.0 };
                 let visible = self.capsule.Opacity().unwrap_or(0.0) > 0.5;
                 let (old_off, old_w) = (self.capsule.Offset().unwrap_or(to), self.capsule.Size().map(|s| s.X).unwrap_or(nw));
                 let moved = visible && ((old_off.X - to.X).abs() > 0.5 || (old_w - nw).abs() > 0.5);
@@ -1057,19 +1075,8 @@ impl Bar {
                 let _ = self.capsule.SetCenterPoint(Vector3 { X: nw / 2.0, Y: ch / 2.0, Z: 0.0 });
                 let _ = self.capsule.SetOffset(to);
                 let rgb = self.fg();
-                let (a_top, a_bot) = if self.open.is_some() { (76u8, 46u8) } else { (52u8, 26u8) };
-                if let Ok(gb) = self.comp.CreateLinearGradientBrush() {
-                    let _ = gb.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 });
-                    let _ = gb.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 });
-                    if let (Ok(s0), Ok(s1), Ok(stops)) = (
-                        self.comp.CreateColorGradientStopWithOffsetAndColor(0.0, Color { A: a_top, R: rgb[0], G: rgb[1], B: rgb[2] }),
-                        self.comp.CreateColorGradientStopWithOffsetAndColor(1.0, Color { A: a_bot, R: rgb[0], G: rgb[1], B: rgb[2] }),
-                        gb.ColorStops(),
-                    ) {
-                        let _ = stops.Append(&s0);
-                        let _ = stops.Append(&s1);
-                        let _ = self.capsule.SetBrush(&gb);
-                    }
+                if let Ok(fill) = self.comp.CreateColorBrushWithColor(Color { A: PILL_ALPHA, R: rgb[0], G: rgb[1], B: rgb[2] }) {
+                    let _ = self.capsule.SetBrush(&fill);
                 }
                 if let Ok(g) = self.comp.CreateRoundedRectangleGeometry() {
                     let _ = g.SetSize(Vector2 { X: nw, Y: ch });
@@ -1099,7 +1106,7 @@ impl Bar {
                     let _ = go();
                 } else if moved {
                     let from_x = old_off.X + old_w / 2.0 - nw / 2.0;
-                    let _ = crate::motion::vec3(&self.comp, &self.capsule, "Offset", Vector3 { X: from_x, Y: cy, Z: 0.0 }, to, crate::motion::SWITCHER_MOVE_MS + 50);
+                    let _ = crate::motion::vec3(&self.comp, &self.capsule, "Offset", Vector3 { X: from_x, Y: to.Y, Z: 0.0 }, to, crate::motion::SWITCHER_MOVE_MS + 50);
                     let _ = crate::motion::vec3(&self.comp, &self.capsule, "Scale", Vector3 { X: (old_w / nw).clamp(0.5, 2.0), Y: 1.0, Z: 1.0 }, Vector3 { X: 1.0, Y: 1.0, Z: 1.0 }, crate::motion::SWITCHER_MOVE_MS + 50);
                 }
                 let _ = self.capsule.SetOpacity(1.0);
@@ -1144,6 +1151,9 @@ impl Bar {
 
     fn open_menu(&mut self, id: u32) {
         let items = self.menu_items(id);
+        if id == LOGO {
+            crate::recents::refresh();
+        }
         log::line("menubar", &format!("buka menu {id}: {} item", items.len()));
         let Some((x, _)) = self.rect_of(id) else { return };
         let (comp, gfx) = (self.comp.clone(), &self.gfx);
@@ -1175,10 +1185,7 @@ impl Bar {
 
     fn menu_items(&self, id: u32) -> Vec<Item> {
         let items = self.menu_items_raw(id);
-        if (NATIVE0..NATIVE0 + 20).contains(&id) {
-            return items;
-        }
-        items.into_iter().map(|it| { let s = nacre_core::symbols::for_command(it.id); it.with_sym(s) }).collect()
+        items.into_iter().map(|it| { let s = nacre_core::symbols::for_command(it.id).or_else(|| nacre_core::symbols::for_accel(&it.accel)); it.with_sym(s) }).collect()
     }
 
     fn menu_items_raw(&self, id: u32) -> Vec<Item> {
@@ -1186,19 +1193,19 @@ impl Bar {
         if (NATIVE0..NATIVE0 + 20).contains(&id) {
             let tops = nacre_platform::menus::read(self.native_hwnd).unwrap_or_else(|| self.native.clone());
             let Some(top) = tops.get((id - NATIVE0) as usize) else { return vec![] };
-            return top
+            let flat = top
                 .entries
                 .iter()
                 .map(|e| {
-                    if e.separator {
-                        return Item::separator();
-                    }
-                    let pad = "    ".repeat(e.depth as usize);
-                    let label = format!("{}{}{}", if e.checked { "\u{2713} " } else { "" }, pad, e.label);
-                    let it = Item::action(if e.header { 0 } else { NATIVE_CMD + e.id as usize }, &label, e.enabled && !e.header);
-                    if e.accel.is_empty() { it } else { it.with_accel(&e.accel) }
+                    let it = if e.separator {
+                        Item::separator()
+                    } else {
+                        Item::action(if e.header { 0 } else { NATIVE_CMD + e.id as usize }, &e.label, e.enabled && !e.header).checked(e.checked).with_accel(&e.accel)
+                    };
+                    (e.depth, it)
                 })
                 .collect();
+            return nacre_core::menu::nest(flat, &|parent: &mut Item, kids| *parent = parent.clone().with_sub(kids));
         }
         match id {
             CTRL => {
@@ -1239,17 +1246,17 @@ impl Bar {
                 Item::separator(),
                 a(101, &prefs::tr("Pengaturan Sistem…")),
                 a(102, &prefs::tr("Toko Microsoft…")),
-                Item::separator(),
                 a(103, &prefs::tr("Pengaturan ABRA…")),
-                a(105, &prefs::tr("Apps")).with_accel("Ctrl+Shift+Space"),
-                a(106, &prefs::tr("Overview")).with_accel("Ctrl+↑"),
-                a(104, &prefs::tr("Paksa Keluar…")),
+                Item::separator(),
+                crate::recents::menu(),
+                Item::separator(),
+                a(104, prefs::tr("Paksa Keluar…")).with_accel("Ctrl+Shift+Esc"),
                 Item::separator(),
                 a(110, &prefs::tr("Tidur")),
                 a(111, &prefs::tr("Mulai Ulang…")),
                 a(112, &prefs::tr("Matikan…")),
                 Item::separator(),
-                a(113, &prefs::tr("Kunci Layar")),
+                a(113, prefs::tr("Kunci Layar")).with_accel("Win+L"),
                 a(114, &prefs::tr("Keluar…")),
             ],
             APP => {
@@ -1340,8 +1347,9 @@ impl Bar {
             102 => launch::open("ms-windows-store:"),
             103 => crate::settings_win::open(&self.comp),
             104 => launch::show("taskmgr.exe", ""),
-            105 => crate::launchpad::toggle(),
-            106 => crate::mission::toggle(),
+            n if (crate::recents::FIRST..=crate::recents::CLEAR).contains(&n) => {
+                crate::recents::pick(n);
+            }
             110 => confirm_power("Tidur sekarang?", "rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0"),
             111 => confirm_power("Mulai ulang komputer sekarang?", "shutdown.exe", "/r /t 0"),
             112 => confirm_power("Matikan komputer sekarang?", "shutdown.exe", "/s /t 0"),
@@ -1383,7 +1391,9 @@ impl Bar {
 
     fn about_app(&self) {
         let path = self.app_path.clone();
-        if path.is_empty() {
+        if path == nacre_core::appmenus::HOUSE {
+            crate::about::open(&self.comp);
+        } else if path.is_empty() {
             crate::settings_win::open(&self.comp);
         } else if path.to_lowercase().starts_with("shell:") || path.contains('?') {
             launch::open("ms-settings:appsfeatures");
@@ -1539,9 +1549,18 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             });
             LRESULT(0)
         }
-        WM_TIMER if wp.0 == T_SIG => {
+        WM_TONE => {
+            with_bar(|b| b.recheck_color());
+            LRESULT(0)
+        }
+        WM_SETTINGCHANGE => {
+            with_bar(|b| b.sample_tone());
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        WM_AIR => {
             with_bar(|b| {
-                let v = nacre_platform::wifi::link().map(|l| l.1);
+                let heard = b.air.try_iter().filter_map(|r| if let wifi::Report::Link(l) = r { Some(l) } else { None }).last();
+                let Some(v) = heard.map(|l| l.map(|(_, bars)| bars)) else { return };
                 if v != b.wifi_bars {
                     b.wifi_bars = v;
                     b.render();
@@ -1551,6 +1570,9 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_TIMER => {
             let id = wp.0;
+            if id == T_STATUS {
+                with_bar(|b| b.sample_tone());
+            }
             if id == T_CLOCK {
                 let _ = SetTimer(Some(hwnd), T_CLOCK, time::ms_to_next_minute().max(200), None);
             }

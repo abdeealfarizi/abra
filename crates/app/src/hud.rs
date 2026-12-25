@@ -2,7 +2,7 @@ use crate::motion;
 use crate::popup::Popup;
 use crate::services::{self, WM_BRIGHT, WM_VOLUME};
 use crate::strip::Strip;
-use nacre_core::hud::slider;
+use nacre_core::hud::{panel, slider};
 use nacre_core::hud::timeline::Timeline;
 use nacre_platform::icons::Bitmap;
 use nacre_platform::text::{self, Style, ICON_FACE};
@@ -23,6 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::{Interface, HSTRING};
 use windows_numerics::{Vector2, Vector3};
 
+const ICON: f32 = 18.0;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_DISPLAYCHANGE: u32 = 0x007E;
 const HUD_MOUSE: u32 = WM_APP + 30;
@@ -38,12 +39,12 @@ static KEY_TARGET: std::sync::Mutex<Option<(f32, Instant)>> = std::sync::Mutex::
 unsafe extern "system" fn vol_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code >= 0 {
         let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
-        if crate::quicklook::key(k.vkCode, matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN)) {
+        let down = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+        if crate::dock::menu::key(k.vkCode, down) || crate::quicklook::key(k.vkCode, down) || crate::finder::key(k.vkCode, down) {
             return LRESULT(1);
         }
         let ctl = CTL.load(Ordering::Relaxed);
         if ctl != 0 && ENABLED.load(Ordering::Relaxed) && nacre_core::hud::volkey::is_volume_key(k.vkCode) {
-            let down = wp.0 as u32 == WM_KEYDOWN || wp.0 as u32 == WM_SYSKEYDOWN;
             if down {
                 let _ = PostMessageW(Some(HWND(ctl as *mut _)), HUD_KEY, WPARAM(k.vkCode as usize), LPARAM(0));
             }
@@ -131,7 +132,7 @@ pub struct Hud {
     screen: (i32, i32),
     bars: Vec<Bar>,
     dragging: Option<usize>,
-    last_glyph: [String; 2],
+    silent: Option<bool>,
 }
 
 fn xy_y(lp: LPARAM) -> f32 {
@@ -220,18 +221,19 @@ impl Hud {
                     w!("NacreHudBar"),
                     Some(bar_proc),
                     WINDOW_EX_STYLE(0),
-                    crate::prefs::apply(nacre_ui::glass::GlassParams::dark((10.0, 10.0), 22.0 * dpi), &crate::prefs::readable()),
+                    crate::prefs::apply(nacre_ui::glass::GlassParams::dark((10.0, 10.0), panel::RADIUS * dpi), &crate::prefs::control_look()),
                 )?;
                 let _ = popup.panel.set_tier(tier);
                 SetWindowLongPtrW(popup.hwnd, GWLP_USERDATA, (i + 1) as isize);
                 let (bw, bh) = (Self::box_w(dpi) as i32, Self::box_h(dpi) as i32);
-                popup.set_rect(screen.0 - bw - (12.0 * dpi) as i32, (34.0 * dpi) as i32, bw, bh)?;
-                popup.panel.set_radius(24.0 * dpi)?;
+                let (x, y) = Self::spot(dpi, screen.0);
+                popup.set_rect(x, y, bw, bh)?;
+                popup.panel.set_radius(panel::RADIUS * dpi)?;
                 let tv = host.compositor.CreateSpriteVisual()?;
-                tv.SetOffset(Vector3 { X: 18.0 * dpi, Y: 10.0 * dpi, Z: 0.0 })?;
+                tv.SetOffset(Vector3 { X: text::snap(panel::TITLE_X * dpi), Y: text::snap(panel::TITLE_MID * dpi - 8.0 * dpi), Z: 0.0 })?;
                 tv.SetOpacity(0.95)?;
                 popup.content.Children()?.InsertAtTop(&tv)?;
-                let (track_w, track_h) = (Self::track_w(dpi), 5.0 * dpi);
+                let (track_w, track_h) = (Self::track_w(dpi), panel::TRACK_H * dpi);
                 let (tx, ty) = (Self::track_x(dpi), Self::track_y(dpi));
                 let track = host.compositor.CreateSpriteVisual()?;
                 track.SetSize(Vector2 { X: track_w, Y: track_h })?;
@@ -245,19 +247,19 @@ impl Hud {
                 fill.SetBrush(&host.compositor.CreateColorBrushWithColor(Color { A: 245, R: 255, G: 255, B: 255 })?)?;
                 fill.SetClip(&Self::clip(&host.compositor, track_w, track_h, track_h / 2.0)?)?;
                 popup.content.Children()?.InsertAtTop(&fill)?;
-                let dot = (2.4 * dpi).max(2.0);
+                let dot = (panel::TICK * dpi).max(1.5);
                 let mut dots = Vec::new();
-                for k in 0..16 {
+                for k in 0..panel::TICKS {
                     let d = host.compositor.CreateSpriteVisual()?;
                     d.SetSize(Vector2 { X: dot, Y: dot })?;
-                    d.SetOffset(Vector3 { X: tx + k as f32 * (track_w - dot) / 15.0, Y: ty + track_h + 7.0 * dpi, Z: 0.0 })?;
+                    d.SetOffset(Vector3 { X: panel::tick_x(k) * dpi - dot / 2.0, Y: panel::TICK_MID * dpi - dot / 2.0, Z: 0.0 })?;
                     d.SetBrush(&host.compositor.CreateColorBrushWithColor(Color { A: 120, R: 255, G: 255, B: 255 })?)?;
                     d.SetClip(&Self::clip(&host.compositor, dot, dot, dot / 2.0)?)?;
                     popup.content.Children()?.InsertAtTop(&d)?;
                     dots.push(d);
                 }
                 let (sl, sr) = if i == 0 { (nacre_core::symbols::Sym::Speaker, nacre_core::symbols::Sym::SpeakerWave) } else { (nacre_core::symbols::Sym::SunSmall, nacre_core::symbols::Sym::Sun) };
-                let isz = (16.0 * dpi).round() as u32;
+                let isz = (ICON * dpi).round() as u32;
                 let mk = |sym, x: f32| -> windows_core::Result<SpriteVisual> {
                     let data = nacre_core::symbols::render(sym, isz, [255, 255, 255]);
                     let surf = gfx.surface_from_bgra(isz, isz, &data)?;
@@ -266,12 +268,11 @@ impl Hud {
                     let v = host.compositor.CreateSpriteVisual()?;
                     v.SetBrush(&br)?;
                     v.SetSize(Vector2 { X: isz as f32, Y: isz as f32 })?;
-                    v.SetOffset(Vector3 { X: x, Y: ty + track_h / 2.0 - isz as f32 / 2.0, Z: 0.0 })?;
-                    v.SetOpacity(0.9)?;
+                    v.SetOffset(Vector3 { X: text::snap(x * dpi - isz as f32 / 2.0), Y: text::snap(ty + track_h / 2.0 - isz as f32 / 2.0), Z: 0.0 })?;
                     Ok(v)
                 };
-                let icon = mk(sl, 16.0 * dpi)?;
-                let icon2 = mk(sr, bw as f32 - 16.0 * dpi - isz as f32)?;
+                let icon = mk(sl, panel::LOW_ICON)?;
+                let icon2 = mk(sr, panel::HIGH_ICON)?;
                 popup.content.Children()?.InsertAtTop(&icon)?;
                 popup.content.Children()?.InsertAtTop(&icon2)?;
                 let (enter, leave) = if i == 0 { (STRIP_L_ENTER, STRIP_L_LEAVE) } else { (STRIP_R_ENTER, STRIP_R_LEAVE) };
@@ -293,7 +294,7 @@ impl Hud {
                 screen,
                 bars,
                 dragging: None,
-                last_glyph: [String::new(), String::new()],
+                silent: None,
             });
             hud.recolor();
             hud.update_values(false);
@@ -308,19 +309,24 @@ impl Hud {
     }
 
     fn box_w(dpi: f32) -> f32 {
-        250.0 * dpi
+        (panel::WIDTH * dpi).round()
     }
     fn box_h(dpi: f32) -> f32 {
-        64.0 * dpi
+        (panel::HEIGHT * dpi).round()
     }
     fn track_x(dpi: f32) -> f32 {
-        44.0 * dpi
+        panel::TRACK_X * dpi
     }
     fn track_w(dpi: f32) -> f32 {
-        Self::box_w(dpi) - 88.0 * dpi
+        panel::TRACK_W * dpi
     }
     fn track_y(dpi: f32) -> f32 {
-        40.0 * dpi
+        panel::TRACK_Y * dpi
+    }
+    fn spot(dpi: f32, screen_w: i32) -> (i32, i32) {
+        let (icon, bottom) = crate::menubar::control_anchor().unwrap_or((screen_w, 0));
+        let x = panel::left_for(icon as f32 / dpi, screen_w as f32 / dpi);
+        ((x * dpi).round() as i32, bottom + (panel::DROP * dpi).round() as i32)
     }
     fn clip(c: &Compositor, w: f32, h: f32, r: f32) -> windows_core::Result<windows::UI::Composition::CompositionClip> {
         let g = c.CreateRoundedRectangleGeometry()?;
@@ -367,45 +373,63 @@ impl Hud {
                 let f: CompositionObject = bar.fill.cast().unwrap();
                 self.spring(&f, "Size.X", fill_w);
             } else {
-                let _ = bar.fill.SetSize(Vector2 { X: fill_w, Y: 5.0 * self.dpi });
+                let _ = bar.fill.SetSize(Vector2 { X: fill_w, Y: panel::TRACK_H * self.dpi });
             }
-            let _ = (level, muted, &self.last_glyph, kind);
+        }
+        self.mark_silence();
+    }
+
+    fn paint_symbol(&self, v: &SpriteVisual, sym: nacre_core::symbols::Sym) {
+        let size = (ICON * self.dpi).round() as u32;
+        let data = nacre_core::symbols::render(sym, size, crate::prefs::control_look().fg);
+        let _ = self.gfx.surface_from_bgra(size, size, &data).and_then(|s| {
+            let k = self.comp.CreateSurfaceBrushWithSurface(&s)?;
+            k.SetStretch(CompositionStretch::None)?;
+            v.SetBrush(&k)
+        });
+    }
+
+    fn mark_silence(&mut self) {
+        use nacre_core::symbols::Sym;
+        let silent = audio::latest().silent();
+        if self.silent == Some(silent) {
+            return;
+        }
+        self.silent = Some(silent);
+        for b in self.bars.iter().filter(|b| b.kind == Kind::Volume) {
+            self.paint_symbol(&b.icon, if silent { Sym::SpeakerMute } else { Sym::Speaker });
         }
     }
 
     fn recolor(&mut self) {
-        let look = crate::prefs::readable();
-        let p = crate::prefs::apply(nacre_ui::glass::GlassParams::dark((10.0, 10.0), 22.0 * self.dpi), &look);
+        let look = crate::prefs::control_look();
+        let p = crate::prefs::apply(nacre_ui::glass::GlassParams::dark((10.0, 10.0), panel::RADIUS * self.dpi), &look);
         let ink = |a: u8| Color { A: a, R: look.fg[0], G: look.fg[1], B: look.fg[2] };
-        let size = (16.0 * self.dpi).round() as u32;
+        self.silent = None;
         for i in 0..self.bars.len() {
             let b = &self.bars[i];
             let _ = b.popup.panel.set_params(p);
             let paint = |v: &SpriteVisual, c: Color| self.comp.CreateColorBrushWithColor(c).and_then(|k| v.SetBrush(&k));
-            let _ = paint(&b.track, ink(if look.dark { 60 } else { 34 }));
-            let _ = paint(&b.fill, ink(if look.dark { 245 } else { 215 }));
+            let _ = paint(&b.track, ink(28));
+            let _ = paint(&b.fill, ink(255));
             for d in &b.dots {
-                let _ = paint(d, ink(if look.dark { 120 } else { 90 }));
+                let _ = paint(d, ink(56));
             }
             use nacre_core::symbols::Sym;
             let (l, r) = if b.kind == Kind::Volume { (Sym::Speaker, Sym::SpeakerWave) } else { (Sym::SunSmall, Sym::Sun) };
             for (v, sym) in [(&b.icon, l), (&b.icon2, r)] {
-                let data = nacre_core::symbols::render(sym, size, look.fg);
-                let _ = self.gfx.surface_from_bgra(size, size, &data).and_then(|s| {
-                    let k = self.comp.CreateSurfaceBrushWithSurface(&s)?;
-                    k.SetStretch(CompositionStretch::None)?;
-                    v.SetBrush(&k)
-                });
+                self.paint_symbol(v, sym);
             }
             self.bars[i].title_text.clear();
             self.update_title(i);
         }
+        self.mark_silence();
     }
 
     fn update_title(&mut self, i: usize) {
         let t = match self.bars[i].kind {
             Kind::Volume => {
-                let n = audio::output_name();
+                let n = panel::device_label(&audio::output_name());
                 if n.is_empty() { crate::prefs::tr("Volume").to_string() } else { n }
             }
             Kind::Brightness => crate::prefs::tr("Layar").to_string(),
@@ -416,9 +440,9 @@ impl Hud {
         let d = self.dpi;
         let style = Style { px: (13.0 * d).round() as i32, weight: 600 };
         let (tw, th) = text::measure(&t, &style);
-        let tw = (tw + 2).min((Self::box_w(d) - 36.0 * d) as i32);
+        let tw = (tw + 2).min((Self::box_w(d) - 2.0 * panel::TITLE_X * d) as i32);
         let Some(mut bmp) = text::render(&t, &style, tw, th) else { return };
-        let ink = crate::prefs::readable().fg;
+        let ink = crate::prefs::control_look().fg;
         for p in bmp.bgra.chunks_mut(4) {
             for k in 0..3 {
                 p[k] = (ink[2 - k] as u32 * p[3] as u32 / 255) as u8;
@@ -451,6 +475,8 @@ impl Hud {
         self.bars[i].time.poke(now);
         if !self.bars[i].shown {
             self.bars[i].shown = true;
+            let (x, y) = Self::spot(self.dpi, self.screen.0);
+            let _ = self.bars[i].popup.set_rect(x, y, Self::box_w(self.dpi) as i32, Self::box_h(self.dpi) as i32);
             self.bars[i].popup.show();
             unsafe {
                 let _ = KillTimer(Some(self.hwnd), T_FIN0 + i);
@@ -499,7 +525,7 @@ impl Hud {
     fn apply_drag(&self, i: usize, y: f32) {
         let v = self.value_from_y(y);
         match self.bars[i].kind {
-            Kind::Volume => services::set_volume(v),
+            Kind::Volume => services::slide_volume(v),
             Kind::Brightness => services::set_brightness(v),
         }
     }

@@ -11,7 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     IFolderView2, ILFindLastID, IShellBrowser, IShellView, IShellWindows, SHParseDisplayName, ShellWindows, FVM_ICON, SID_STopLevelBrowser, SORTCOLUMN,
-    SORT_ASCENDING, SORT_DESCENDING, SVSI_DESELECTOTHERS, SVSI_EDIT, SVSI_ENSUREVISIBLE, SVSI_FOCUSED, SVSI_SELECT, SWC_DESKTOP, SWFO_NEEDDISPATCH,
+    FWF_AUTOARRANGE, SORT_ASCENDING, SORT_DESCENDING, SVSI_DESELECTOTHERS, SVSI_EDIT, SVSI_ENSUREVISIBLE, SVSI_FOCUSED, SVSI_SELECT, SWC_DESKTOP, SWFO_NEEDDISPATCH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetClassNameW, PostMessageW, SetCursorPos, WindowFromPoint, GA_ROOT};
 
@@ -105,6 +105,23 @@ pub fn sort(by: SortBy) -> bool {
     };
     let col = SORTCOLUMN { propkey: key, direction: if down { SORT_DESCENDING } else { SORT_ASCENDING } };
     desktop_view().is_some_and(|v| unsafe { v.SetSortColumns(&[col]) }.is_ok())
+}
+
+pub fn arranged_by() -> Option<SortBy> {
+    let v = desktop_view()?;
+    let col = unsafe {
+        if v.GetCurrentFolderFlags().ok()? & FWF_AUTOARRANGE.0 as u32 == 0 {
+            return None;
+        }
+        let mut cols = vec![SORTCOLUMN::default(); v.GetSortColumnCount().ok()?.max(0) as usize];
+        v.GetSortColumns(&mut cols).ok()?;
+        *cols.first()?
+    };
+    let key = |k: &PROPERTYKEY| (k.fmtid, k.pid);
+    [(SortBy::Name, PKEY_ItemNameDisplay), (SortBy::Kind, PKEY_ItemTypeText), (SortBy::Modified, PKEY_DateModified), (SortBy::Size, PKEY_Size)]
+        .into_iter()
+        .find(|(_, k)| key(k) == key(&col.propkey))
+        .map(|(by, _)| by)
 }
 
 pub fn icon_size() -> Option<i32> {

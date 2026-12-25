@@ -1,8 +1,13 @@
 use crate::icons::Bitmap;
-use windows::core::HSTRING;
+use nacre_core::glyphs;
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, DrawTextW, GetTextExtentPoint32W,
+    CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, DrawTextW, ExtTextOutW, GdiFlush, GetTextExtentExPointW,
+    GetGlyphOutlineW, GetTextExtentPoint32W, GetTextMetricsW, ETO_OPTIONS, FIXED, GDI_ERROR, GET_GLYPH_OUTLINE_FORMAT, GGO_GRAY8_BITMAP, GGO_METRICS, GLYPHMETRICS, HBITMAP, HDC, HFONT, MAT2, TEXTMETRICW,
     SelectObject, SetBkMode, SetTextColor, ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CLIP_DEFAULT_PRECIS,
     DEFAULT_CHARSET, DIB_RGB_COLORS, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, HGDIOBJ,
     OUT_DEFAULT_PRECIS, TRANSPARENT, VARIABLE_PITCH,
@@ -146,19 +151,24 @@ pub fn measure(text: &str, style: &Style) -> (i32, i32) {
 }
 
 pub fn measure_face(text: &str, style: &Style, face: &str) -> (i32, i32) {
+    let coarse = nib(style, SS, face);
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let mut sz = SIZE::default();
     unsafe {
-        let dc = CreateCompatibleDC(None);
-        let big = Style { px: style.px * SS, weight: style.weight };
-        let f = font(&big, face);
-        let old = SelectObject(dc, HGDIOBJ(f.0));
-        let wide: Vec<u16> = text.encode_utf16().collect();
-        let mut sz = SIZE::default();
-        let _ = GetTextExtentPoint32W(dc, &wide, &mut sz);
-        SelectObject(dc, old);
-        let _ = DeleteObject(HGDIOBJ(f.0));
-        let _ = DeleteDC(dc);
-        ((sz.cx + SS - 1) / SS, (sz.cy + SS - 1) / SS)
+        let _ = GetTextExtentPoint32W(coarse.dc, &wide, &mut sz);
     }
+    let (w, h) = ((sz.cx + SS - 1) / SS, (sz.cy + SS - 1) / SS);
+    match fitting(text, face, style.px) {
+        Some(fold) => {
+            let end = glyphs::spaced(&nib(style, fold, face).edges(&wide), glyphs::tracking(style.px, fold)).last().copied();
+            (end.map_or(w, |e| (e + fold - 1) / fold), h)
+        }
+        None => (w, h),
+    }
+}
+
+fn fitting(text: &str, face: &str, px: i32) -> Option<i32> {
+    glyphs::fold(px).filter(|_| face != ICON_FACE && !text.is_empty() && glyphs::plain(text))
 }
 
 pub fn render(text: &str, style: &Style, w: i32, h: i32) -> Option<Bitmap> {
@@ -168,6 +178,9 @@ pub fn render(text: &str, style: &Style, w: i32, h: i32) -> Option<Bitmap> {
 pub fn render_face(text: &str, style: &Style, face: &str, w: i32, h: i32) -> Option<Bitmap> {
     if w <= 0 || h <= 0 || text.is_empty() {
         return None;
+    }
+    if let Some(b) = fitting(text, face, style.px).and_then(|fold| render_fitted(text, style, face, w, h, fold)) {
+        return Some(b);
     }
     let big = render_raw(text, &Style { px: style.px * SS, weight: style.weight }, face, w * SS, h * SS)?;
     let (w, h, s) = (w as usize, h as usize, SS as usize);
@@ -189,6 +202,257 @@ pub fn render_face(text: &str, style: &Style, face: &str, w: i32, h: i32) -> Opt
 }
 
 const SS: i32 = 3;
+
+const FINE: i32 = 8;
+const DOTS: u16 = 0x2026;
+const SHEET_W: i32 = 1600;
+const SHEET_H: i32 = 200;
+
+const MOST_NIBS: usize = 48;
+const LAST_LETTER: char = '\u{52F}';
+
+struct Nib {
+    dc: HDC,
+    font: HFONT,
+    line: i32,
+    ascent: i32,
+    heights: OnceCell<Option<glyphs::Heights>>,
+    stems: RefCell<HashMap<char, Vec<(i32, i32)>>>,
+}
+
+type NibBook = HashMap<(String, i32, i32), Rc<Nib>>;
+
+thread_local! {
+    static NIBS: RefCell<NibBook> = RefCell::new(HashMap::new());
+    static SHEET: RefCell<Option<Sheet>> = const { RefCell::new(None) };
+}
+
+fn nib(style: &Style, fold: i32, face: &str) -> Rc<Nib> {
+    let big = Style { px: style.px * fold, weight: style.weight };
+    NIBS.with(|n| {
+        let mut n = n.borrow_mut();
+        let key = (face.to_string(), big.px, big.weight);
+        if let Some(found) = n.get(&key) {
+            return found.clone();
+        }
+        if n.len() >= MOST_NIBS {
+            n.clear();
+        }
+        let fresh = Rc::new(Nib::new(&big, face));
+        n.insert(key, fresh.clone());
+        fresh
+    })
+}
+
+impl Nib {
+    fn new(style: &Style, face: &str) -> Nib {
+        let mut m = TEXTMETRICW::default();
+        let (dc, font) = (unsafe { CreateCompatibleDC(None) }, font(style, face));
+        unsafe {
+            SelectObject(dc, HGDIOBJ(font.0));
+            let _ = GetTextMetricsW(dc, &mut m);
+        }
+        Nib { dc, font, line: m.tmHeight, ascent: m.tmAscent, heights: OnceCell::new(), stems: RefCell::default() }
+    }
+
+    fn edges(&self, wide: &[u16]) -> Vec<i32> {
+        let mut out = vec![0i32; wide.len()];
+        let mut size = SIZE::default();
+        let ok = unsafe { GetTextExtentExPointW(self.dc, PCWSTR(wide.as_ptr()), wide.len() as i32, 0, None, Some(out.as_mut_ptr()), &mut size) };
+        if ok.as_bool() { out } else { Vec::new() }
+    }
+
+    fn glyph(&self, c: char, how: GET_GLYPH_OUTLINE_FORMAT, into: Option<&mut Vec<u8>>) -> Option<GLYPHMETRICS> {
+        let one = FIXED { fract: 0, value: 1 };
+        let same = MAT2 { eM11: one, eM22: one, ..Default::default() };
+        let mut m = GLYPHMETRICS::default();
+        unsafe {
+            let size = GetGlyphOutlineW(self.dc, c as u32, how, &mut m, 0, None, &same);
+            if size == GDI_ERROR as u32 {
+                return None;
+            }
+            if let Some(buf) = into {
+                buf.resize(size as usize, 0);
+                if size > 0 && GetGlyphOutlineW(self.dc, c as u32, how, &mut m, size, Some(buf.as_mut_ptr() as *mut _), &same) == GDI_ERROR as u32 {
+                    return None;
+                }
+            }
+        }
+        Some(m)
+    }
+
+    fn heights(&self, fold: i32) -> Option<&glyphs::Heights> {
+        self.heights
+            .get_or_init(|| {
+                let box_of = |c: char| self.glyph(c, GGO_METRICS, None).map(|m| (m.gmptGlyphOrigin.y as f32 / fold as f32, m.gmBlackBoxY as f32 / fold as f32));
+                let ((x, _), (cap, _), (tall, _), (top, deep)) = (box_of('x')?, box_of('H')?, box_of('d')?, box_of('o')?);
+                Some(glyphs::Heights { x, cap, tall, over: (deep - top).clamp(0.0, x / 8.0) })
+            })
+            .as_ref()
+    }
+
+    fn strokes(&self, c: char, x_height: usize) -> Vec<(i32, i32)> {
+        let mut raw = Vec::new();
+        let Some(m) = self.glyph(c, GGO_GRAY8_BITMAP, Some(&mut raw)) else { return Vec::new() };
+        let w = m.gmBlackBoxX as usize;
+        let top = m.gmptGlyphOrigin.y - x_height as i32;
+        if w == 0 || top < 0 {
+            return Vec::new();
+        }
+        let rows = raw.chunks_exact(w.next_multiple_of(4)).skip(top as usize).take(x_height);
+        let ink: Vec<u8> = rows.filter_map(|r| r.get(..w)).flatten().map(|v| ((*v as u32 * 255) / 64).min(255) as u8).collect();
+        if ink.len() < w * x_height {
+            return Vec::new();
+        }
+        glyphs::stems(&ink, w).into_iter().map(|(l, r)| (l + m.gmptGlyphOrigin.x, r + m.gmptGlyphOrigin.x)).collect()
+    }
+
+    fn starts(&self, text: &str, edges: &[i32], fold: i32, x: f32) -> Vec<i32> {
+        let mut known = self.stems.borrow_mut();
+        let mut at = 0;
+        text.chars()
+            .zip(edges)
+            .map(|(ch, edge)| {
+                let from = std::mem::replace(&mut at, *edge);
+                if ch > LAST_LETTER || !ch.is_alphanumeric() {
+                    return from;
+                }
+                let strokes = known.entry(ch).or_insert_with(|| self.strokes(ch, (x * fold as f32).round() as usize));
+                from + glyphs::nudge(from, strokes, fold)
+            })
+            .collect()
+    }
+}
+
+impl Drop for Nib {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DeleteDC(self.dc);
+            let _ = DeleteObject(HGDIOBJ(self.font.0));
+        }
+    }
+}
+
+struct Sheet {
+    dc: HDC,
+    dib: HBITMAP,
+    first: HGDIOBJ,
+    bits: *mut u8,
+    w: i32,
+    h: i32,
+}
+
+impl Sheet {
+    fn new(w: i32, h: i32) -> Option<Sheet> {
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            let Ok(dib) = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) else {
+                let _ = DeleteDC(dc);
+                return None;
+            };
+            let first = SelectObject(dc, HGDIOBJ(dib.0));
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, COLORREF(0x00FF_FFFF));
+            let s = Sheet { dc, dib, first, bits: bits as *mut u8, w, h };
+            (!s.bits.is_null()).then_some(s)
+        }
+    }
+
+    fn stride(&self) -> usize {
+        self.w as usize * 4
+    }
+
+    fn write(&mut self, nib: &Nib, rows: i32, x: i32, y: i32, wide: &[u16], steps: &[i32]) -> Option<&[u8]> {
+        if rows > self.h || steps.len() != wide.len() {
+            return None;
+        }
+        let used = self.stride() * rows as usize;
+        unsafe {
+            std::ptr::write_bytes(self.bits, 0, used);
+            let before = SelectObject(self.dc, HGDIOBJ(nib.font.0));
+            let ok = ExtTextOutW(self.dc, x, y, ETO_OPTIONS(0), None, PCWSTR(wide.as_ptr()), wide.len() as u32, Some(steps.as_ptr()));
+            let _ = GdiFlush();
+            SelectObject(self.dc, before);
+            ok.as_bool().then(|| std::slice::from_raw_parts(self.bits, used))
+        }
+    }
+}
+
+impl Drop for Sheet {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.first);
+            let _ = DeleteObject(HGDIOBJ(self.dib.0));
+            let _ = DeleteDC(self.dc);
+        }
+    }
+}
+
+pub fn stops(text: &str, style: &Style) -> Vec<f32> {
+    stops_face(text, style, text_face())
+}
+
+fn stops_face(text: &str, style: &Style, face: &str) -> Vec<f32> {
+    let fold = fitting(text, face, style.px);
+    let by = fold.map_or(0.0, |f| glyphs::tracking(style.px, f));
+    let fold = fold.unwrap_or(FINE);
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let edges = glyphs::spaced(&nib(style, fold, face).edges(&wide), by);
+    let mut out = vec![0.0];
+    let mut unit = 0usize;
+    for ch in text.chars() {
+        unit += ch.len_utf16();
+        out.push(edges.get(unit - 1).copied().unwrap_or(0) as f32 / fold as f32);
+    }
+    out
+}
+
+fn render_fitted(text: &str, style: &Style, face: &str, w: i32, h: i32, fold: i32) -> Option<Bitmap> {
+    let nib = nib(style, fold, face);
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    let mut edges = glyphs::spaced(&nib.edges(&wide), glyphs::tracking(style.px, fold));
+    if edges.len() != wide.len() || wide.len() != text.chars().count() {
+        return None;
+    }
+    let dots = nib.edges(&[DOTS]).first().copied().unwrap_or(0);
+    if let Some(n) = glyphs::keep(&edges, dots, w * fold) {
+        wide.truncate(n);
+        edges.truncate(n);
+        wide.push(DOTS);
+        edges.push(edges.last().copied().unwrap_or(0) + dots);
+    }
+    let heights = nib.heights(fold)?;
+    let mut starts = nib.starts(&String::from_utf16_lossy(&wide), &edges, fold, heights.x);
+    starts.push(edges.last().copied().unwrap_or(0));
+    let steps: Vec<i32> = starts.iter().zip(starts.iter().skip(1)).map(|(a, b)| b - a).collect();
+    let base = glyphs::baseline(h, nib.line, nib.ascent, fold);
+    let (cols, rows) = (w * fold, h * fold);
+    let alpha = SHEET.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.as_ref().is_none_or(|s| s.w < cols || s.h < rows || s.w > cols.max(SHEET_W) * 2) {
+            *s = Sheet::new(cols.max(SHEET_W), rows.max(SHEET_H));
+        }
+        let sheet = s.as_mut()?;
+        let stride = sheet.stride();
+        let from = starts.first().copied().unwrap_or(0);
+        let ink = sheet.write(&nib, rows, from, base * fold - nib.ascent, &wide, &steps)?;
+        Some(glyphs::shrink(&glyphs::Page { ink, stride, step: 4, lit: 3 }, w as usize, h as usize, fold as usize, base, &glyphs::Rungs::new(heights)))
+    })?;
+    Some(Bitmap { w: w as u32, h: h as u32, bgra: alpha.into_iter().flat_map(|a| [a; 4]).collect() })
+}
 
 fn render_raw(text: &str, style: &Style, face: &str, w: i32, h: i32) -> Option<Bitmap> {
     if w <= 0 || h <= 0 || text.is_empty() {
@@ -296,6 +560,123 @@ mod tests {
         for f in [pick_face(true, false), pick_face(false, true), pick_face(false, false)] {
             assert!(!f.contains("SF Pro"));
         }
+    }
+
+    fn bundled() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("assets").join("fonts");
+        assert!(super::register_fonts_in(&dir));
+    }
+
+    #[test]
+    fn caret_stops_line_up_with_the_drawn_letters() {
+        bundled();
+        let style = super::Style { px: 25, weight: 400 };
+        let s = super::stops_face("ab\u{1F600}c", &style, super::BUNDLED_FACE);
+        assert_eq!(s.len(), 5);
+        assert_eq!(s[0], 0.0);
+        assert!(s.windows(2).all(|p| p[0] < p[1]), "{s:?}");
+        let word = super::stops_face("Aplikasi", &style, super::BUNDLED_FACE);
+        let w = super::measure_face("Aplikasi", &style, super::BUNDLED_FACE).0 as f32;
+        assert!((word[8] - w).abs() <= 1.5, "{} {w}", word[8]);
+        assert_eq!(super::stops_face("", &style, super::BUNDLED_FACE), [0.0]);
+    }
+
+    fn rows(b: &crate::icons::Bitmap) -> Vec<u8> {
+        b.bgra.chunks_exact((b.w * 4) as usize).map(|r| r.as_chunks::<4>().0.iter().map(|p| p[3]).max().unwrap_or(0)).collect()
+    }
+
+    #[test]
+    fn big_letters_keep_smooth_curves() {
+        let steep = |px: i32| {
+            let b = super::render("SOS", &super::Style { px, weight: 500 }, px * 3, px * 2).unwrap();
+            let at = |x: u32, y: u32| b.bgra[((y * b.w + x) * 4 + 3) as usize] as i32;
+            let (mut hard, mut all) = (0, 0);
+            for x in 0..b.w {
+                for y in 1..b.h {
+                    let d = (at(x, y) - at(x, y - 1)).abs();
+                    all += (d > 20) as i32;
+                    hard += (d > 235) as i32;
+                }
+            }
+            hard as f32 / all as f32
+        };
+        for px in [28, 30, 33, 40, 50, 64, 76, 90] {
+            assert!(steep(px) < 0.30, "px {px}: {:.2}", steep(px));
+        }
+    }
+
+    #[test]
+    fn letters_end_on_a_clean_pixel_row_at_every_size() {
+        bundled();
+        let mut soft = Vec::new();
+        for face in [super::BUNDLED_FACE, "Segoe UI"] {
+            for px in 11..=30 {
+                for weight in [400, 600] {
+                    let style = super::Style { px, weight };
+                    let (w, h) = super::measure_face("HEH", &style, face);
+                    let b = super::render_face("HEH", &style, face, w + 2, h).unwrap();
+                    let r = rows(&b);
+                    let last = r.iter().rposition(|v| *v > 12).unwrap();
+                    if r[last] < 215 {
+                        soft.push((face, px, weight, r[last]));
+                    }
+                }
+            }
+        }
+        assert!(soft.is_empty(), "{} ukuran masih kabur: {soft:?}", soft.len());
+    }
+
+    fn letter_height(c: &str, px: i32, weight: i32, face: &str) -> f32 {
+        let style = super::Style { px, weight };
+        let (w, h) = super::measure_face(c, &style, face);
+        let b = super::render_face(c, &style, face, w + 2, h).unwrap();
+        rows(&b).iter().map(|v| (*v as f32 / 255.0).powf(1.25)).sum()
+    }
+
+    #[test]
+    fn small_letters_keep_the_shape_the_font_gave_them() {
+        bundled();
+        let mut off = Vec::new();
+        for px in 11..=30 {
+            for weight in [400, 600] {
+                for (c, tall) in [("u", 1118.0 / 2048.0), ("H", 1490.0 / 2048.0)] {
+                    let (got, want) = (letter_height(c, px, weight, super::BUNDLED_FACE), tall * px as f32);
+                    if (got - want).abs() > 0.8 {
+                        off.push((c, px, weight, got, want));
+                    }
+                }
+            }
+        }
+        assert!(off.is_empty(), "{} huruf berubah bentuk: {off:?}", off.len());
+    }
+
+    #[test]
+    fn a_line_of_text_is_drawn_fast_enough_for_a_full_window() {
+        bundled();
+        let style = super::Style { px: 13, weight: 400 };
+        let round = || {
+            let from = std::time::Instant::now();
+            for i in 0..40 {
+                let t = format!("Laporan akhir proyek {i}.docx");
+                let (w, h) = super::measure_face(&t, &style, super::BUNDLED_FACE);
+                assert!(super::render_face(&t, &style, super::BUNDLED_FACE, w + 2, h).is_some());
+            }
+            from.elapsed() / 40
+        };
+        let (cold, warm) = (round(), round());
+        println!("{cold:?} pertama, {warm:?} berikutnya per teks");
+        assert!(warm.as_millis() < 40, "{warm:?}");
+    }
+
+    #[test]
+    fn long_titles_end_inside_their_box() {
+        bundled();
+        let style = super::Style { px: 13, weight: 400 };
+        let b = super::render_face("Judul yang sangat panjang sekali", &style, super::BUNDLED_FACE, 80, 16).unwrap();
+        let ink = |x: usize| (0..16usize).map(|y| b.bgra[(y * 80 + x) * 4 + 3]).max().unwrap_or(0);
+        assert_eq!((b.w, b.h), (80, 16));
+        assert!((60..80).any(|x| ink(x) > 60));
+        assert!(super::render_face("Halo \u{1F600} \u{0645}\u{0631}", &style, super::BUNDLED_FACE, 80, 16).is_some());
     }
 
     #[test]

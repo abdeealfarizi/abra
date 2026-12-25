@@ -41,8 +41,13 @@ pub fn ssid() -> Option<String> {
     }
 }
 
+use crate::consent::{self, Access, Consent};
+use nacre_core::airwaves::{wlan_pulse, Pace, Pulse, Task};
 use nacre_core::netlist::{merge, Network};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::ffi::c_void;
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Scan {
@@ -53,15 +58,25 @@ pub struct Scan {
     pub connected: bool,
 }
 
-pub enum Cmd {
-    Scan,
-    Connect(Network),
+pub type Link = Option<(String, u8)>;
+
+#[derive(Clone, Debug)]
+pub enum Report {
+    Link(Link),
+    Scan(Scan),
 }
 
-pub struct Scanner {
-    pub commands: Sender<Cmd>,
-    pub results: Receiver<Scan>,
+type Tell = Box<dyn Fn() + Send>;
+
+enum Cmd {
+    Join(Sender<Report>, Tell),
+    Watch(bool),
+    Connect(Network),
+    Pulse(Pulse),
+    Consent,
 }
+
+static HUB: OnceLock<Sender<Cmd>> = OnceLock::new();
 
 const ERROR_ACCESS_DENIED: u32 = 5;
 
@@ -90,12 +105,17 @@ fn interfaces_state(h: HANDLE) -> Vec<(windows::core::GUID, bool)> {
     out
 }
 
+fn blocked() -> bool {
+    matches!(consent::check(Access::Wifi), Consent::Ask | Consent::Denied)
+}
+
 fn read(h: HANDLE) -> Scan {
+    let blocked = blocked();
     let state = interfaces_state(h);
     let guids: Vec<_> = state.iter().map(|(g, _)| *g).collect();
-    let mut scan = Scan { adapter: !guids.is_empty(), connected: state.iter().any(|(_, c)| *c), ..Default::default() };
+    let mut scan = Scan { adapter: !guids.is_empty(), connected: state.iter().any(|(_, c)| *c), denied: blocked, ..Default::default() };
     let mut raw = Vec::new();
-    for g in &guids {
+    for g in guids.iter().filter(|_| !blocked) {
         unsafe {
             let mut list: *mut WLAN_AVAILABLE_NETWORK_LIST = std::ptr::null_mut();
             let rc = WlanGetAvailableNetworkList(h, g, 0, None, &mut list);
@@ -137,7 +157,7 @@ fn read(h: HANDLE) -> Scan {
             n.signal = n.signal.max(bars * 20);
         }
     }
-    scan.current = scan.networks.iter().find(|n| n.connected).map(|n| n.ssid.clone()).or_else(|| live.map(|l| l.0)).or_else(ssid);
+    scan.current = scan.networks.iter().find(|n| n.connected).map(|n| n.ssid.clone()).or_else(|| live.map(|l| l.0)).or_else(|| if scan.denied { None } else { ssid() });
     scan
 }
 
@@ -159,69 +179,205 @@ fn connect(h: HANDLE, n: &Network) {
     crate::log::line("wifi", &format!("sambung ({}): {rc}", if n.profile.is_some() { "profil" } else { "terbuka" }));
 }
 
-fn fake() -> Scan {
+fn fake(round: u32) -> Scan {
     let n = |s: &str, sig: u8, sec: bool, con: bool, known: bool| Network { ssid: s.into(), signal: sig, secured: sec, connected: con, profile: known.then(|| s.to_string()) };
-    let networks = merge(vec![n("Jaringan Uji", 90, true, true, true), n("Kantor Uji", 55, true, false, true), n("Kafe Uji", 70, false, false, false), n("Tetangga Uji", 25, true, false, false)]);
-    Scan { networks, denied: false, adapter: true, current: Some("Jaringan Uji".into()), connected: true }
+    let mut raw = vec![n("Jaringan Uji", 90, true, true, true), n("Kantor Uji", 55, true, false, true), n("Kafe Uji", 70, false, false, false), n("Tetangga Uji", 25, true, false, false)];
+    if round > 1 {
+        raw.push(n("Muncul Belakangan", 60, true, false, true));
+    }
+    Scan { networks: merge(raw), denied: false, adapter: true, current: Some("Jaringan Uji".into()), connected: true }
 }
 
-pub fn spawn(notify: impl Fn() + Send + 'static) -> Scanner {
-    let (cmd_tx, cmd_rx) = channel::<Cmd>();
-    let (res_tx, res_rx) = channel::<Scan>();
-    let fake_mode = std::env::var_os("NACRE_FAKE_WIFI").is_some();
-    std::thread::spawn(move || {
-        let mut h = HANDLE::default();
-        let mut ver = 0u32;
-        let open = fake_mode || unsafe { WlanOpenHandle(2, None, &mut ver, &mut h) } == 0;
-        while let Ok(cmd) = cmd_rx.recv() {
-            if fake_mode || !open {
-                let _ = res_tx.send(if fake_mode { fake() } else { Scan::default() });
-                notify();
-                continue;
+struct Air {
+    handle: HANDLE,
+    signal_events: bool,
+}
+
+unsafe extern "system" fn heard(data: *mut L2_NOTIFICATION_DATA, _: *mut c_void) {
+    let Some(d) = data.as_ref() else { return };
+    if let (Some(p), Some(hub)) = (wlan_pulse(d.NotificationSource.0, d.NotificationCode), HUB.get()) {
+        let _ = hub.send(Cmd::Pulse(p));
+    }
+}
+
+impl Air {
+    fn open() -> Option<Air> {
+        let (mut handle, mut ver) = (HANDLE::default(), 0u32);
+        if unsafe { WlanOpenHandle(2, None, &mut ver, &mut handle) } != 0 {
+            return None;
+        }
+        let mut air = Air { handle, signal_events: false };
+        air.listen();
+        Some(air)
+    }
+
+    fn listen(&mut self) {
+        let register = |source: WLAN_NOTIFICATION_SOURCES| unsafe { WlanRegisterNotification(self.handle, source, true, Some(heard), None, None, None) };
+        let all = WLAN_NOTIFICATION_SOURCES(WLAN_NOTIFICATION_SOURCE_ACM.0 | WLAN_NOTIFICATION_SOURCE_MSM.0);
+        self.signal_events = !blocked() && register(all) == 0;
+        let ok = self.signal_events || register(WLAN_NOTIFICATION_SOURCE_ACM) == 0;
+        crate::log::line("wifi", &format!("kabar langsung: {ok}, kabar sinyal: {}", self.signal_events));
+    }
+
+    fn scan(&self) {
+        for g in interfaces(self.handle) {
+            unsafe {
+                let _ = WlanScan(self.handle, &g, None, None, None);
             }
-            match cmd {
-                Cmd::Scan => {
-                    let first = read(h);
-                    let denied = first.denied;
-                    let _ = res_tx.send(first);
-                    notify();
-                    if !denied {
-                        for g in interfaces(h) {
-                            unsafe {
-                                let _ = WlanScan(h, &g, None, None, None);
-                            }
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(3500));
-                        let _ = res_tx.send(read(h));
-                        notify();
-                    }
+        }
+    }
+}
+
+impl Drop for Air {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = WlanCloseHandle(self.handle, None);
+        }
+    }
+}
+
+struct Worker {
+    air: Option<Air>,
+    fake: bool,
+    rounds: u32,
+    pace: Pace,
+    members: Vec<(Sender<Report>, Tell)>,
+    link: Link,
+    scan: Option<Scan>,
+}
+
+impl Worker {
+    fn share(&mut self, r: Report) {
+        self.members.retain(|(to, tell)| {
+            let alive = to.send(r.clone()).is_ok();
+            if alive {
+                tell();
+            }
+            alive
+        });
+    }
+
+    fn handle(&mut self, cmd: Cmd, now: u64) {
+        match cmd {
+            Cmd::Join(to, tell) => {
+                if to.send(Report::Link(self.link.clone())).is_ok() {
+                    tell();
+                    self.members.push((to, tell));
                 }
-                Cmd::Connect(n) => {
-                    connect(h, &n);
-                    std::thread::sleep(std::time::Duration::from_millis(2500));
-                    let _ = res_tx.send(read(h));
-                    notify();
+            }
+            Cmd::Watch(true) => self.pace.open(now),
+            Cmd::Watch(false) => self.pace.close(),
+            Cmd::Connect(n) => {
+                if let Some(a) = &self.air {
+                    connect(a.handle, &n);
+                }
+            }
+            Cmd::Pulse(p) => self.pace.pulse(p, now),
+            Cmd::Consent => {
+                if let Some(a) = self.air.as_mut() {
+                    a.listen();
+                }
+                self.pace.pulse(Pulse::Link, now);
+            }
+        }
+    }
+
+    fn perform(&mut self, task: Task) {
+        if self.air.is_none() && !self.fake {
+            self.air = Air::open();
+        }
+        match task {
+            Task::Link => {
+                let now = if self.fake { Some(("Jaringan Uji".to_string(), 4)) } else { link() };
+                if now != self.link {
+                    self.link = now.clone();
+                    self.share(Report::Link(now));
+                }
+            }
+            Task::Read => {
+                let scan = match &self.air {
+                    _ if self.fake => fake(self.rounds),
+                    Some(a) => read(a.handle),
+                    None => Scan::default(),
+                };
+                if self.scan.as_ref() != Some(&scan) {
+                    self.scan = Some(scan.clone());
+                    self.share(Report::Scan(scan));
+                }
+            }
+            Task::Scan => {
+                self.rounds += 1;
+                let denied = self.scan.as_ref().is_some_and(|s| s.denied);
+                if let Some(a) = self.air.as_ref().filter(|_| !denied) {
+                    a.scan();
                 }
             }
         }
-        if open && !fake_mode {
-            unsafe {
-                let _ = WlanCloseHandle(h, None);
-            }
+    }
+}
+
+fn run(rx: Receiver<Cmd>) {
+    let start = Instant::now();
+    let now = || start.elapsed().as_millis() as u64;
+    let _consent = consent::on_change(Access::Wifi, || {
+        if let Some(hub) = HUB.get() {
+            let _ = hub.send(Cmd::Consent);
         }
     });
-    Scanner { commands: cmd_tx, results: res_rx }
+    let fake = std::env::var_os("NACRE_FAKE_WIFI").is_some();
+    let mut w = Worker { air: None, fake, rounds: 0, pace: Pace::new(now()), members: vec![], link: None, scan: None };
+    loop {
+        match rx.recv_timeout(Duration::from_millis(w.pace.wait(now()))) {
+            Ok(cmd) => w.handle(cmd, now()),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        while let Ok(cmd) = rx.try_recv() {
+            w.handle(cmd, now());
+        }
+        while let Some(task) = w.pace.due(now()) {
+            w.perform(task);
+        }
+    }
 }
 
-pub fn link() -> Option<(String, u8)> {
-    use windows::Networking::Connectivity::NetworkInformation;
-    let p = NetworkInformation::GetInternetConnectionProfile().ok()?;
-    if !p.IsWlanConnectionProfile().ok()? {
-        return None;
+fn hub() -> &'static Sender<Cmd> {
+    HUB.get_or_init(|| {
+        let (tx, rx) = channel();
+        std::thread::spawn(move || run(rx));
+        tx
+    })
+}
+
+pub fn join(tell: impl Fn() + Send + 'static) -> Receiver<Report> {
+    let (tx, rx) = channel();
+    let _ = hub().send(Cmd::Join(tx, Box::new(tell)));
+    rx
+}
+
+pub fn watch(on: bool) {
+    let _ = hub().send(Cmd::Watch(on));
+}
+
+pub fn join_network(n: Network) {
+    let _ = hub().send(Cmd::Connect(n));
+}
+
+pub fn link() -> Link {
+    use windows::Networking::Connectivity::{ConnectionProfile, NetworkInformation};
+    let read = |p: &ConnectionProfile| -> Link {
+        if !p.IsWlanConnectionProfile().ok()? {
+            return None;
+        }
+        let bars = p.GetSignalBars().ok().and_then(|r| r.Value().ok())?;
+        let name = p.ProfileName().map(|h| h.to_string()).unwrap_or_default();
+        Some((name, bars.min(5)))
+    };
+    if let Some(found) = NetworkInformation::GetInternetConnectionProfile().ok().and_then(|p| read(&p)) {
+        return Some(found);
     }
-    let bars = p.GetSignalBars().ok().and_then(|r| r.Value().ok()).unwrap_or(0);
-    let name = p.ProfileName().map(|h| h.to_string()).unwrap_or_default();
-    Some((name, bars.min(5)))
+    let all = NetworkInformation::GetConnectionProfiles().ok()?;
+    (0..all.Size().unwrap_or(0)).filter_map(|i| all.GetAt(i).ok()).find_map(|p| read(&p))
 }
 
 pub fn saved_profiles() -> Vec<String> {

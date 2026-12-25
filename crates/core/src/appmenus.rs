@@ -274,6 +274,78 @@ const EXPLORER: &[Menu] = &[
     HELP,
 ];
 
+const FOLDER_WINDOW: Menu = Menu {
+    id: "Jendela",
+    en: "Window",
+    lines: &[
+        k("Minimalkan", "Minimize", "Ctrl+M", &[C, 0x4D]),
+        k("Zoom", "Zoom", "Win+↑", &[W, UP]),
+        Line::Sep,
+        k("Pindah ke Kiri Layar", "Move to Left of Screen", "Win+←", &[W, LEFT]),
+        k("Pindah ke Kanan Layar", "Move to Right of Screen", "Win+→", &[W, RIGHT]),
+    ],
+};
+
+pub const FINDER: &[Menu] = &[
+    Menu {
+        id: "Berkas",
+        en: "File",
+        lines: &[
+            k("Jendela Finder Baru", "New Finder Window", "Ctrl+N", &[C, 0x4E]),
+            k("Folder Baru", "New Folder", "Ctrl+Shift+N", &[C, S, 0x4E]),
+            k("Buka", "Open", "Ctrl+O", &[C, 0x4F]),
+            k("Tutup Jendela", "Close Window", "Ctrl+W", &[C, 0x57]),
+            Line::Sep,
+            k("Dapatkan Info", "Get Info", "Ctrl+I", &[C, 0x49]),
+            k("Ganti Nama", "Rename", "F2", &[F2]),
+            Line::Sep,
+            k("Duplikat", "Duplicate", "Ctrl+D", &[C, 0x44]),
+            k("Lihat Cepat", "Quick Look", "Ctrl+Y", &[C, 0x59]),
+            Line::Sep,
+            k("Pindahkan ke Sampah", "Move to Trash", "Ctrl+⌫", &[C, 0x08]),
+            Line::Sep,
+            FIND,
+        ],
+    },
+    Menu { id: "Edit", en: "Edit", lines: &[UNDO, Line::Sep, CUT, COPY, PASTE, ALL] },
+    Menu {
+        id: "Tampilan",
+        en: "View",
+        lines: &[
+            k("sebagai Ikon", "as Icons", "Ctrl+1", &[C, 0x31]),
+            k("sebagai Daftar", "as List", "Ctrl+2", &[C, 0x32]),
+            k("sebagai Kolom", "as Columns", "Ctrl+3", &[C, 0x33]),
+            k("sebagai Galeri", "as Gallery", "Ctrl+4", &[C, 0x34]),
+            Line::Sep,
+            k("Bar Samping", "Sidebar", "Ctrl+Alt+S", &[C, A, 0x53]),
+            k("Bar Path", "Path Bar", "Ctrl+Alt+P", &[C, A, 0x50]),
+            k("Bar Status", "Status Bar", "Ctrl+/", &[C, SLASH]),
+            Line::Sep,
+            k("Item Tersembunyi", "Hidden Items", "Ctrl+Shift+.", &[C, S, 0xBE]),
+        ],
+    },
+    Menu {
+        id: "Buka",
+        en: "Go",
+        lines: &[
+            k("Mundur", "Back", "Ctrl+[", &[C, 0xDB]),
+            k("Maju", "Forward", "Ctrl+]", &[C, 0xDD]),
+            k("Folder Induk", "Enclosing Folder", "Ctrl+↑", &[C, UP]),
+            Line::Sep,
+            k("Terbaru", "Recents", "Ctrl+Shift+F", &[C, S, 0x46]),
+            k("Dokumen", "Documents", "Ctrl+Shift+O", &[C, S, 0x4F]),
+            k("Desktop", "Desktop", "Ctrl+Shift+D", &[C, S, 0x44]),
+            k("Unduhan", "Downloads", "Ctrl+Alt+L", &[C, A, 0x4C]),
+            k("Rumah", "Home", "Ctrl+Shift+H", &[C, S, 0x48]),
+            k("Komputer", "Computer", "Ctrl+Shift+C", &[C, S, 0x43]),
+            k("Jaringan", "Network", "Ctrl+Shift+K", &[C, S, 0x4B]),
+            k("Aplikasi", "Applications", "Ctrl+Shift+A", &[C, S, 0x41]),
+        ],
+    },
+    FOLDER_WINDOW,
+    HELP,
+];
+
 const OFFICE: &[Menu] = &[
     Menu {
         id: "Berkas",
@@ -406,9 +478,12 @@ pub fn exe_of(path: &str) -> String {
     lower.rsplit(['\\', '/']).next().unwrap_or("").to_string()
 }
 
+pub const HOUSE: &str = "finder";
+
 pub fn for_path(path: &str) -> &'static [Menu] {
     match exe_of(path).as_str() {
         "chrome.exe" | "msedge.exe" | "brave.exe" | "firefox.exe" | "opera.exe" | "vivaldi.exe" | "arc.exe" | "zen.exe" | "librewolf.exe" | "thorium.exe" => BROWSER,
+        HOUSE => FINDER,
         "explorer.exe" => EXPLORER,
         "winword.exe" | "excel.exe" | "powerpnt.exe" | "onenote.exe" => OFFICE,
         "code.exe" | "cursor.exe" | "windsurf.exe" | "code - insiders.exe" | "vscodium.exe" | "antigravity.exe" | "zed.exe" => CODE,
@@ -425,6 +500,7 @@ mod tests {
     fn profiles_follow_the_app() {
         assert_eq!(for_path(r"C:\Program Files\Google\Chrome\Application\chrome.exe")[0].lines.len(), 11);
         assert_eq!(for_path(r"C:\Windows\explorer.exe")[3].en, "Go");
+        assert_eq!(for_path(HOUSE)[2].en, "View");
         assert_eq!(for_path(r"C:\Apps\WINWORD.EXE")[2].en, "Format");
         assert_eq!(for_path("shell:AppsFolder\\Something!App")[0].en, "File");
     }
@@ -444,6 +520,27 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_abra_finder_has_the_mac_menus() {
+        let titles: Vec<&str> = FINDER.iter().map(|m| m.en).collect();
+        assert_eq!(titles, ["File", "Edit", "View", "Go", "Window", "Help"]);
+        let find = |en: &str| {
+            FINDER.iter().flat_map(|m| m.lines).find_map(|l| match l {
+                Line::Cmd { en: e, accel, act: Act::Keys(k), .. } if *e == en => Some((*accel, *k)),
+                _ => None,
+            })
+        };
+        assert_eq!(find("New Finder Window"), Some(("Ctrl+N", &[C, 0x4E][..])));
+        assert_eq!(find("New Folder"), Some(("Ctrl+Shift+N", &[C, S, 0x4E][..])));
+        assert_eq!(find("as Columns"), Some(("Ctrl+3", &[C, 0x33][..])));
+        assert_eq!(find("Enclosing Folder"), Some(("Ctrl+↑", &[C, UP][..])));
+        assert_eq!(find("Downloads"), Some(("Ctrl+Alt+L", &[C, A, 0x4C][..])));
+        assert_eq!(find("Close Window"), Some(("Ctrl+W", &[C, 0x57][..])));
+        for l in FINDER.iter().flat_map(|m| m.lines).filter(|l| !matches!(l, Line::Sep)) {
+            assert!(!l.label(crate::i18n::Lang::Es).is_empty());
         }
     }
 

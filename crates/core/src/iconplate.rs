@@ -1,6 +1,9 @@
 pub const BODY: f32 = 0.86;
 const GLYPH: f32 = 0.60;
 const POWER: f32 = 5.0;
+const FRAME: f32 = 0.04;
+const LEAST_FRAMED: f32 = 0.18;
+const LEAST_FREE: f32 = 0.30;
 
 fn alpha(b: &[u8], n: u32, x: u32, y: u32) -> u8 {
     b[((y * n + x) * 4 + 3) as usize]
@@ -20,7 +23,45 @@ pub fn is_rounded_square(bgra: &[u8], n: u32) -> bool {
     edges && quarters && filled > 0.80
 }
 
-fn resample(src: &[u8], n: u32, m: u32) -> Vec<u8> {
+fn content(bgra: &[u8], n: u32) -> (u32, u32, u32) {
+    let (m, t) = (n / 2, (n / 85).max(1));
+    let framed = [(m, t), (m, n - 1 - t), (t, m), (n - 1 - t, m)].iter().all(|(x, y)| (1..=120).contains(&alpha(bgra, n, *x, *y)));
+    let e = if framed { (n as f32 * FRAME).ceil() as u32 } else { 0 };
+    let (mut l, mut r, mut u, mut d) = (n, 0, n, 0);
+    for y in e..n - e {
+        for x in e..n - e {
+            if alpha(bgra, n, x, y) > 40 {
+                (l, r, u, d) = (l.min(x), r.max(x + 1), u.min(y), d.max(y + 1));
+            }
+        }
+    }
+    if r <= l || d <= u {
+        return (0, 0, n);
+    }
+    let least = (n as f32 * if framed { LEAST_FRAMED } else { LEAST_FREE }) as u32;
+    let side = (r - l).max(d - u).max(least).min(n);
+    let from = |a: u32, b: u32| ((a + b).saturating_sub(side) / 2).min(n - side);
+    (from(l, r), from(u, d), side)
+}
+
+fn cut(bgra: &[u8], n: u32, (x0, y0, side): (u32, u32, u32)) -> Vec<u8> {
+    let mut out = Vec::with_capacity((side * side * 4) as usize);
+    for y in y0..y0 + side {
+        let at = ((y * n + x0) * 4) as usize;
+        out.extend_from_slice(&bgra[at..at + (side * 4) as usize]);
+    }
+    out
+}
+
+pub fn trimmed(bgra: &[u8], n: u32, m: u32) -> Vec<u8> {
+    if n < 8 || bgra.len() < (n * n * 4) as usize {
+        return vec![0; (m * m * 4) as usize];
+    }
+    let area = content(bgra, n);
+    resample(&cut(bgra, n, area), area.2, m)
+}
+
+pub fn resample(src: &[u8], n: u32, m: u32) -> Vec<u8> {
     let mut out = vec![0u8; (m * m * 4) as usize];
     let k = n as f32 / m as f32;
     for y in 0..m {
@@ -203,17 +244,27 @@ pub fn style_icon_v(bgra: &[u8], style: crate::settings::IconStyle, tint_index: 
     out
 }
 
+pub fn generic(n: u32) -> Vec<u8> {
+    plate(&crate::symbols::render(crate::symbols::Sym::Sticks, n, [142, 142, 147]), n)
+}
+
 pub fn plate(bgra: &[u8], n: u32) -> Vec<u8> {
     if n < 8 || bgra.len() < (n * n * 4) as usize {
         return bgra.to_vec();
     }
     let mut canvas = vec![0u8; (n * n * 4) as usize];
+    let half = n as f32 * BODY / 2.0;
     if is_rounded_square(bgra, n) {
         let m = (n as f32 * BODY).round() as u32;
         let small = resample(bgra, n, m);
         over(&mut canvas, n, &small, m, (n - m) / 2, (n - m) / 2);
+        for (i, px) in canvas.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let cov = squircle_cov(n, half, i as u32 % n, i as u32 / n);
+            for v in px {
+                *v = (*v as f32 * cov).round() as u8;
+            }
+        }
     } else {
-        let half = n as f32 * BODY / 2.0;
         for y in 0..n {
             let t = y as f32 / n as f32;
             let v = (255.0 - 22.0 * t) as u32;
@@ -231,7 +282,8 @@ pub fn plate(bgra: &[u8], n: u32) -> Vec<u8> {
             }
         }
         let m = (n as f32 * GLYPH).round() as u32;
-        let small = resample(bgra, n, m);
+        let area = content(bgra, n);
+        let small = resample(&cut(bgra, n, area), area.2, m);
         over(&mut canvas, n, &small, m, (n - m) / 2, (n - m) / 2);
     }
     with_shadow(&canvas, n)
@@ -355,6 +407,26 @@ mod tests {
     }
 
     #[test]
+    fn a_small_picture_in_a_big_frame_fills_its_new_box() {
+        let n = 256;
+        let mut b = solid(n, 104, 0);
+        for i in 0..n {
+            for (x, y) in [(i, 3), (i, n - 4), (3, i), (n - 4, i)] {
+                let at = ((y * n + x) * 4) as usize;
+                b[at..at + 4].copy_from_slice(&[60, 60, 60, 60]);
+            }
+        }
+        let out = trimmed(&b, n, 60);
+        assert_eq!(out.len(), 60 * 60 * 4);
+        assert!(alpha(&out, 60, 30, 30) == 255);
+        assert!(out.as_chunks::<4>().0.iter().all(|p| p[3] != 60), "bingkai harus hilang");
+        let wide = (0..60).filter(|x| alpha(&out, 60, *x, 30) > 128).count();
+        assert!(wide >= 45, "gambar cuma {wide} dari 60");
+        assert_eq!(trimmed(&[0; 16], 256, 60), vec![0; 60 * 60 * 4]);
+        assert!(trimmed(&b, n, 0).is_empty());
+    }
+
+    #[test]
     fn detects_rounded_square_but_not_free_shapes() {
         assert!(is_rounded_square(&solid(64, 0, 6), 64));
         let n = 64u32;
@@ -401,6 +473,68 @@ mod tests {
         assert_eq!(&p[mid..mid + 4], &[200, 100, 50, 255]);
         assert!(alpha(&p, n, 50, 95) > 0 && alpha(&p, n, 50, 95) < 120);
         assert!(alpha(&p, n, 50, 4) < alpha(&p, n, 50, 95));
+    }
+
+    #[test]
+    fn a_square_picture_is_cut_to_the_mac_shape() {
+        let n = 100u32;
+        let p = plate(&solid(n, 0, 0), n);
+        let edge = ((1.0 - BODY) / 2.0 * n as f32).ceil() as u32;
+        assert!(alpha(&p, n, edge, edge) < 60, "sudut harus membulat");
+        assert!(alpha(&p, n, n - 1 - edge, edge) < 60);
+        assert_eq!(alpha(&p, n, 50, edge + 1), 255);
+        for px in p.as_chunks::<4>().0 {
+            assert!(px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3]);
+        }
+    }
+
+    #[test]
+    fn an_app_without_a_picture_gets_the_plain_app_tile() {
+        let n = 64u32;
+        let p = generic(n);
+        assert_eq!(p.len(), (n * n * 4) as usize);
+        assert_eq!(alpha(&p, n, 1, 1), 0);
+        assert!(alpha(&p, n, 32, 10) > 240);
+        let dark = p.as_chunks::<4>().0.iter().filter(|q| q[3] == 255 && q[0] < 190).count();
+        assert!(dark > 40, "gambar di tengah harus terlihat: {dark}");
+    }
+
+    fn boxed(n: u32, frame: Option<[u8; 4]>, from: u32, to: u32) -> Vec<u8> {
+        let mut c = vec![0u8; (n * n * 4) as usize];
+        for y in 0..n {
+            for x in 0..n {
+                let edge = x.min(y).min(n - 1 - x).min(n - 1 - y);
+                let ink = if (from..to).contains(&x) && (from..to).contains(&y) { Some([0, 0, 255, 255]) } else { frame.filter(|_| edge < 4) };
+                if let Some(v) = ink {
+                    c[((y * n + x) * 4) as usize..][..4].copy_from_slice(&v);
+                }
+            }
+        }
+        c
+    }
+
+    fn red_width(p: &[u8], n: u32) -> usize {
+        (0..n).filter(|x| p[((n / 2 * n + x) * 4) as usize..][..4] == [0, 0, 255, 255]).count()
+    }
+
+    #[test]
+    fn a_tiny_picture_in_a_windows_frame_is_brought_forward() {
+        let n = 256u32;
+        let p = plate(&boxed(n, Some([77, 77, 77, 77]), 104, 152), n);
+        assert!(red_width(&p, n) > 140, "{}", red_width(&p, n));
+        let inside = (((n as f32 * 0.5) as u32 * n + (n as f32 * 0.09) as u32) * 4) as usize;
+        assert!(p[inside] > 225 && p[inside + 3] == 255, "sisa bingkai: {:?}", &p[inside..inside + 4]);
+    }
+
+    #[test]
+    fn pictures_look_the_same_size_whatever_margin_they_carry() {
+        let n = 200u32;
+        let small = red_width(&plate(&boxed(n, None, 60, 140), n), n);
+        let full = red_width(&plate(&boxed(n, None, 20, 180), n), n);
+        assert!(small.abs_diff(full) <= 3, "{small} {full}");
+        let speck = red_width(&plate(&boxed(n, None, 95, 105), n), n);
+        assert!(speck < 60, "{speck}");
+        assert_eq!(plate(&vec![0u8; (n * n * 4) as usize], n).len(), (n * n * 4) as usize);
     }
 
     #[test]

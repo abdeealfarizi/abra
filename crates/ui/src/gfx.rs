@@ -1,6 +1,6 @@
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
 use windows::Foundation::Size;
-use windows::UI::Composition::{CompositionDrawingSurface, CompositionGraphicsDevice, Compositor};
+use windows::UI::Composition::{CompositionBorderMode, CompositionDrawingSurface, CompositionGraphicsDevice, Compositor, SpriteVisual};
 use windows::Win32::Foundation::{HMODULE, POINT};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::{
@@ -10,6 +10,20 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice};
 use windows::Win32::System::WinRT::Composition::{ICompositionDrawingSurfaceInterop, ICompositorInterop};
 use windows_core::{Interface, Result};
+use windows_numerics::{Vector2, Vector3};
+
+const HAIRLINE: f32 = 2.0;
+
+pub fn crisp(v: &SpriteVisual) -> Result<()> {
+    let (size, at) = (v.Size()?, v.Offset()?);
+    if size.X.min(size.Y) >= HAIRLINE {
+        return Ok(());
+    }
+    let whole = |s: f32| if s < HAIRLINE { s.round().max(1.0) } else { s };
+    v.SetSize(Vector2 { X: whole(size.X), Y: whole(size.Y) })?;
+    v.SetOffset(Vector3 { X: at.X.round(), Y: at.Y.round(), Z: at.Z })?;
+    v.SetBorderMode(CompositionBorderMode::Hard)
+}
 
 #[derive(Clone)]
 pub struct Gfx {

@@ -47,7 +47,7 @@ pub fn list_has_focus() -> bool {
     }
 }
 
-fn browser(fg: HWND) -> Option<IShellBrowser> {
+pub(crate) fn browser(fg: HWND) -> Option<IShellBrowser> {
     if class_of(fg) != "CabinetWClass" {
         return crate::desktopview::desktop_browser();
     }

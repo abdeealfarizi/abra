@@ -1,10 +1,12 @@
+use crate::access;
 use crate::page::{inside, Page, Rect, Rgb};
 use crate::popup::Popup;
 use crate::prefs::{self, tr};
 use nacre_core::i18n::Lang;
 use nacre_core::lights::{self, Button};
 use nacre_core::settings::{Behavior, Settings, Theme};
-use nacre_platform::{log, monitors};
+use nacre_platform::consent::{self, Access, Board, Consent, States, ALL};
+use nacre_platform::{launch, log, monitors};
 use nacre_ui::gfx::Gfx;
 use nacre_ui::glass::{GlassParams, Tier};
 use std::cell::RefCell;
@@ -23,9 +25,13 @@ const RADIUS: f32 = 26.0;
 const LIGHTS_AT: (f32, f32) = (14.0, 12.0);
 const NEXT: Rect = (W - 164.0, H - 58.0, 136.0, 34.0);
 const BACK: Rect = (28.0, H - 58.0, 110.0, 34.0);
-const LAST: u8 = 4;
+const ACCESS: u8 = 4;
+const LAST: u8 = 5;
+const DOT: f32 = 8.0;
+const DOT_PITCH: f32 = 14.0;
 const T_HELLO: usize = 1;
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_ACCESS: u32 = WM_APP + 140;
 const HELLO: [&str; 5] = ["Halo", "Hello", "Hola", "Bonjour", "Ciao"];
 const KEYS: [(&str, &str); 5] = [
     ("Alt + `", "Pindah antarjendela satu aplikasi"),
@@ -43,6 +49,7 @@ enum Hit {
     Speak(Lang),
     Paint(Theme),
     Flip(u8),
+    Grant(Access),
 }
 
 struct Setup {
@@ -56,6 +63,10 @@ struct Setup {
     hover: bool,
     down: Option<Hit>,
     spots: Vec<(Rect, Hit)>,
+    solo: bool,
+    told: bool,
+    board: Board,
+    states: Option<States>,
 }
 
 thread_local! {
@@ -67,13 +78,22 @@ fn with<R>(f: impl FnOnce(&mut Setup) -> R) -> Option<R> {
 }
 
 pub fn open(comp: &Compositor) {
+    let step = std::env::var("NACRE_TEST_SETUP").ok().and_then(|v| v.parse().ok()).unwrap_or(0u8).min(LAST);
+    start(comp, step, false);
+}
+
+pub fn explain_access(comp: &Compositor) {
+    start(comp, ACCESS, true);
+}
+
+fn start(comp: &Compositor, step: u8, solo: bool) {
     if let Some(h) = with(|a| a.popup.hwnd) {
         unsafe {
             let _ = SetForegroundWindow(h);
         }
         return;
     }
-    if let Err(e) = create(comp) {
+    if let Err(e) = create(comp, step, solo) {
         log::line("setup", &format!("gagal: {e}"));
     }
 }
@@ -85,7 +105,7 @@ fn glass(dpi: f32) -> GlassParams {
     g
 }
 
-fn create(comp: &Compositor) -> windows_core::Result<()> {
+fn create(comp: &Compositor, step: u8, solo: bool) -> windows_core::Result<()> {
     let mon = monitors::under_cursor();
     let dpi = mon.scale();
     let mut popup = Popup::new_with(comp, w!("AbraSetup"), Some(proc), WINDOW_EX_STYLE(0), glass(dpi), true)?;
@@ -95,9 +115,12 @@ fn create(comp: &Compositor) -> windows_core::Result<()> {
     let sprite = comp.CreateSpriteVisual()?;
     popup.content.Children()?.InsertAtTop(&sprite)?;
     let hwnd = popup.hwnd;
-    let step = std::env::var("NACRE_TEST_SETUP").ok().and_then(|v| v.parse().ok()).unwrap_or(0u8).min(LAST);
     let gfx = Gfx::shared(comp)?;
-    WIN.with(|c| *c.borrow_mut() = Some(Setup { popup, sprite, gfx, comp: comp.clone(), dpi, step, word: 0, hover: false, down: None, spots: vec![] }));
+    let target = hwnd.0 as isize;
+    let board = consent::board(move || unsafe {
+        let _ = PostMessageW(Some(HWND(target as *mut _)), WM_ACCESS, WPARAM(0), LPARAM(0));
+    });
+    WIN.with(|c| *c.borrow_mut() = Some(Setup { popup, sprite, gfx, comp: comp.clone(), dpi, step, word: 0, hover: false, down: None, spots: vec![], solo, told: false, board, states: None }));
     prefs::listen(hwnd);
     with(|a| {
         a.draw();
@@ -118,7 +141,7 @@ fn close() {
         unsafe {
             let _ = DestroyWindow(a.popup.hwnd);
         }
-        prefs::update(|_| {});
+        prefs::update(|s| s.access_told |= a.told);
     }
 }
 
@@ -131,11 +154,11 @@ fn switches(s: &Settings) -> [(&'static str, &'static str, bool); 4] {
     ]
 }
 
-struct Ink {
-    main: Rgb,
-    soft: Rgb,
-    accent: Rgb,
-    dark: bool,
+pub struct Ink {
+    pub main: Rgb,
+    pub soft: Rgb,
+    pub accent: Rgb,
+    pub dark: bool,
 }
 
 impl Setup {
@@ -154,6 +177,7 @@ impl Setup {
             1 => self.appearance(&mut p, &ink, &s),
             2 => self.surfaces(&mut p, &ink, &s),
             3 => self.shortcuts(&mut p, &ink, &s),
+            ACCESS => self.access(&mut p, &ink),
             _ => self.done(&mut p, &ink),
         }
         self.footer(&mut p, &ink);
@@ -232,6 +256,13 @@ impl Setup {
         }
     }
 
+    fn access(&mut self, p: &mut Page, ink: &Ink) {
+        self.told = true;
+        self.title(p, ink, tr("Izin akses"), tr("Apa saja yang dipakai ABRA, dan untuk apa"));
+        let spots = access::draw(p, ink, self.states.as_ref());
+        self.spots.extend(spots.into_iter().map(|(r, a)| (r, Hit::Grant(a))));
+    }
+
     fn done(&mut self, p: &mut Page, ink: &Ink) {
         let r = (W / 2.0 - 44.0, 116.0, 88.0, 88.0);
         p.rounded(r, 44.0, ink.accent, 1.0);
@@ -245,6 +276,7 @@ impl Setup {
     fn footer(&mut self, p: &mut Page, ink: &Ink) {
         let press = |h: Hit| self.down == Some(h);
         let label = match self.step {
+            _ if self.solo => "Selesai",
             0 => "Mulai",
             LAST => "Pakai ABRA",
             _ => "Lanjutkan",
@@ -252,6 +284,9 @@ impl Setup {
         p.rounded(NEXT, 17.0, ink.accent, if press(Hit::Next) { 0.75 } else { 1.0 });
         p.line(tr(label), 13.5, 600, [255, 255, 255], NEXT.0 + NEXT.2 / 2.0, NEXT.1 + 7.0, 0.5, NEXT.2 - 16.0);
         self.spots.push((NEXT, Hit::Next));
+        if self.solo {
+            return;
+        }
         if self.step > 0 {
             p.rounded(BACK, 17.0, ink.main, if press(Hit::Back) { 0.2 } else { 0.09 });
             p.line(tr("Kembali"), 13.5, 500, ink.main, BACK.0 + BACK.2 / 2.0, BACK.1 + 7.0, 0.5, BACK.2 - 16.0);
@@ -259,7 +294,8 @@ impl Setup {
         }
         for i in 0..=LAST {
             let on = i == self.step;
-            p.rounded((W / 2.0 - 32.0 + i as f32 * 14.0, H - 45.0, 8.0, 8.0), 4.0, if on { ink.accent } else { ink.main }, if on { 1.0 } else { 0.22 });
+            let x = (W - DOT - LAST as f32 * DOT_PITCH) / 2.0 + i as f32 * DOT_PITCH;
+            p.rounded((x, H - 45.0, DOT, DOT), DOT / 2.0, if on { ink.accent } else { ink.main }, if on { 1.0 } else { 0.22 });
         }
     }
 
@@ -285,7 +321,7 @@ fn act(h: Hit) {
     match h {
         Hit::Close => close(),
         Hit::Next => {
-            if with(|a| a.step).unwrap_or(LAST) >= LAST {
+            if with(|a| a.solo || a.step >= LAST).unwrap_or(true) {
                 close();
             } else {
                 with(|a| a.go(a.step + 1));
@@ -294,6 +330,7 @@ fn act(h: Hit) {
         Hit::Back => {
             with(|a| a.go(a.step.saturating_sub(1)));
         }
+        Hit::Grant(a) => grant(a),
         Hit::Speak(l) => prefs::update(|s| s.lang = l),
         Hit::Paint(t) => prefs::update(|s| s.theme = t),
         Hit::Flip(i) => prefs::update(|s| match i {
@@ -303,6 +340,20 @@ fn act(h: Hit) {
             3 => s.takeover = !s.takeover,
             _ => s.mac_shortcuts = !s.mac_shortcuts,
         }),
+    }
+}
+
+fn grant(access: Access) {
+    let asked = with(|a| {
+        let state = a.states.and_then(|s| ALL.iter().zip(s).find(|(x, _)| **x == access).map(|(_, c)| c));
+        let ask = access == Access::Wifi && state == Some(Consent::Ask);
+        if ask {
+            a.board.ask_wifi();
+        }
+        ask
+    });
+    if asked == Some(false) {
+        launch::open(access.page());
     }
 }
 
@@ -373,6 +424,24 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_CLOSE => {
             close();
+            LRESULT(0)
+        }
+        WM_ACTIVATE => {
+            if wp.0 & 0xFFFF != 0 {
+                with(|a| a.board.recheck());
+            }
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        WM_ACCESS => {
+            with(|a| {
+                let latest = a.board.states.try_iter().last();
+                if latest.is_some() && latest != a.states {
+                    a.states = latest;
+                    if a.step == ACCESS {
+                        a.draw();
+                    }
+                }
+            });
             LRESULT(0)
         }
         WM_TIMER if wp.0 == T_HELLO => {

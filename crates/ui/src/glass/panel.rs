@@ -1,10 +1,11 @@
-use super::effect_graph::backdrop_blur_brush;
+use super::effect_graph::{backdrop_blur_brush, backdrop_matrix_brush};
+use super::outline;
 use std::cell::Cell;
 use windows::Foundation::{PropertyValue, TimeSpan};
 use windows::UI::Color;
 use windows::UI::Composition::{
-    CompositionBrush, CompositionClip, CompositionColorBrush, CompositionDrawingSurface, CompositionObject, CompositionRoundedRectangleGeometry,
-    CompositionStretch, ContainerVisual,
+    CompositionBrush, CompositionClip, CompositionColorBrush, CompositionColorGradientStop, CompositionDrawingSurface, CompositionGeometricClip, CompositionObject, CompositionRoundedRectangleGeometry,
+    CompositionSpriteShape, CompositionStretch, ContainerVisual,
     Compositor, ExpressionAnimation, ShapeVisual, SpriteVisual,
 };
 use windows_core::{Interface, Result, HSTRING};
@@ -19,6 +20,8 @@ pub enum Tier {
     Solid,
 }
 
+pub type Outline = ((f32, f32), Vec<[f32; 6]>);
+
 #[derive(Clone, Copy)]
 pub struct GlassParams {
     pub size: (f32, f32),
@@ -28,6 +31,8 @@ pub struct GlassParams {
     pub tint: Color,
     pub rim: Color,
     pub solid: Color,
+    pub matrix: Option<[f32; 20]>,
+    pub lit: bool,
 }
 
 impl GlassParams {
@@ -40,6 +45,8 @@ impl GlassParams {
             tint: Color { A: 150, R: 246, G: 246, B: 248 },
             rim: Color { A: 26, R: 0, G: 0, B: 0 },
             solid: Color { A: 245, R: 236, G: 236, B: 240 },
+            matrix: None,
+            lit: false,
         }
     }
 
@@ -62,9 +69,17 @@ pub struct GlassPanel {
     tint: SpriteVisual,
     tint_brush: CompositionColorBrush,
     border: ShapeVisual,
-    border_brush: CompositionColorBrush,
+    rim_stops: Vec<(CompositionColorGradientStop, f32)>,
+    clip: CompositionGeometricClip,
+    border_shape: CompositionSpriteShape,
     clip_geo: CompositionRoundedRectangleGeometry,
     border_geo: CompositionRoundedRectangleGeometry,
+}
+
+const RIM_LIGHT: [(f32, f32); 8] = [(0.0, 1.0), (0.30, 1.0), (0.375, 0.7), (0.45, 0.13), (0.55, 0.13), (0.625, 0.7), (0.70, 1.0), (1.0, 1.0)];
+
+fn rim_at(p: &GlassParams, light: f32) -> Color {
+    if p.lit { Color { A: (p.rim.A as f32 * light).round() as u8, ..p.rim } } else { p.rim }
 }
 
 fn inset(r: f32) -> f32 {
@@ -75,9 +90,9 @@ impl GlassPanel {
     pub fn new(comp: &Compositor, parent: &ContainerVisual, p: GlassParams) -> Result<GlassPanel> {
         let clip_geo = comp.CreateRoundedRectangleGeometry()?;
         clip_geo.SetCornerRadius(Vector2 { X: p.radius, Y: p.radius })?;
-        let clip = comp.CreateGeometricClip()?;
-        clip.SetGeometry(&clip_geo)?;
-        let clip: CompositionClip = clip.cast()?;
+        let cut = comp.CreateGeometricClip()?;
+        cut.SetGeometry(&clip_geo)?;
+        let clip: CompositionClip = cut.cast()?;
 
         let blur = comp.CreateSpriteVisual()?;
         blur.SetClip(&clip)?;
@@ -94,7 +109,15 @@ impl GlassPanel {
         border_geo.SetOffset(Vector2 { X: HAIRLINE / 2.0, Y: HAIRLINE / 2.0 })?;
         border_geo.SetCornerRadius(Vector2 { X: inset(p.radius), Y: inset(p.radius) })?;
         let border_shape = comp.CreateSpriteShapeWithGeometry(&border_geo)?;
-        let border_brush = comp.CreateColorBrushWithColor(p.rim)?;
+        let border_brush = comp.CreateLinearGradientBrush()?;
+        border_brush.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+        border_brush.SetEndPoint(Vector2 { X: 1.0, Y: 1.0 })?;
+        let mut rim_stops = Vec::with_capacity(RIM_LIGHT.len());
+        for (at, light) in RIM_LIGHT {
+            let stop = comp.CreateColorGradientStopWithOffsetAndColor(at, rim_at(&p, light))?;
+            border_brush.ColorStops()?.Append(&stop)?;
+            rim_stops.push((stop, light));
+        }
         border_shape.SetStrokeBrush(&border_brush)?;
         border_shape.SetStrokeThickness(HAIRLINE)?;
         let border = comp.CreateShapeVisual()?;
@@ -115,7 +138,9 @@ impl GlassPanel {
             tint,
             tint_brush,
             border,
-            border_brush,
+            rim_stops,
+            clip: cut,
+            border_shape,
             clip_geo,
             border_geo,
         };
@@ -142,17 +167,25 @@ impl GlassPanel {
         cur.tint = p.tint;
         cur.rim = p.rim;
         cur.solid = p.solid;
+        cur.matrix = p.matrix;
+        cur.lit = p.lit;
         self.p.set(cur);
         self.tint_brush.SetColor(p.tint)?;
-        self.border_brush.SetColor(p.rim)?;
+        for (stop, light) in &self.rim_stops {
+            stop.SetColor(rim_at(&p, *light))?;
+        }
         self.apply_tier(self.tier.get())
     }
 
     fn apply_tier(&self, tier: Tier) -> Result<()> {
         let p = self.p.get();
+        let glass = |sigma: f32| match &p.matrix {
+            Some(m) => backdrop_matrix_brush(&self.comp, sigma, m),
+            None => backdrop_blur_brush(&self.comp, sigma, p.saturation),
+        };
         let effect = match tier {
-            Tier::Full => Some(backdrop_blur_brush(&self.comp, p.blur_sigma, p.saturation)),
-            Tier::Light => Some(backdrop_blur_brush(&self.comp, p.blur_sigma * 0.5, p.saturation)),
+            Tier::Full => Some(glass(p.blur_sigma)),
+            Tier::Light => Some(glass(p.blur_sigma * 0.5)),
             Tier::Solid => None,
         };
         let (brush, tier): (CompositionBrush, Tier) = match effect {
@@ -160,7 +193,7 @@ impl GlassPanel {
             _ => (self.comp.CreateColorBrushWithColor(p.solid)?.cast()?, Tier::Solid),
         };
         self.blur.SetBrush(&brush)?;
-        self.tint.SetOpacity(if tier == Tier::Solid { 0.0 } else { 1.0 })?;
+        self.tint.SetOpacity(if tier == Tier::Solid || p.matrix.is_some() { 0.0 } else { 1.0 })?;
         self.tier.set(tier);
         Ok(())
     }
@@ -246,6 +279,19 @@ impl GlassPanel {
         p.radius = r;
         self.p.set(p);
         Ok(())
+    }
+
+    pub fn set_outline(&self, make: Option<&dyn Fn(f32) -> Outline>) -> Result<()> {
+        let Some(make) = make else {
+            self.clip.SetGeometry(&self.clip_geo)?;
+            return self.border_shape.SetGeometry(&self.border_geo);
+        };
+        let shape = |inset: f32| {
+            let (start, curves) = make(inset);
+            outline::path(&self.comp, start, &curves)
+        };
+        self.clip.SetGeometry(&shape(0.0)?)?;
+        self.border_shape.SetGeometry(&shape(HAIRLINE / 2.0)?)
     }
 
     pub fn set_rect(&self, x: f32, y: f32, w: f32, h: f32) -> Result<()> {

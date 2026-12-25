@@ -1,5 +1,5 @@
 use windows::Foundation::TimeSpan;
-use windows::UI::Composition::{AnimationDelayBehavior, CompositionEasingFunction, CompositionObject, Compositor, ContainerVisual};
+use windows::UI::Composition::{AnimationDelayBehavior, AnimationIterationBehavior, CompositionEasingFunction, CompositionObject, Compositor, ContainerVisual};
 use windows_core::{Interface, Result, HSTRING};
 use windows_numerics::{Vector2, Vector3};
 
@@ -76,6 +76,37 @@ pub fn scalar(comp: &Compositor, obj: &impl Interface, prop: &str, from: f32, to
     obj.cast::<CompositionObject>()?.StartAnimation(&HSTRING::from(prop), &a)
 }
 
+pub fn spring(comp: &Compositor, obj: &impl Interface, prop: &str, to: f32, ratio: f32, period_ms: u32) -> Result<()> {
+    let a = comp.CreateSpringScalarAnimation()?;
+    a.SetDampingRatio(ratio)?;
+    a.SetPeriod(dur(period_ms))?;
+    a.SetFinalValue(&windows::Foundation::PropertyValue::CreateSingle(to)?.cast::<windows::Foundation::IReference<f32>>()?)?;
+    obj.cast::<CompositionObject>()?.StartAnimation(&HSTRING::from(prop), &a)
+}
+
+pub fn glide(comp: &Compositor, obj: &impl Interface, prop: &str, to: f32, ms: u32) -> Result<()> {
+    let e: CompositionEasingFunction = comp.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 0.62 }, Vector2 { X: 0.25, Y: 1.0 })?.cast()?;
+    let a = comp.CreateScalarKeyFrameAnimation()?;
+    a.InsertKeyFrameWithEasingFunction(1.0, to, &e)?;
+    a.SetDuration(dur(ms))?;
+    obj.cast::<CompositionObject>()?.StartAnimation(&HSTRING::from(prop), &a)
+}
+
+const CARET_MS: u32 = 1060;
+
+pub fn blink(comp: &Compositor, obj: &impl Interface) -> Result<()> {
+    if crate::prefs::get().reduce_motion {
+        return Ok(());
+    }
+    let a = comp.CreateScalarKeyFrameAnimation()?;
+    for (at, v) in [(0.0, 1.0), (0.5, 1.0), (0.501, 0.0), (1.0, 0.0)] {
+        a.InsertKeyFrameWithEasingFunction(at, v, &comp.CreateLinearEasingFunction()?)?;
+    }
+    a.SetDuration(dur(CARET_MS))?;
+    a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+    obj.cast::<CompositionObject>()?.StartAnimation(&HSTRING::from("Opacity"), &a)
+}
+
 pub fn color(comp: &Compositor, brush: &impl Interface, to: windows::UI::Color, ms: u32) -> Result<()> {
     let a = comp.CreateColorKeyFrameAnimation()?;
     a.InsertKeyFrameWithEasingFunction(1.0, to, &ease(comp)?)?;
@@ -93,7 +124,7 @@ pub fn vec3(comp: &Compositor, obj: &impl Interface, prop: &str, from: Vector3, 
 }
 
 pub const HOVER_POP_MS: u32 = 280;
-pub const HOVER_ROW: f32 = 1.03;
+pub const HOVER_ROW: f32 = 1.0;
 pub const HOVER_BUTTON: f32 = 1.08;
 
 pub fn fit_pop(want: f32, half: f32, room: f32) -> f32 {

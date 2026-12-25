@@ -39,7 +39,7 @@ pub fn is_own_window(hwnd: isize) -> bool {
     unsafe {
         GetWindowThreadProcessId(HWND(hwnd as *mut _), Some(&mut pid));
     }
-    pid == std::process::id()
+    !nacre_platform::wins::guest::outsider(hwnd, pid)
 }
 
 pub fn init() -> windows_core::Result<()> {

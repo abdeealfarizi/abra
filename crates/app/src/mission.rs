@@ -2,7 +2,7 @@ use crate::popup::Popup;
 use crate::prefs;
 use nacre_core::mission::{grid, Rect};
 use nacre_platform::icons::Bitmap;
-use nacre_platform::text::{measure, render, Style};
+use nacre_platform::text::{measure, render, snap, Style};
 use nacre_platform::wins::{enumerate, focus, snapshot, thumbnail};
 use nacre_platform::{log, sys};
 use nacre_ui::gfx::Gfx;
@@ -226,7 +226,7 @@ impl Mc {
             let v = self.comp.CreateSpriteVisual()?;
             v.SetBrush(&b)?;
             v.SetSize(Vector2 { X: w as f32, Y: h as f32 })?;
-            v.SetOffset(Vector3 { X: x + (maxw - w as f32) / 2.0, Y: y, Z: 0.0 })?;
+            v.SetOffset(Vector3 { X: snap(x + (maxw - w as f32) / 2.0), Y: snap(y), Z: 0.0 })?;
             v.SetOpacity(op)?;
             self.popup.content.Children()?.InsertAtTop(&v)?;
             Ok(v)

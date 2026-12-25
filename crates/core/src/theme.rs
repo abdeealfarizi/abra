@@ -49,6 +49,24 @@ impl Preset {
     }
 }
 
+pub fn fused_matrix(tint: [u8; 4], saturation: f32) -> [f32; 20] {
+    const LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
+    let a = tint[0] as f32 / 255.0;
+    let keep = 1.0 - a;
+    let mut m = [0.0; 20];
+    for (from, luma) in LUMA.iter().enumerate() {
+        for to in 0..3 {
+            let own = if from == to { saturation } else { 0.0 };
+            m[from * 4 + to] = keep * (luma * (1.0 - saturation) + own);
+        }
+    }
+    m[15] = 1.0;
+    for c in 0..3 {
+        m[16 + c] = tint[c + 1] as f32 / 255.0 * a;
+    }
+    m
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum VisStyle {
     #[default]

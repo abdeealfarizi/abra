@@ -92,6 +92,14 @@ pub fn load(path: &str, px: i32) -> Option<Bitmap> {
             return Some(b);
         }
     }
+    if crate::wins::names::is_finder(path) {
+        let n = px.max(1) as u32;
+        return Some(Bitmap { w: n, h: n, bgra: nacre_core::finderface::render(n) });
+    }
+    if crate::downloads::folder().is_some_and(|p| p.to_string_lossy().eq_ignore_ascii_case(path)) {
+        let n = px.max(1) as u32;
+        return Some(Bitmap { w: n, h: n, bgra: nacre_core::foldericon::render(n as usize, nacre_core::foldericon::mark_for("downloads")) });
+    }
     load_shell(path, px)
 }
 

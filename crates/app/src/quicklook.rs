@@ -100,12 +100,27 @@ pub fn key(vk: u32, down: bool) -> bool {
         return false;
     }
     let wanted = code == VK_SPACE.0 && now.saturating_sub(TYPED_AT.load(Relaxed)) > TYPING_MS || open && code == VK_ESCAPE.0;
-    if !wanted || !plain_press() || !source::list_has_focus() {
+    if !wanted || !plain_press() || !listening() {
         return false;
     }
     SWALLOWED.store(vk, Relaxed);
     post(WM_TOGGLE, 0);
     true
+}
+
+fn listening() -> bool {
+    crate::finder::quick::listening().unwrap_or_else(source::list_has_focus)
+}
+
+fn picked() -> Option<String> {
+    match crate::finder::quick::listening() {
+        Some(_) => crate::finder::quick::path(),
+        None => source::selected(),
+    }
+}
+
+pub fn toggle() {
+    post(WM_TOGGLE, 0);
 }
 
 fn front(event: u32, _: isize) {
@@ -154,7 +169,7 @@ fn request() {
     let work = monitors::under_cursor().work;
     let room = (work.w.max(work.h) as f32 * 0.7) as i32;
     desktopview::with_com(move || {
-        let Some(path) = source::selected() else { return };
+        let Some(path) = picked() else { return };
         let p = source::load(&path, room);
         *LOADED.lock().unwrap_or_else(|e| e.into_inner()) = Some((ticket, p));
         post(WM_READY, ticket as usize);
@@ -303,7 +318,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_TIMER => {
             let _ = match wp.0 {
                 T_WATCH => {
-                    if !source::list_has_focus() {
+                    if !listening() {
                         with(|l| l.close());
                     }
                     Ok(())

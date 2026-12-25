@@ -71,7 +71,7 @@ impl Preview {
             w!("NacrePreview"),
             Some(proc),
             WINDOW_EX_STYLE(0),
-            crate::prefs::glass((10.0, 10.0), 18.0 * dpi, crate::prefs::Role::Dark),
+            crate::prefs::apply(GlassParams::dark((10.0, 10.0), 18.0 * dpi), &crate::prefs::readable()),
         )?;
         Ok(Preview { popup, cells: vec![], dpi })
     }
@@ -109,6 +109,7 @@ impl Preview {
         self.popup.show();
 
         let style = Style { px: (12.0 * d).round() as i32, weight: 500 };
+        let ink = crate::prefs::readable().fg;
         for (i, (hwnd, title, minimized)) in windows.iter().take(n).enumerate() {
             let x0 = pad + i as i32 * (tw + pad);
             let thumb = if *minimized { None } else { thumbnail::register(self.popup.hwnd.0 as isize, *hwnd) };
@@ -133,7 +134,7 @@ impl Preview {
                 thumbnail::place(t, (dx, dy, dx + dw, dy + dh), 255);
             }
             if let Some(bmp) = render(title, &style, tw, title_h) {
-                let surface = gfx.surface_from_bgra(bmp.w, bmp.h, &bmp.bgra)?;
+                let surface = gfx.surface_from_bgra(bmp.w, bmp.h, &super::menu::tint(&bmp.bgra, ink))?;
                 let brush = comp.CreateSurfaceBrushWithSurface(&surface)?;
                 brush.SetStretch(CompositionStretch::None)?;
                 let sprite = comp.CreateSpriteVisual()?;

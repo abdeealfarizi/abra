@@ -32,8 +32,11 @@ fn local_midnight(d: Date) -> Option<DateTime> {
 }
 
 fn to_local(t: DateTime) -> Option<(Date, u32)> {
+    local_ticks(t.UniversalTime as u64)
+}
+
+pub fn local_ticks(v: u64) -> Option<(Date, u32)> {
     unsafe {
-        let v = t.UniversalTime as u64;
         let ft = FILETIME { dwLowDateTime: v as u32, dwHighDateTime: (v >> 32) as u32 };
         let mut utc = SYSTEMTIME::default();
         FileTimeToSystemTime(&ft, &mut utc).ok()?;

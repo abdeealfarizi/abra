@@ -153,6 +153,7 @@ enum Action {
     GameMode,
     DesktopMenu,
     QuickLook,
+    Finder,
     MacPointer,
     UiSounds,
     VolumeSound,
@@ -414,6 +415,7 @@ impl Win {
                 clip.SetGeometry(&g)?;
                 v.SetClip(&clip)?;
             }
+            nacre_ui::gfx::crisp(&v)?;
             parent.Children()?.InsertAtTop(&v)
         };
         let _ = make();
@@ -920,7 +922,8 @@ impl Win {
                         RowDef::Toggle(prefs::tr("Tombol tutup, minimize, dan zoom ala Mac"), s.traffic_lights, Action::TrafficLights),
                         RowDef::Toggle(prefs::tr("Mode Game otomatis saat game layar penuh"), s.game_mode, Action::GameMode),
                         RowDef::Toggle(prefs::tr("Menu klik kanan desktop ala Mac"), s.desktop_menu, Action::DesktopMenu),
-                        RowDef::Toggle(prefs::tr("Quick Look: tekan Spasi di Explorer untuk pratinjau"), s.quick_look, Action::QuickLook),
+                        RowDef::Toggle(prefs::tr("Finder ABRA menggantikan File Explorer"), s.finder, Action::Finder),
+                        RowDef::Toggle(prefs::tr("Quick Look: tekan Spasi di Finder atau Explorer untuk pratinjau"), s.quick_look, Action::QuickLook),
                     ],
                 ),
                 (
@@ -1917,6 +1920,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::TrafficLights) => prefs::update(|s| s.traffic_lights = !s.traffic_lights),
                 Some(Action::GameMode) => prefs::update(|s| s.game_mode = !s.game_mode),
                 Some(Action::DesktopMenu) => prefs::update(|s| s.desktop_menu = !s.desktop_menu),
+                Some(Action::Finder) => prefs::update(|s| s.finder = !s.finder),
                 Some(Action::QuickLook) => prefs::update(|s| s.quick_look = !s.quick_look),
                 Some(Action::MacPointer) => {
                     prefs::update(|s| s.mac_pointer = !s.mac_pointer);

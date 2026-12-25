@@ -1,4 +1,5 @@
 use nacre_core::dock::items::{name_from_path, Pin};
+use nacre_platform::wins::guest;
 use std::io::Write;
 use std::path::Path;
 
@@ -25,8 +26,9 @@ pub fn load(path: &Path) -> Vec<Pin> {
             .map(str::trim)
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
             .map(|l| match l.split_once('\t') {
-                Some((p, n)) if !n.trim().is_empty() => Pin { path: p.to_string(), name: n.trim().to_string() },
-                _ => Pin { path: l.to_string(), name: name_for(l) },
+                Some((p, n)) if !n.trim().is_empty() && name_for(p) != guest::NAME => Pin { path: p.to_string(), name: n.trim().to_string() },
+                Some((p, _)) => Pin { path: p.to_string(), name: name_for(p) },
+                None => Pin { path: l.to_string(), name: name_for(l) },
             })
             .collect(),
         Err(_) => default_pins(),

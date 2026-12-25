@@ -1,11 +1,13 @@
 use crate::dock::menu::{Card, Item, Menu, MENU_CLOSE, MENU_PICK};
 use crate::prefs;
-use nacre_core::netlist::{bars, DevKind, Device};
+use nacre_core::netlist::{bars, follow, DevKind, Device};
 use nacre_core::symbols::Sym;
+use nacre_platform::consent::{self, Access, Consent};
 use nacre_platform::{bt, launch, radio, sys, wifi};
 use nacre_ui::gfx::Gfx;
 use nacre_ui::glass::Tier;
 use std::cell::RefCell;
+use std::sync::mpsc::Receiver;
 use windows::core::w;
 use windows::UI::Composition::Compositor;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
@@ -15,7 +17,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const WM_WIFI: u32 = WM_APP + 140;
 const WM_BT: u32 = WM_APP + 141;
 const WM_RADIO: u32 = WM_APP + 142;
-const T_LIVE: usize = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Which {
@@ -48,7 +49,8 @@ struct Net {
     dpi: f32,
     open: Option<(Which, Anchor)>,
     others: bool,
-    scanner: Option<wifi::Scanner>,
+    air: Option<Receiver<wifi::Report>>,
+    ask: bool,
     scan: Option<wifi::Scan>,
     watcher: Option<bt::Watcher>,
     devices: Option<Vec<Device>>,
@@ -95,7 +97,8 @@ fn ensure(comp: &Compositor) -> bool {
             dpi: 1.0,
             open: None,
             others: false,
-            scanner: None,
+            air: None,
+            ask: false,
             scan: None,
             watcher: None,
             devices: None,
@@ -132,15 +135,12 @@ pub fn show(comp: &Compositor, which: Which, anchor: Anchor, dpi: f32) {
         }
         match which {
             Which::Wifi => {
-                let s = n.scanner.get_or_insert_with(|| wifi::spawn(post(h, WM_WIFI)));
-                let _ = s.commands.send(wifi::Cmd::Scan);
-                unsafe {
-                    SetTimer(Some(n.hwnd), T_LIVE, 2000, None);
-                }
+                n.air.get_or_insert_with(|| wifi::join(post(h, WM_WIFI)));
+                wifi::watch(true);
             }
             Which::Bluetooth => {
                 let w = n.watcher.get_or_insert_with(|| bt::spawn(post(h, WM_BT)));
-                let _ = w.commands.send(bt::Cmd::Refresh);
+                let _ = w.commands.send(bt::Cmd::Watch(true));
             }
         }
         n.render();
@@ -186,36 +186,32 @@ impl Net {
             m.hide_animated(&self.comp);
         }
         self.open = None;
-        unsafe {
-            let _ = KillTimer(Some(self.hwnd), T_LIVE);
+        self.rest();
+    }
+
+    fn rest(&self) {
+        wifi::watch(false);
+        if let Some(w) = &self.watcher {
+            let _ = w.commands.send(bt::Cmd::Watch(false));
         }
     }
 
-    fn live_signal(&mut self) {
-        if self.open.map(|o| o.0) != Some(Which::Wifi) {
-            unsafe {
-                let _ = KillTimer(Some(self.hwnd), T_LIVE);
-            }
-            return;
-        }
-        let Some(scan) = self.scan.as_mut() else { return };
-        let link = wifi::link();
-        let mut changed = false;
-        for n in scan.networks.iter_mut() {
-            let want = match &link {
-                Some((name, b)) if n.connected || n.ssid == *name => Some(b * 20),
-                _ => None,
-            };
-            if let Some(sig) = want {
-                if n.signal != sig || !n.connected {
-                    n.signal = sig;
-                    n.connected = true;
-                    changed = true;
+    fn hear(&mut self) {
+        let Some(air) = &self.air else { return };
+        for r in air.try_iter() {
+            match r {
+                wifi::Report::Scan(s) => {
+                    self.ask = s.denied && consent::check(Access::Wifi) == Consent::Ask;
+                    self.scan = Some(s);
+                }
+                wifi::Report::Link(l) => {
+                    if let Some(s) = self.scan.as_mut() {
+                        s.connected = l.is_some();
+                        s.networks = follow(std::mem::take(&mut s.networks), l.as_ref().map(|(name, b)| (name.as_str(), *b)));
+                        s.current = l.map(|(name, _)| name);
+                    }
                 }
             }
-        }
-        if changed {
-            self.render();
         }
     }
 
@@ -252,7 +248,8 @@ impl Net {
                     }
                     v.push(Item::heading(prefs::tr("Jaringan sekitar perlu izin Lokasi Windows")));
                     v.push(Item::heading(prefs::tr("ABRA tidak membaca atau menyimpan lokasimu")));
-                    v.push(Item::action(ID_LOCATION, prefs::tr("Izinkan di Pengaturan Lokasi\u{2026}"), true));
+                    let label = if self.ask { "Izinkan Lokasi\u{2026}" } else { "Izinkan di Pengaturan Lokasi\u{2026}" };
+                    v.push(Item::action(ID_LOCATION, prefs::tr(label), true));
                 }
                 Some(s) => {
                     let row = |i: usize, n: &nacre_core::netlist::Network| {
@@ -296,8 +293,13 @@ impl Net {
                     let it = Item::action(ID_DEV0 + i, &dev.name, true).with_lead(device_sym(dev.kind), dev.connected);
                     match self.pending {
                         Some((a, want, _)) if a == dev.addr && dev.audio => it.with_accel(prefs::tr(if want { "Menyambung…" } else { "Memutus…" })).keep_open(),
-                        _ if dev.audio => it.keep_open(),
-                        _ => it,
+                        _ => {
+                            let it = if dev.audio { it.keep_open() } else { it };
+                            match dev.battery {
+                                Some(p) => it.with_accel(&format!("{p}%")),
+                                None => it,
+                            }
+                        }
                     }
                 })),
             }
@@ -377,15 +379,14 @@ impl Net {
         self.close();
         match id {
             ID_SETTINGS => launch::open(if which == Which::Wifi { "ms-settings:network-wifi" } else { "ms-settings:bluetooth" }),
-            ID_LOCATION => launch::open("ms-settings:privacy-location"),
+            ID_LOCATION if self.ask => consent::ask_wifi(|| {}),
+            ID_LOCATION => launch::open(Access::Wifi.page()),
             ID_FLYOUT => launch::open("ms-availablenetworks:"),
             i if (ID_NET0..ID_DEV0).contains(&i) => {
                 let net = self.scan.as_ref().and_then(|s| s.networks.get(i - ID_NET0)).cloned();
                 if let Some(n) = net.filter(|n| !n.connected) {
                     if n.known() || !n.secured {
-                        if let Some(s) = &self.scanner {
-                            let _ = s.commands.send(wifi::Cmd::Connect(n));
-                        }
+                        wifi::join_network(n);
                     } else {
                         launch::open("ms-availablenetworks:");
                     }
@@ -408,17 +409,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             with(|n| n.close());
             LRESULT(0)
         }
-        WM_TIMER if wp.0 == T_LIVE => {
-            with(|n| n.live_signal());
-            LRESULT(0)
-        }
         WM_WIFI => {
             with(|n| {
-                if let Some(s) = &n.scanner {
-                    while let Ok(r) = s.results.try_recv() {
-                        n.scan = Some(r);
-                    }
-                }
+                n.hear();
                 if n.open.map(|o| o.0) == Some(Which::Wifi) {
                     n.render();
                 }
@@ -452,14 +445,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                         n.radio = s;
                     }
                 }
-                if before.wifi != Some(true) && n.radio.wifi == Some(true) {
-                    if let Some(s) = &n.scanner {
-                        let _ = s.commands.send(wifi::Cmd::Scan);
-                    }
+                if before.wifi != Some(true) && n.radio.wifi == Some(true) && n.open.map(|o| o.0) == Some(Which::Wifi) {
+                    wifi::watch(true);
                 }
                 if n.radio.bluetooth == Some(true) && before.bluetooth != Some(true) {
-                    if let Some(w) = &n.watcher {
-                        let _ = w.commands.send(bt::Cmd::Refresh);
+                    if let Some(w) = n.watcher.as_ref().filter(|_| n.open.map(|o| o.0) == Some(Which::Bluetooth)) {
+                        let _ = w.commands.send(bt::Cmd::Watch(true));
                     }
                 }
                 if n.open.is_some() {

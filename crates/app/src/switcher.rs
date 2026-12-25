@@ -1,7 +1,7 @@
 use crate::popup::Popup;
 use crate::{motion, prefs};
 use nacre_platform::icons::{self, Bitmap};
-use nacre_platform::text::{measure, render, Style};
+use nacre_platform::text::{measure, render, snap, snap_in, Style};
 use nacre_platform::wins::{enumerate, tracker};
 use nacre_ui::gfx::Gfx;
 use std::cell::RefCell;
@@ -241,7 +241,7 @@ impl Ctl {
                 let cw = widths[i] * u;
                 let cont = comp.CreateContainerVisual()?;
                 cont.SetSize(Vector2 { X: cw, Y: ch })?;
-                cont.SetOffset(Vector3 { X: x, Y: pad * u, Z: 0.0 })?;
+                cont.SetOffset(Vector3 { X: snap(x), Y: snap(pad * u), Z: 0.0 })?;
                 let g = comp.CreateRoundedRectangleGeometry()?;
                 g.SetSize(Vector2 { X: cw, Y: ch })?;
                 g.SetCornerRadius(Vector2 { X: 8.0 * u, Y: 8.0 * u })?;
@@ -269,7 +269,7 @@ impl Ctl {
                     let v = comp.CreateSpriteVisual()?;
                     v.SetBrush(&br)?;
                     v.SetSize(Vector2 { X: 20.0 * u, Y: 20.0 * u })?;
-                    v.SetOffset(Vector3 { X: 12.0 * u, Y: 9.0 * u, Z: 0.0 })?;
+                    v.SetOffset(Vector3 { X: snap_in(x, 12.0 * u), Y: snap_in(pad * u, 9.0 * u), Z: 0.0 })?;
                     cont.Children()?.InsertAtTop(&v)?;
                 }
                 let style = Style { px: (14.0 * u).round() as i32, weight: 400 };
@@ -282,7 +282,7 @@ impl Ctl {
                     let v = comp.CreateSpriteVisual()?;
                     v.SetBrush(&br)?;
                     v.SetSize(Vector2 { X: tw as f32, Y: th as f32 })?;
-                    v.SetOffset(Vector3 { X: 42.0 * u, Y: (hdr * u - th as f32) / 2.0, Z: 0.0 })?;
+                    v.SetOffset(Vector3 { X: snap_in(x, 42.0 * u), Y: snap_in(pad * u, (hdr * u - th as f32) / 2.0), Z: 0.0 })?;
                     cont.Children()?.InsertAtTop(&v)?;
                 }
                 kids.InsertAtTop(&cont)?;

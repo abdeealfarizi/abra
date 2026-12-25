@@ -6,6 +6,20 @@ pub struct Hit {
     pub name: String,
     pub path: String,
     pub is_dir: bool,
+    pub size: u64,
+    pub changed: Option<(i32, u32, u32, u32, u32)>,
+}
+
+fn detail(name: String, path: String, meta: &std::fs::Metadata) -> Hit {
+    use std::os::windows::fs::MetadataExt;
+    let changed = crate::agenda::local_ticks(meta.last_write_time()).map(|((y, m, d), mins)| (y, m, d, mins / 60, mins % 60));
+    Hit { name, path, is_dir: meta.is_dir(), size: meta.len(), changed }
+}
+
+pub fn describe(path: &str) -> Option<Hit> {
+    let meta = std::fs::metadata(path).ok()?;
+    let name = Path::new(path).file_name()?.to_string_lossy().to_string();
+    Some(detail(name, path.to_string(), &meta))
 }
 
 pub fn roots() -> Vec<PathBuf> {
@@ -55,7 +69,9 @@ pub fn search_in(roots: &[PathBuf], query: &str, budget: Duration, limit: usize,
             let Ok(ft) = e.file_type() else { continue };
             let is_dir = ft.is_dir();
             if matches(&words, &name) {
-                found.push(Hit { name: name.clone(), path: e.path().to_string_lossy().to_string(), is_dir });
+                if let Ok(meta) = e.metadata() {
+                    found.push(detail(name.clone(), e.path().to_string_lossy().to_string(), &meta));
+                }
             }
             if is_dir && depth < max_depth && !skip_dir(&name) {
                 queue.push_back((e.path(), depth + 1));
@@ -98,6 +114,10 @@ mod tests {
         let names: Vec<&str> = hits.iter().map(|h| h.name.as_str()).collect();
         assert!(names.contains(&"Report Final.txt"));
         assert!(names.contains(&"final report notes.md"));
+        let first = hits.iter().find(|h| h.name == "Report Final.txt").unwrap();
+        assert_eq!(first.size, 1);
+        assert!(first.changed.is_some_and(|c| (c.0, c.1) >= (2026, 1)));
+        assert_eq!(describe(&base.join("hilang.txt").to_string_lossy()), None);
         assert!(!names.contains(&"other.txt"));
         assert!(!names.contains(&"final report.js"), "node_modules dilewati");
         assert!(search_in(&[base.clone()], "", Duration::from_secs(1), 10, 5).is_empty());

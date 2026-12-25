@@ -48,6 +48,13 @@ pub fn set_volume(v: f32) {
     }
 }
 
+pub fn slide_volume(v: f32) {
+    if v > 0.0 && audio::latest().muted {
+        set_muted(false);
+    }
+    set_volume(v);
+}
+
 pub fn set_muted(on: bool) {
     if let Some(tx) = AUDIO.get() {
         let _ = tx.send(audio::Cmd::SetMuted(on));

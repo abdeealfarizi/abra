@@ -1,13 +1,13 @@
 use crate::popup::Popup;
 use crate::{motion, paths, prefs, services};
 use crate::dock::menu::{Item as MItem, Menu, MENU_CLOSE, MENU_PICK};
-use nacre_core::controls::{self, Category, Kind, Placed, Size};
+use nacre_core::controls::{self, tile, Category, Kind, Placed, Size};
 use nacre_core::symbols::{self, Sym};
 use nacre_platform::icons::Bitmap;
 use nacre_platform::media::{self, ArtUpdate, Command};
 use nacre_platform::radio::{self, Cmd as RadioCmd, Kind as RK};
-use nacre_platform::text::{measure, render, render_face, Style, ICON_FACE};
-use nacre_platform::{audio, brightness, keys, launch, wifi};
+use nacre_platform::text::{measure, render, render_face, snap, Style, ICON_FACE};
+use nacre_platform::{audio, brightness, keys, launch, monitors, wifi};
 use nacre_ui::glass::{GlassPanel, GlassParams, Tier};
 use nacre_ui::gfx::Gfx;
 use std::cell::RefCell;
@@ -17,7 +17,6 @@ use windows::UI::Color;
 use windows::UI::Composition::{CompositionDrawingSurface, CompositionStretch, Compositor, ContainerVisual, SpriteVisual};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_BACK, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -39,6 +38,7 @@ const WM_RADIO: u32 = WM_APP + 131;
 const BTN_DISC: u8 = 20;
 const WM_MEDIA: u32 = WM_APP + 132;
 const WM_VALUES: u32 = WM_APP + 133;
+const WM_AIR: u32 = WM_APP + 134;
 
 type Rect = (f32, f32, f32, f32);
 
@@ -74,6 +74,27 @@ fn glyph_of(k: Kind) -> &'static str {
     }
 }
 
+fn symbol_of(k: Kind) -> Option<Sym> {
+    match k {
+        Kind::Wifi => Some(Sym::Wifi),
+        Kind::Bluetooth => Some(Sym::Bluetooth),
+        Kind::Share => Some(Sym::AirDrop),
+        Kind::Stage => Some(Sym::Stage),
+        Kind::Mission => Some(Sym::Windows),
+        Kind::Focus => Some(Sym::Moon),
+        Kind::DarkMode => Some(Sym::Contrast),
+        Kind::Screenshot => Some(Sym::Viewfinder),
+        Kind::Lock => Some(Sym::LockLine),
+        Kind::Apps => Some(Sym::Grid),
+        Kind::Timer => Some(Sym::Stopwatch),
+        _ => None,
+    }
+}
+
+fn px_of(v: f32, dpi: f32) -> i32 {
+    (v * dpi).round() as i32
+}
+
 struct Mod {
     placed: Placed,
     rect: Rect,
@@ -85,6 +106,7 @@ struct Mod {
     grip: Rect,
     vertical: bool,
     cont: Option<ContainerVisual>,
+    speaker: Option<(ContainerVisual, ContainerVisual)>,
 }
 
 struct Panel {
@@ -147,6 +169,7 @@ struct Cc {
     wifi: Option<bool>,
     bt: Option<bool>,
     ssid: Option<String>,
+    air: Option<std::sync::mpsc::Receiver<wifi::Report>>,
     media: Option<media::Media>,
     track: Option<(String, String, bool, bool)>,
     art: Option<Bitmap>,
@@ -198,6 +221,7 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
                 wifi: None,
                 bt: None,
                 ssid: None,
+                air: None,
                 media: None,
                 track: None,
                 art: None,
@@ -284,16 +308,24 @@ fn light() -> bool {
     !prefs::look(prefs::Role::Themed).dark
 }
 
-fn ink() -> [u8; 3] {
-    if light() { [24, 24, 28] } else { [255, 255, 255] }
+fn page_ink() -> [u8; 3] {
+    if light() { [24, 24, 28] } else { WHITE }
 }
 
-fn veil(a: u8) -> Color {
+fn page_veil(a: u8) -> Color {
     if light() { Color { A: (a as f32 * 0.55) as u8, R: 0, G: 0, B: 0 } } else { Color { A: a, R: 255, G: 255, B: 255 } }
 }
 
-fn disc_off() -> Color {
-    if light() { Color { A: 26, R: 0, G: 0, B: 0 } } else { Color { A: 70, R: 0, G: 0, B: 0 } }
+const WHITE: [u8; 3] = [255, 255, 255];
+const DISC_OFF: Color = Color { A: 48, R: 255, G: 255, B: 255 };
+const TRACK: Color = Color { A: 38, R: 0, G: 0, B: 0 };
+
+fn ink() -> [u8; 3] {
+    WHITE
+}
+
+fn veil(a: u8) -> Color {
+    Color { A: a, R: 255, G: 255, B: 255 }
 }
 
 impl Cc {
@@ -318,7 +350,11 @@ impl Cc {
                 let _ = PostMessageW(Some(HWND(ctl as *mut _)), WM_MEDIA, WPARAM(0), LPARAM(0));
             }));
         }
-        self.ssid = wifi::ssid();
+        if self.air.is_none() {
+            self.air = Some(wifi::join(move || unsafe {
+                let _ = PostMessageW(Some(HWND(ctl as *mut _)), WM_AIR, WPARAM(0), LPARAM(0));
+            }));
+        }
         self.intro = true;
         self.build();
         self.intro = false;
@@ -462,6 +498,21 @@ impl Cc {
         self.put(parent, &surf, cx - w as f32 / 2.0, cy - h as f32 / 2.0, w as f32, h as f32, op);
     }
 
+    fn level_symbol(&mut self, parent: &ContainerVisual, sym: Sym, px: i32, cx: f32, cy: f32, op: f32) -> Option<(ContainerVisual, ContainerVisual)> {
+        if !matches!(sym, Sym::Speaker | Sym::SpeakerWave) {
+            self.symbol(parent, sym, px, ink(), cx, cy, op);
+            return None;
+        }
+        let (loud, mute) = (self.comp.CreateContainerVisual().ok()?, self.comp.CreateContainerVisual().ok()?);
+        for (layer, s) in [(&loud, sym), (&mute, Sym::SpeakerMute)] {
+            parent.Children().and_then(|k| k.InsertAtTop(layer)).ok()?;
+            self.symbol(layer, s, px, ink(), cx, cy, op);
+        }
+        let pair = (loud, mute);
+        show_silence(&pair, audio::latest().silent());
+        Some(pair)
+    }
+
     fn put(&self, parent: &ContainerVisual, s: &CompositionDrawingSurface, x: f32, y: f32, w: f32, h: f32, op: f32) {
         let go = || -> windows_core::Result<()> {
             let b = self.comp.CreateSurfaceBrushWithSurface(s)?;
@@ -469,7 +520,7 @@ impl Cc {
             let v = self.comp.CreateSpriteVisual()?;
             v.SetBrush(&b)?;
             v.SetSize(Vector2 { X: w, Y: h })?;
-            v.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 })?;
+            v.SetOffset(Vector3 { X: snap(x), Y: snap(y), Z: 0.0 })?;
             v.SetOpacity(op)?;
             parent.Children()?.InsertAtTop(&v)
         };
@@ -488,6 +539,13 @@ impl Cc {
         }
     }
 
+    fn icon(&mut self, parent: &ContainerVisual, k: Kind, size: f32, dpi: f32, rgb: [u8; 3], at: (f32, f32)) {
+        match symbol_of(k) {
+            Some(s) => self.symbol(parent, s, px_of(size, dpi), rgb, at.0, at.1, 1.0),
+            None => self.glyph(parent, glyph_of(k), px_of(size * 0.8, dpi), rgb, at.0, at.1, 1.0),
+        }
+    }
+
     fn rrect(&self, parent: &ContainerVisual, r: Rect, radius: f32, c: Color) -> Option<SpriteVisual> {
         let go = || -> windows_core::Result<SpriteVisual> {
             let v = self.comp.CreateSpriteVisual()?;
@@ -500,6 +558,7 @@ impl Cc {
             let clip = self.comp.CreateGeometricClip()?;
             clip.SetGeometry(&g)?;
             v.SetClip(&clip)?;
+            nacre_ui::gfx::crisp(&v)?;
             parent.Children()?.InsertAtTop(&v)?;
             Ok(v)
         };
@@ -507,7 +566,7 @@ impl Cc {
     }
 
     fn glass(&self, parent: &ContainerVisual, r: Rect, radius: f32) -> Option<GlassPanel> {
-        let look = prefs::readable();
+        let look = prefs::control_look();
         let base = GlassParams::dark((r.2, r.3), radius);
         let p = GlassPanel::new(&self.comp, parent, prefs::apply(base, &look)).ok()?;
         let _ = p.set_rect(r.0, r.1, r.2, r.3);
@@ -521,6 +580,7 @@ impl Cc {
             Kind::Bluetooth => self.bt == Some(true),
             Kind::Stage => prefs::get().stage,
             Kind::DarkMode => prefs::get().theme == nacre_core::settings::Theme::Dark,
+            Kind::Share => nacre_platform::nearby::reach().is_some_and(|r| r != nacre_platform::nearby::Reach::Off),
             _ => false,
         }
     }
@@ -540,18 +600,26 @@ impl Cc {
                 Some(false) => off.to_string(),
                 _ => "-".to_string(),
             },
-            Kind::Hotspot | Kind::Share => prefs::tr("Buka Pengaturan").to_string(),
+            Kind::Hotspot => prefs::tr("Buka Pengaturan").to_string(),
+            Kind::Share => {
+                use nacre_platform::nearby::Reach;
+                match nacre_platform::nearby::reach() {
+                    Some(Reach::Everyone) => prefs::tr("Semua Orang").to_string(),
+                    Some(Reach::Mine) => prefs::tr("Perangkat Saya").to_string(),
+                    _ => off.to_string(),
+                }
+            }
             Kind::Battery => match nacre_platform::sys::battery() {
                 Some((p, ch)) => format!("{p}%{}", if ch { " \u{26A1}" } else { "" }),
                 None => "-".to_string(),
             },
-            Kind::Focus => prefs::tr("Fokus").to_string(),
             _ => String::new(),
         }
     }
 
     fn build(&mut self) {
         let old = self.panel.take();
+        let mon = crate::services::rail_area().map_or_else(monitors::under_cursor, |a| monitors::at(a.x + a.w / 2, a.y + a.h / 2));
         let dpi;
         let popup = match old {
             Some(mut p) => {
@@ -565,23 +633,22 @@ impl Cc {
             None => {
                 let base = GlassParams::dark((10.0, 10.0), 0.0);
                 let Ok(popup) = Popup::new(&self.comp, w!("AbraControlCenter"), Some(panel_proc), WINDOW_EX_STYLE(0), base) else { return };
-                dpi = unsafe { GetDpiForWindow(popup.hwnd) }.max(96) as f32 / 96.0 * prefs::ui_scale();
+                dpi = mon.scale() * prefs::ui_scale();
                 popup
             }
         };
         let mut popup = popup;
-        let (cell, gap) = (82.0 * dpi, 14.0 * dpi);
+        let (cell, gap) = (tile::CELL * dpi, tile::GAP * dpi);
         let sizes = self.sizes.clone();
         let (placed, rows) = controls::layout_sized(&self.layout, &|k| *sizes.get(&k).unwrap_or(&k.default_size()));
         let rows = if self.edit { rows + 2 } else { rows };
         let (gw, gh) = (4.0 * cell + 3.0 * gap, rows as f32 * cell + (rows.max(1) - 1) as f32 * gap);
-        let btn_h = 34.0 * dpi;
+        let btn_h = tile::EDIT_H * dpi;
         let inuse = if self.edit { Vec::new() } else { nacre_platform::privacy::active() };
-        let top = if inuse.is_empty() { 0.0 } else { 36.0 * dpi };
-        let (pw, ph) = (gw, top + gh + 14.0 * dpi + btn_h + 4.0 * dpi);
-        let mon = crate::services::rail_area().unwrap_or_else(|| nacre_platform::monitors::under_cursor().area);
-        let x = (mon.right() as f32 - pw - 10.0 * dpi) as i32;
-        let y = self.top + (6.0 * dpi) as i32;
+        let top = if inuse.is_empty() { 0.0 } else { (tile::CHIP_H + tile::CHIP_GAP) * dpi };
+        let (pw, ph) = (gw, top + gh + tile::EDIT_GAP * dpi + btn_h + 4.0 * dpi);
+        let x = (mon.area.right() as f32 - pw - tile::MARGIN * dpi) as i32;
+        let y = self.top + (tile::TOP * dpi) as i32;
         let m = (8.0 * dpi).round();
         PAD.store(m.to_bits(), std::sync::atomic::Ordering::Relaxed);
         let _ = popup.set_rect(x - m as i32, y - m as i32, (pw + 2.0 * m).ceil() as i32, (ph + 2.0 * m).ceil() as i32);
@@ -600,7 +667,7 @@ impl Cc {
                     occupied.push((p.col + dx, p.row + dy));
                 }
             }
-            let radius = if p.w == 1 && p.h == 1 { r.2 / 2.0 } else if p.h >= 2 || p.w >= 3 { CARD_R * cell } else { r.3 / 2.0 };
+            let radius = tile::RADIUS * dpi;
             let mc = self.comp.CreateContainerVisual().ok();
             if let Some(mc) = &mc {
                 let _ = content.Children().and_then(|k| k.InsertAtTop(mc));
@@ -627,10 +694,12 @@ impl Cc {
                 }
             }
         }
-        let label = if self.edit { prefs::tr("Selesai") } else { prefs::tr("Edit Kontrol…") };
-        let bw = 128.0 * dpi;
+        let label = if self.edit { prefs::tr("Selesai") } else { prefs::tr("Edit Kontrol") };
+        let label_style = Style { px: px_of(12.0, dpi), weight: 600 };
+        let (lw, lh) = measure(label, &label_style);
+        let bw = lw as f32 + 22.0 * dpi;
         let bx = (pw - bw) / 2.0;
-        let edit_btn: Rect = (bx, top + gh + 14.0 * dpi, bw, btn_h);
+        let edit_btn: Rect = (bx, top + gh + tile::EDIT_GAP * dpi, bw, btn_h);
         let ec = self.comp.CreateContainerVisual().ok();
         if let Some(ec) = &ec {
             let _ = content.Children().and_then(|k| k.InsertAtTop(ec));
@@ -640,8 +709,7 @@ impl Cc {
         if let Some(g) = self.glass(eparent, edit_btn, btn_h / 2.0) {
             panels.push(g);
         }
-        let (lw, _) = measure(label, &Style { px: (13.0 * dpi) as i32, weight: 600 });
-        self.text(eparent, label, (13.0 * dpi) as i32, 600, ink(), bx + ((bw - lw as f32) / 2.0).max(8.0 * dpi), edit_btn.1 + 8.0 * dpi, bw - 16.0 * dpi, 1.0);
+        self.text(eparent, label, label_style.px, label_style.weight, ink(), (bx + (bw - lw as f32) / 2.0).round(), (edit_btn.1 + (btn_h - lh as f32) / 2.0).round(), bw, 0.95);
         let chip = self.draw_chip(&content, &inuse, pw, dpi, &mut groups, &mut panels);
         self.intro_items.clear();
         if self.intro {
@@ -679,12 +747,12 @@ impl Cc {
         }
         let (mic, cam) = (inuse.iter().any(|u| !u.camera), inuse.iter().any(|u| u.camera));
         let label = apps.iter().take(2).copied().collect::<Vec<_>>().join(", ");
-        let style = Style { px: (12.5 * dpi) as i32, weight: 600 };
-        let (lw, _) = measure(&label, &style);
-        let ch = 28.0 * dpi;
+        let style = Style { px: px_of(12.0, dpi), weight: 600 };
+        let (lw, lh) = measure(&label, &style);
+        let ch = tile::CHIP_H * dpi;
         let dots = (mic as u32 + cam as u32) as f32 * 13.0 * dpi;
         let cw = (12.0 * dpi + dots + 3.0 * dpi + lw as f32 + 14.0 * dpi).min(pw);
-        let cr: Rect = (pw - cw, 0.0, cw, ch);
+        let cr: Rect = (((pw - cw) / 2.0).round(), 0.0, cw, ch);
         let cc = self.comp.CreateContainerVisual().ok()?;
         let _ = content.Children().and_then(|k| k.InsertAtTop(&cc));
         groups.push((cc.clone(), cr));
@@ -699,38 +767,38 @@ impl Cc {
                 x += 13.0 * dpi;
             }
         }
-        self.text(&cc, &label, style.px, 600, ink(), x + 3.0 * dpi, cr.1 + 6.0 * dpi, lw as f32 + 4.0, 1.0);
+        self.text(&cc, &label, style.px, 600, ink(), x + 3.0 * dpi, (cr.1 + (ch - lh as f32) / 2.0).round(), lw as f32 + 4.0, 1.0);
         Some((cr, cam && !mic))
     }
 
     fn draw_module(&mut self, c: &ContainerVisual, p: &Placed, r: Rect, dpi: f32, radius: f32) -> Mod {
         let k = p.kind;
         let on = self.is_on(k);
-        let px = |v: f32| (v * dpi) as i32;
+        let px = |v: f32| px_of(v, dpi);
         let rad = radius.min(r.2 / 2.0).min(r.3 / 2.0);
         let (gt, grc) = (17.0 * dpi, rad + 2.5 * dpi);
         let (gcx, gcy) = (r.0 + r.2 - rad, r.1 + r.3 - rad);
         let grip_box: Rect = (gcx - gt, gcy - gt, grc + 2.0 * gt, grc + 2.0 * gt);
-        let mut m = Mod { placed: *p, rect: r, track: None, fill: None, thumb: vec![], btns: vec![], badge: (r.0 - 6.0 * dpi, r.1 - 6.0 * dpi, 24.0 * dpi, 24.0 * dpi), grip: grip_box, vertical: false, cont: None };
+        let mut m = Mod { placed: *p, rect: r, track: None, fill: None, thumb: vec![], btns: vec![], badge: (r.0 - 2.0 * dpi, r.1 - 2.0 * dpi, 20.0 * dpi, 20.0 * dpi), grip: grip_box, vertical: false, cont: None, speaker: None };
         let small = p.w == 1 && p.h == 1;
         match k {
             Kind::Display | Kind::Sound if small => {
                 let sym = if k == Kind::Display { Sym::Sun } else { Sym::SpeakerWave };
-                self.symbol(c, sym, px(20.0), ink(), r.0 + r.2 / 2.0, r.1 + r.3 / 2.0, 0.95);
+                m.speaker = self.level_symbol(c, sym, px(20.0), r.0 + r.2 / 2.0, r.1 + r.3 / 2.0, 0.95);
                 m.btns.push((r, 10));
             }
             Kind::Display | Kind::Sound if p.w == 1 => {
-                let tw = 12.0 * dpi;
-                let (top, bot) = (r.1 + 16.0 * dpi, r.1 + r.3 - 40.0 * dpi);
+                let tw = tile::TRACK_H * dpi;
+                let (top, bot) = (r.1 + 18.0 * dpi, r.1 + r.3 - 38.0 * dpi);
                 let tx = r.0 + (r.2 - tw) / 2.0;
                 let th = (bot - top).max(20.0 * dpi);
-                let _ = self.rrect(c, (tx, top, tw, th), tw / 2.0, veil(45));
-                let frac = if k == Kind::Display { brightness::latest().map(|v| v as f32 / 100.0).unwrap_or(0.5) } else { audio::latest().level };
+                let _ = self.rrect(c, (tx, top, tw, th), tw / 2.0, TRACK);
+                let frac = if k == Kind::Display { brightness::latest().map(|v| v as f32 / 100.0).unwrap_or(0.5) } else { audio::latest().heard() };
                 let (kw, kh) = (KNOB.1 * dpi, KNOB.0 * dpi);
-                let ky = nacre_core::hud::slider::pos_of(frac, top + kh / 2.0, (th - kh).max(1.0), true);
-                let fill = self.rrect(c, (tx, ky, tw, (top + th - ky).max(tw)), tw / 2.0, Color { A: 240, R: 255, G: 255, B: 255 });
+                let ky = nacre_core::hud::slider::pos_of(frac, top, th, true);
+                let fill = self.rrect(c, (tx, ky, tw, (top + th - ky).max(tw)), tw / 2.0, veil(248));
                 let sym = if k == Kind::Display { Sym::Sun } else { Sym::SpeakerWave };
-                self.symbol(c, sym, px(17.0), ink(), r.0 + r.2 / 2.0, r.1 + r.3 - 21.0 * dpi, 0.85);
+                m.speaker = self.level_symbol(c, sym, px(17.0), r.0 + r.2 / 2.0, r.1 + r.3 - 21.0 * dpi, 0.85);
                 let mut thumb = Vec::new();
                 let sh = 1.0 * dpi;
                 let [s0, s1, s2] = DROP_IDLE;
@@ -740,8 +808,9 @@ impl Cc {
                         thumb.push(v);
                     }
                 }
+                hide_knob(&thumb);
                 m.thumb = thumb;
-                m.track = Some((tx - 14.0 * dpi, top, tw + 28.0 * dpi, th));
+                m.track = Some((tx - GRAB_V * dpi, top, tw + 2.0 * GRAB_V * dpi, th));
                 m.fill = fill;
                 m.vertical = true;
             }
@@ -749,27 +818,26 @@ impl Cc {
                 let title = prefs::tr(k.title());
                 let titled = p.w >= 3 || p.h >= 2;
                 if titled {
-                    self.text(c, title, px(15.5), 600, ink(), r.0 + 20.0 * dpi, r.1 + 12.0 * dpi, r.2 - 40.0 * dpi, 0.95);
+                    self.text(c, title, px(tile::TEXT), 600, ink(), r.0 + 16.0 * dpi, r.1 + 10.0 * dpi, r.2 - 32.0 * dpi, 0.95);
                 }
-                let th = 10.0 * dpi;
-                let out = if k == Kind::Sound && r.2 > 250.0 * dpi { 36.0 * dpi } else { 0.0 };
-                let right = if out > 0.0 { 108.0 * dpi } else { 40.0 * dpi };
-                let cy = if p.h >= 2 { r.1 + r.3 - 36.0 * dpi } else if titled { r.1 + r.3 * 0.65 } else { r.1 + r.3 / 2.0 };
-                let (tx, ty) = (r.0 + 42.0 * dpi, cy - th / 2.0);
-                let tw = r.2 - 42.0 * dpi - right;
-                let _ = self.rrect(c, (tx, ty, tw, th), th / 2.0, veil(45));
-                let frac = if k == Kind::Display { brightness::latest().map(|v| v as f32 / 100.0).unwrap_or(0.5) } else { audio::latest().level };
+                let th = tile::TRACK_H * dpi;
+                let out = if k == Kind::Sound && p.w >= 3 { 26.0 * dpi } else { 0.0 };
+                let cy = if p.h >= 2 { r.1 + r.3 - 30.0 * dpi } else if titled { r.1 + tile::TRACK_Y * dpi } else { r.1 + r.3 / 2.0 };
+                let (from, span) = tile::track(r.2 / dpi, out > 0.0);
+                let (tx, ty, tw) = (r.0 + from * dpi, (cy - th / 2.0).round(), span * dpi);
+                let _ = self.rrect(c, (tx, ty, tw, th), th / 2.0, TRACK);
+                let frac = if k == Kind::Display { brightness::latest().map(|v| v as f32 / 100.0).unwrap_or(0.5) } else { audio::latest().heard() };
                 let (kw, kh) = (KNOB.0 * dpi, KNOB.1 * dpi);
-                let kx = nacre_core::hud::slider::pos_of(frac, tx + kw / 2.0, (tw - kw).max(1.0), false);
-                let fill = self.rrect(c, (tx, ty, (kx - tx).max(th), th), th / 2.0, Color { A: 240, R: 255, G: 255, B: 255 });
-                let (lo, hi, lo_px, hi_px) = if k == Kind::Display { (Sym::SunSmall, Sym::Sun, 15, 19) } else { (Sym::Speaker, Sym::SpeakerWave, 19, 25) };
-                self.symbol(c, lo, px(lo_px as f32), ink(), r.0 + 23.0 * dpi, cy, 0.85);
-                let hi_x = if out > 0.0 { r.0 + r.2 - 86.0 * dpi } else { r.0 + r.2 - 21.0 * dpi };
-                self.symbol(c, hi, px(hi_px as f32), ink(), hi_x, cy, 0.85);
+                let kx = nacre_core::hud::slider::pos_of(frac, tx, tw, false);
+                let fill = self.rrect(c, (tx, ty, (kx - tx).max(th), th), th / 2.0, veil(248));
+                let (lo, hi, lo_px, hi_px) = if k == Kind::Display { (Sym::SunSmall, Sym::Sun, 16.0, 15.0) } else { (Sym::Speaker, Sym::SpeakerWave, 18.0, 19.0) };
+                m.speaker = self.level_symbol(c, lo, px(lo_px), r.0 + 20.5 * dpi, cy, 0.95);
+                let hi_x = r.0 + r.2 - if out > 0.0 { 58.8 * dpi } else { 22.3 * dpi };
+                self.symbol(c, hi, px(hi_px), ink(), hi_x, cy, 0.95);
                 if out > 0.0 {
-                    let b: Rect = (r.0 + r.2 - 39.0 * dpi - out / 2.0, cy - out / 2.0, out, out);
-                    let _ = self.rrect(c, b, out / 2.0, veil(45));
-                    self.symbol(c, Sym::Headphones, px(19.0), ink(), b.0 + out / 2.0, cy, 0.9);
+                    let b: Rect = (r.0 + r.2 - 27.2 * dpi - out / 2.0, cy - out / 2.0, out, out);
+                    let _ = self.rrect(c, b, out / 2.0, DISC_OFF);
+                    self.symbol(c, Sym::Cast, px(17.0), ink(), b.0 + out / 2.0, cy, 0.95);
                     m.btns.push((b, 10));
                 }
                 let mut thumb = Vec::new();
@@ -781,29 +849,26 @@ impl Cc {
                         thumb.push(v);
                     }
                 }
+                hide_knob(&thumb);
                 m.thumb = thumb;
-                m.track = Some((tx, ty - 10.0 * dpi, tw, th + 20.0 * dpi));
+                m.track = Some((tx, ty - GRAB * dpi, tw, th + 2.0 * GRAB * dpi));
                 m.fill = fill;
             }
             Kind::NowPlaying => {
                 let (title, artist, has, playing) = self.track.clone().unwrap_or_default();
                 let pad = 14.0 * dpi;
                 let play = if playing { Sym::Pause } else { Sym::Play };
-                if !has {
-                    let (cx, cy) = (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0);
-                    self.glyph(c, "\u{E8D6}", px(if small { 20.0 } else { 26.0 }), ink(), cx, if small || p.h == 1 { cy } else { cy - 10.0 * dpi }, 0.6);
-                    if !small && p.h >= 2 {
-                        self.text(c, prefs::tr("Tidak diputar"), px(12.0), 500, ink(), r.0 + 16.0 * dpi, cy + 14.0 * dpi, r.2 - 20.0 * dpi, 0.7);
-                    }
+                if !has && (p.h == 1 || p.w == 1) {
+                    self.symbol(c, Sym::Note, px(20.0), ink(), r.0 + r.2 / 2.0, r.1 + r.3 / 2.0, 0.7);
                 } else if small {
                     let (cx, cy) = (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0);
-                    self.symbol(c, play, px(22.0), ink(), cx, cy, 1.0);
+                    self.symbol(c, play, px(24.0), ink(), cx, cy, 1.0);
                     m.btns.push((r, 1));
                 } else if p.h == 1 {
                     let art = r.3 - 2.0 * pad;
                     self.art_at(c, r.0 + pad, r.1 + pad, art, dpi);
                     let ctrl: Vec<(Sym, u8)> = if p.w >= 3 { vec![(Sym::Backward, 0), (play, 1), (Sym::Forward, 2)] } else { vec![(play, 1)] };
-                    let bw = 38.0 * dpi;
+                    let bw = 30.0 * dpi;
                     let cy = r.1 + r.3 / 2.0;
                     let x_end = r.0 + r.2 - pad;
                     for (j, (sy, id)) in ctrl.iter().enumerate() {
@@ -814,8 +879,8 @@ impl Cc {
                     let tx = r.0 + pad + art + 10.0 * dpi;
                     let tw = x_end - bw * ctrl.len() as f32 - tx - 6.0 * dpi;
                     if tw > 30.0 * dpi {
-                        self.text(c, &title, px(13.0), 600, ink(), tx, cy - 18.0 * dpi, tw, 1.0);
-                        self.text(c, &artist, px(12.0), 400, ink(), tx, cy + 1.0 * dpi, tw, 0.65);
+                        self.text(c, &title, px(tile::TEXT), 600, ink(), tx, cy - 16.0 * dpi, tw, 1.0);
+                        self.text(c, &artist, px(tile::NOTE), 400, ink(), tx, cy + 2.0 * dpi, tw, 0.75);
                     }
                 } else if p.w == 1 {
                     let art = r.2 - 2.0 * pad;
@@ -838,63 +903,68 @@ impl Cc {
                         m.btns.push(((cx - 22.0 * dpi, cy - 22.0 * dpi, 44.0 * dpi, 44.0 * dpi), i as u8));
                     }
                 } else {
-                    let art = (r.3 - 120.0 * dpi).min(r.2 - 2.0 * pad).max(40.0 * dpi).min(r.2 * 0.24 * p.h as f32);
-                    self.art_at(c, r.0 + pad, r.1 + pad, art, dpi);
-                    self.text(c, &title, px(13.0), 600, ink(), r.0 + 16.0 * dpi, r.1 + 18.0 * dpi + art, r.2 - 28.0 * dpi, 1.0);
-                    self.text(c, &artist, px(12.0), 400, ink(), r.0 + 16.0 * dpi, r.1 + 38.0 * dpi + art, r.2 - 28.0 * dpi, 0.65);
-                    let cy = r.1 + r.3 - 24.0 * dpi;
-                    let cxs = [r.0 + r.2 * 0.22, r.0 + r.2 * 0.5, r.0 + r.2 * 0.78];
-                    let syms = [Sym::Backward, play, Sym::Forward];
-                    for (i, (cx, sy)) in cxs.iter().zip(syms).enumerate() {
-                        self.symbol(c, sy, px(if i == 1 { 20.0 } else { 17.0 }), ink(), *cx, cy, 1.0);
-                        m.btns.push(((cx - 20.0 * dpi, cy - 20.0 * dpi, 40.0 * dpi, 40.0 * dpi), i as u8));
+                    let art = r.3 - 100.0 * dpi;
+                    self.art_at(c, r.0 + pad, r.1 + pad, art.min(r.2 - 2.0 * pad), dpi);
+                    let maxw = r.2 - 2.0 * pad;
+                    if has {
+                        self.text(c, &title, px(tile::TEXT), 600, ink(), r.0 + pad, r.1 + r.3 - 80.0 * dpi, maxw, 1.0);
+                        self.text(c, &artist, px(tile::NOTE), 400, ink(), r.0 + pad, r.1 + r.3 - 63.0 * dpi, maxw, 0.75);
+                    } else {
+                        self.text(c, prefs::tr("Tidak Diputar"), px(tile::TEXT), 600, ink(), r.0 + pad, r.1 + r.3 - 67.0 * dpi, maxw, 0.95);
+                    }
+                    let (mid, cy) = (r.0 + r.2 / 2.0, r.1 + r.3 - 27.0 * dpi);
+                    let syms = [(Sym::Backward, -37.0, 25.0), (play, 0.0, 28.0), (Sym::Forward, 37.0, 25.0)];
+                    for (i, (sy, dx, size)) in syms.into_iter().enumerate() {
+                        let cx = mid + dx * dpi;
+                        self.symbol(c, sy, px(size), ink(), cx, cy, if has || i == 1 { 1.0 } else { 0.45 });
+                        m.btns.push(((cx - 18.0 * dpi, cy - 18.0 * dpi, 36.0 * dpi, 36.0 * dpi), i as u8));
                     }
                 }
             }
             _ if p.h >= 2 => {
-                let d = 46.0 * dpi;
-                let disc: Rect = (r.0 + 12.0 * dpi, r.1 + 12.0 * dpi, d, d);
-                let (bg, fg) = if on { (Color { A: 245, R: 255, G: 255, B: 255 }, prefs::accent()) } else { (disc_off(), ink()) };
+                let d = tile::DISC * dpi;
+                let disc: Rect = (r.0 + tile::DISC_INSET * dpi, r.1 + tile::DISC_INSET * dpi, d, d);
+                let (bg, fg) = if on { (Color { A: 245, R: 255, G: 255, B: 255 }, prefs::accent()) } else { (DISC_OFF, ink()) };
                 let _ = self.rrect(c, disc, d / 2.0, bg);
-                self.glyph(c, glyph_of(k), px(20.0), fg, disc.0 + d / 2.0, disc.1 + d / 2.0, 1.0);
+                self.icon(c, k, 20.0, dpi, fg, (disc.0 + d / 2.0, disc.1 + d / 2.0));
                 m.btns.push((disc, BTN_DISC));
                 let title = prefs::tr(k.title());
-                self.text(c, title, px(14.0), 600, ink(), r.0 + 16.0 * dpi, r.1 + r.3 - 48.0 * dpi, r.2 - 28.0 * dpi, 1.0);
+                self.text(c, title, px(tile::TEXT), 600, ink(), r.0 + 16.0 * dpi, r.1 + r.3 - 46.0 * dpi, r.2 - 28.0 * dpi, 1.0);
                 let status = self.status(k);
                 if !status.is_empty() {
-                    self.text(c, &status, px(12.0), 400, ink(), r.0 + 16.0 * dpi, r.1 + r.3 - 28.0 * dpi, r.2 - 28.0 * dpi, 0.65);
+                    self.text(c, &status, px(tile::NOTE), 400, ink(), r.0 + 16.0 * dpi, r.1 + r.3 - 28.0 * dpi, r.2 - 28.0 * dpi, 0.75);
                 }
             }
             _ if p.w == 1 && p.h == 1 => {
                 if on {
-                    let _ = self.rrect(c, r, r.2 / 2.0, prefs::accent_c(245));
+                    let _ = self.rrect(c, r, r.2 / 2.0, veil(245));
                 }
-                self.glyph(c, glyph_of(k), px(20.0), ink(), r.0 + r.2 / 2.0, r.1 + r.3 / 2.0, 1.0);
+                let size = if matches!(k, Kind::Stage | Kind::Mission) { 28.0 } else { 25.0 };
+                self.icon(c, k, size, dpi, if on { prefs::accent() } else { ink() }, (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0));
             }
             _ => {
-                let d = r.3 * 0.58;
+                let d = tile::DISC * dpi;
                 let off = (r.3 - d) / 2.0;
                 let disc: Rect = (r.0 + off, r.1 + off, d, d);
-                let (bg, fg) = if on { (Color { A: 245, R: 255, G: 255, B: 255 }, prefs::accent()) } else { (disc_off(), ink()) };
+                let (bg, fg) = if on { (Color { A: 245, R: 255, G: 255, B: 255 }, prefs::accent()) } else { (DISC_OFF, ink()) };
                 let _ = self.rrect(c, disc, d / 2.0, bg);
-                self.glyph(c, glyph_of(k), px(16.0), fg, disc.0 + d / 2.0, disc.1 + d / 2.0, 1.0);
+                self.icon(c, k, 21.0, dpi, fg, (disc.0 + d / 2.0, disc.1 + d / 2.0));
                 m.btns.push((disc, BTN_DISC));
-                let tx = disc.0 + d + 11.0 * dpi;
+                let tx = r.0 + tile::TEXT_X * dpi;
+                let maxw = r.2 - (tile::TEXT_X + 8.0) * dpi;
                 let title = prefs::tr(k.title());
                 let status = self.status(k);
-                let ty = r.1 + r.3 / 2.0 - if status.is_empty() { 9.5 } else { 19.0 } * dpi;
-                self.text(c, title, px(14.0), 600, ink(), tx, ty, r.2 - d - off - 22.0 * dpi, 1.0);
+                let ty = r.1 + r.3 / 2.0 - if status.is_empty() { 8.0 } else { 16.0 } * dpi;
+                self.text(c, title, px(tile::TEXT), 600, ink(), tx, ty, maxw, 1.0);
                 if !status.is_empty() {
-                    self.text(c, &status, px(12.0), 400, ink(), tx, ty + 19.0 * dpi, r.2 - d - off - 22.0 * dpi, 0.65);
+                    self.text(c, &status, px(tile::NOTE), 400, ink(), tx, ty + 17.0 * dpi, maxw, 0.75);
                 }
             }
         }
         if self.edit {
             let b = m.badge;
-            let _ = self.rrect(c, b, b.2 / 2.0, Color { A: 150, R: 70, G: 70, B: 74 });
-            let _ = self.rrect(c, b, b.2 / 2.0, veil(46));
-            self.glass_ring(c, b, dpi);
-            let _ = self.rrect(c, (b.0 + 6.0 * dpi, b.1 + b.3 / 2.0 - 1.0 * dpi, b.2 - 12.0 * dpi, 2.2 * dpi), dpi, Color { A: 255, R: 255, G: 255, B: 255 });
+            let _ = self.rrect(c, b, b.2 / 2.0, Color { A: 245, R: 206, G: 214, B: 222 });
+            let _ = self.rrect(c, (b.0 + 5.0 * dpi, b.1 + b.3 / 2.0 - 0.9 * dpi, b.2 - 10.0 * dpi, 1.8 * dpi), 0.9 * dpi, Color { A: 255, R: 44, G: 48, B: 54 });
             let (bw, bh) = (grip_box.2.ceil() as u32, grip_box.3.ceil() as u32);
             let data = nacre_core::logo::render_grip(bw, bh, (gt, gt), grc, gt, 14.0, 76.0);
             if let Some(Ok(sf)) = self.gfx.as_ref().map(|g| g.surface_from_bgra(bw, bh, &data)) {
@@ -902,14 +972,6 @@ impl Cc {
             }
         }
         m
-    }
-
-    fn glass_ring(&self, c: &ContainerVisual, b: Rect, dpi: f32) {
-        let n = b.2.round().max(4.0) as u32;
-        let data = nacre_core::widgets::ring(n, 1.4 * dpi, 1.0, ink(), [0, 0, 0, 0]);
-        if let Some(Ok(sf)) = self.gfx.as_ref().map(|g| g.surface_from_bgra(n, n, &data)) {
-            self.put(c, &sf, b.0, b.1, n as f32, n as f32, 0.6);
-        }
     }
 
     fn art_at(&self, c: &ContainerVisual, x: f32, y: f32, art: f32, dpi: f32) {
@@ -959,7 +1021,7 @@ impl Cc {
         let Some(m) = p.mods.get(i) else { return };
         let origin = (m.rect.0 + p.shift.get(&m.placed.kind).map(|s| s.0).unwrap_or(0.0), m.rect.1 + p.shift.get(&m.placed.kind).map(|s| s.1).unwrap_or(0.0));
         let (w, h) = (size.w as f32 * cell + (size.w - 1) as f32 * gap, size.h as f32 * cell + (size.h - 1) as f32 * gap);
-        let radius = if size.w == 1 && size.h == 1 { w / 2.0 } else if size.h >= 2 || size.w >= 3 { CARD_R * cell } else { h / 2.0 };
+        let radius = tile::RADIUS * dpi;
         let content = p.popup.content.clone();
         let old = p.ghost.clone();
         if let Some(g) = old {
@@ -1047,6 +1109,9 @@ impl Cc {
             let r = m.rect;
             let to = if !on { 1.0 } else if m.placed.w == 1 && m.placed.h == 1 { motion::HOVER_BUTTON } else { motion::HOVER_ROW };
             let _ = motion::hover_pop(&comp, c, Vector3 { X: r.0 + r.2 / 2.0, Y: r.1 + r.3 / 2.0, Z: 0.0 }, to);
+            if p.slider.is_none() {
+                show_knob(&comp, &m.thumb, on);
+            }
         }
         p.hover = hit;
     }
@@ -1055,13 +1120,16 @@ impl Cc {
         let Some(p) = self.panel.as_ref() else { return };
         let Some(m) = p.mods.get(i) else { return };
         let Some(t) = m.track else { return };
-        let frac = slider_value(t, m.vertical, x, y, p.dpi);
+        let frac = slider_value(t, m.vertical, x, y);
         if let Some(f) = &m.fill {
             if m.vertical {
                 place_slider_v(f, &m.thumb, t, frac, p.dpi);
             } else {
                 place_slider(f, &m.thumb, t, frac, p.dpi);
             }
+        }
+        if let Some(pair) = &m.speaker {
+            show_silence(pair, nacre_core::hud::slider::silent(frac, false));
         }
         let kind = m.placed.kind;
         if let Ok(mut g) = SLID_AT.lock() {
@@ -1070,7 +1138,7 @@ impl Cc {
         if commit {
             match kind {
                 Kind::Display => services::set_brightness(frac),
-                _ => services::set_volume(frac),
+                _ => services::slide_volume(frac),
             }
         }
     }
@@ -1432,9 +1500,9 @@ impl Cc {
         let mut cats = Vec::new();
         let mut conts: Vec<(Rect, ContainerVisual, f32)> = Vec::new();
         let sb: Rect = (16.0 * dpi, 16.0 * dpi, side - 8.0 * dpi, 36.0 * dpi);
-        let _ = self.rrect(&content, sb, 10.0 * dpi, veil(60));
+        let _ = self.rrect(&content, sb, 10.0 * dpi, page_veil(60));
         let q = if query.is_empty() { prefs::tr("Cari Kontrol").to_string() } else { g.query.clone() };
-        self.text(&content, &q, (13.0 * dpi) as i32, 400, ink(), sb.0 + 12.0 * dpi, sb.1 + 9.0 * dpi, sb.2 - 20.0 * dpi, if query.is_empty() { 0.55 } else { 1.0 });
+        self.text(&content, &q, (13.0 * dpi) as i32, 400, page_ink(), sb.0 + 12.0 * dpi, sb.1 + 9.0 * dpi, sb.2 - 20.0 * dpi, if query.is_empty() { 0.55 } else { 1.0 });
         let mut y = 66.0 * dpi;
         let mut entries: Vec<(Option<Category>, &str)> = vec![(None, "Semua Kontrol")];
         entries.extend(Category::ALL.iter().map(|c| (Some(*c), c.title())));
@@ -1445,7 +1513,7 @@ impl Cc {
             conts.push((r, row.clone(), motion::HOVER_ROW));
             let content = row;
             if c == cat {
-                let _ = self.rrect(&content, r, 10.0 * dpi, veil(70));
+                let _ = self.rrect(&content, r, 10.0 * dpi, page_veil(70));
             }
             let (gl, col): (&str, [u8; 3]) = match c {
                 None => ("\u{E71D}", [99, 99, 108]),
@@ -1458,8 +1526,8 @@ impl Cc {
             };
             let ic: Rect = (r.0 + 10.0 * dpi, r.1 + 7.0 * dpi, 22.0 * dpi, 22.0 * dpi);
             let _ = self.rrect(&content, ic, 6.0 * dpi, Color { A: 255, R: col[0], G: col[1], B: col[2] });
-            self.glyph(&content, gl, (12.0 * dpi) as i32, ink(), ic.0 + ic.2 / 2.0, ic.1 + ic.3 / 2.0, 1.0);
-            self.text(&content, prefs::tr(title), (13.0 * dpi) as i32, 500, ink(), r.0 + 42.0 * dpi, r.1 + 9.0 * dpi, r.2 - 48.0 * dpi, 1.0);
+            self.glyph(&content, gl, (12.0 * dpi) as i32, WHITE, ic.0 + ic.2 / 2.0, ic.1 + ic.3 / 2.0, 1.0);
+            self.text(&content, prefs::tr(title), (13.0 * dpi) as i32, 500, page_ink(), r.0 + 42.0 * dpi, r.1 + 9.0 * dpi, r.2 - 48.0 * dpi, 1.0);
             cats.push((c, r));
             y += 38.0 * dpi;
         }
@@ -1482,7 +1550,7 @@ impl Cc {
                 continue;
             }
             if cy + 24.0 * dpi > 0.0 && cy < gh - 60.0 * dpi {
-                self.text(&content, prefs::tr(c.title()), (13.0 * dpi) as i32, 600, ink(), cx0, cy, 3.0 * cw, 0.85);
+                self.text(&content, prefs::tr(c.title()), (13.0 * dpi) as i32, 600, page_ink(), cx0, cy, 3.0 * cw, 0.85);
             }
             cy += 28.0 * dpi;
             for (i, k) in ks.iter().enumerate() {
@@ -1496,16 +1564,16 @@ impl Cc {
                 let _ = content.Children().and_then(|k| k.InsertAtTop(&card));
                 conts.push((r, card.clone(), 1.06));
                 let content = card;
-                let _ = self.rrect(&content, r, 20.0 * dpi, veil(if present { 30 } else { 85 }));
+                let _ = self.rrect(&content, r, 20.0 * dpi, page_veil(if present { 30 } else { 85 }));
                 let disc: Rect = (r.0 + r.2 / 2.0 - 22.0 * dpi, r.1 + 18.0 * dpi, 44.0 * dpi, 44.0 * dpi);
                 let _ = self.rrect(&content, disc, 22.0 * dpi, Color { A: if present { 60 } else { 150 }, R: 0, G: 0, B: 0 });
-                self.glyph(&content, glyph_of(*k), (20.0 * dpi) as i32, ink(), disc.0 + 22.0 * dpi, disc.1 + 22.0 * dpi, if present { 0.5 } else { 1.0 });
-                self.text(&content, prefs::tr(k.title()), (12.0 * dpi) as i32, 500, ink(), r.0 + 10.0 * dpi, r.1 + r.3 - 30.0 * dpi, r.2 - 20.0 * dpi, if present { 0.5 } else { 1.0 });
+                self.glyph(&content, glyph_of(*k), (20.0 * dpi) as i32, WHITE, disc.0 + 22.0 * dpi, disc.1 + 22.0 * dpi, if present { 0.5 } else { 1.0 });
+                self.text(&content, prefs::tr(k.title()), (12.0 * dpi) as i32, 500, page_ink(), r.0 + 10.0 * dpi, r.1 + r.3 - 30.0 * dpi, r.2 - 20.0 * dpi, if present { 0.5 } else { 1.0 });
                 cards.push((*k, r));
             }
             cy += ks.len().div_ceil(3) as f32 * (ch + cg);
             if r_sep_visible(cy, gh, dpi) {
-                let _ = self.rrect(&content, (cx0, cy - cg / 2.0, 3.0 * cw + 2.0 * cg, 1.0), 0.5, veil(40));
+                let _ = self.rrect(&content, (cx0, cy - cg / 2.0, 3.0 * cw + 2.0 * cg, 1.0), 0.5, page_veil(40));
             }
             cy += 14.0 * dpi;
         }
@@ -1513,12 +1581,12 @@ impl Cc {
         if let Some(g) = self.gallery.as_mut() {
             g.content_h = content_h;
         }
-        self.text(&content, prefs::tr("Klik kontrol untuk menambahkannya ke Quick Panel."), (12.0 * dpi) as i32, 400, ink(), side + 36.0 * dpi, gh - 34.0 * dpi, gw - side - 180.0 * dpi, 0.55);
+        self.text(&content, prefs::tr("Klik kontrol untuk menambahkannya ke Quick Panel."), (12.0 * dpi) as i32, 400, page_ink(), side + 36.0 * dpi, gh - 34.0 * dpi, gw - side - 180.0 * dpi, 0.55);
         let done: Rect = (gw - 100.0 * dpi, gh - 46.0 * dpi, 84.0 * dpi, 32.0 * dpi);
         if let Ok(dc) = self.comp.CreateContainerVisual() {
             let _ = content.Children().and_then(|k| k.InsertAtTop(&dc));
             let _ = self.rrect(&dc, done, 16.0 * dpi, prefs::accent_c(255));
-            self.text(&dc, prefs::tr("Selesai"), (13.0 * dpi) as i32, 600, ink(), done.0 + 18.0 * dpi, done.1 + 7.0 * dpi, 70.0 * dpi, 1.0);
+            self.text(&dc, prefs::tr("Selesai"), (13.0 * dpi) as i32, 600, WHITE, done.0 + 18.0 * dpi, done.1 + 7.0 * dpi, 70.0 * dpi, 1.0);
             conts.push((done, dc, motion::HOVER_BUTTON));
         }
         if let Some(g) = self.gallery.as_mut() {
@@ -1533,8 +1601,11 @@ impl Cc {
     fn update_values(&mut self) {
         let Some(p) = self.panel.as_ref() else { return };
         for m in &p.mods {
+            if let Some(pair) = &m.speaker {
+                show_silence(pair, audio::latest().silent());
+            }
             if let (Some(t), Some(f)) = (m.track, &m.fill) {
-                let frac = if m.placed.kind == Kind::Display { brightness::latest().map(|v| v as f32 / 100.0).unwrap_or(0.5) } else { audio::latest().level };
+                let frac = if m.placed.kind == Kind::Display { brightness::latest().map(|v| v as f32 / 100.0).unwrap_or(0.5) } else { audio::latest().heard() };
                 if m.vertical {
                     place_slider_v(f, &m.thumb, t, frac, p.dpi);
                 } else {
@@ -1545,21 +1616,24 @@ impl Cc {
     }
 }
 
-fn slider_value(t: Rect, vertical: bool, x: f32, y: f32, dpi: f32) -> f32 {
+fn show_silence(pair: &(ContainerVisual, ContainerVisual), silent: bool) {
+    let _ = pair.0.SetOpacity(if silent { 0.0 } else { 1.0 });
+    let _ = pair.1.SetOpacity(if silent { 1.0 } else { 0.0 });
+}
+
+fn slider_value(t: Rect, vertical: bool, x: f32, y: f32) -> f32 {
     use nacre_core::hud::slider::value_at;
     if vertical {
-        let kh = KNOB.0 * dpi;
-        value_at(y, t.1 + kh / 2.0, (t.3 - kh).max(1.0), true)
+        value_at(y, t.1, t.3, true)
     } else {
-        let kw = KNOB.0 * dpi;
-        value_at(x, t.0 + kw / 2.0, (t.2 - kw).max(1.0), false)
+        value_at(x, t.0, t.2, false)
     }
 }
 
 fn place_slider(fill: &SpriteVisual, thumb: &[SpriteVisual], t: Rect, frac: f32, dpi: f32) {
-    let th = t.3 - 20.0 * dpi;
+    let th = t.3 - 2.0 * GRAB * dpi;
     let (kw, kh) = (KNOB.0 * dpi, KNOB.1 * dpi);
-    let kx = nacre_core::hud::slider::pos_of(frac, t.0 + kw / 2.0, (t.2 - kw).max(1.0), false);
+    let kx = nacre_core::hud::slider::pos_of(frac, t.0, t.2, false);
     let cy = t.1 + t.3 / 2.0;
     let _ = fill.SetSize(Vector2 { X: (kx - t.0).max(th), Y: th });
     for (j, s) in thumb.iter().enumerate() {
@@ -1569,9 +1643,9 @@ fn place_slider(fill: &SpriteVisual, thumb: &[SpriteVisual], t: Rect, frac: f32,
 }
 
 fn place_slider_v(fill: &SpriteVisual, thumb: &[SpriteVisual], t: Rect, frac: f32, dpi: f32) {
-    let tw = t.2 - 28.0 * dpi;
+    let tw = t.2 - 2.0 * GRAB_V * dpi;
     let (kw, kh) = (KNOB.1 * dpi, KNOB.0 * dpi);
-    let ky = nacre_core::hud::slider::pos_of(frac, t.1 + kh / 2.0, (t.3 - kh).max(1.0), true);
+    let ky = nacre_core::hud::slider::pos_of(frac, t.1, t.3, true);
     let cx = t.0 + t.2 / 2.0;
     let _ = fill.SetOffset(Vector3 { X: cx - tw / 2.0, Y: ky, Z: 0.0 });
     let _ = fill.SetSize(Vector2 { X: tw, Y: (t.1 + t.3 - ky).max(tw) });
@@ -1581,8 +1655,27 @@ fn place_slider_v(fill: &SpriteVisual, thumb: &[SpriteVisual], t: Rect, frac: f3
     }
 }
 
-const KNOB: (f32, f32) = (42.0, 28.0);
-const CARD_R: f32 = 0.34;
+const KNOB: (f32, f32) = (24.0, 16.0);
+const GRAB: f32 = 10.0;
+const GRAB_V: f32 = 14.0;
+const KNOB_FADE_MS: u32 = 140;
+
+fn hide_knob(thumb: &[SpriteVisual]) {
+    for v in thumb {
+        let _ = v.SetOpacity(0.0);
+    }
+}
+
+fn show_knob(comp: &Compositor, thumb: &[SpriteVisual], on: bool) {
+    for v in thumb {
+        let from = v.Opacity().unwrap_or(0.0);
+        let to = if on { 1.0 } else { 0.0 };
+        if (from - to).abs() > 0.01 {
+            let _ = motion::scalar(comp, v, "Opacity", from, to, KNOB_FADE_MS);
+            let _ = v.SetOpacity(to);
+        }
+    }
+}
 
 const DROP_IDLE: [Color; 3] = [Color { A: 45, R: 0, G: 0, B: 0 }, Color { A: 250, R: 255, G: 255, B: 255 }, Color { A: 0, R: 255, G: 255, B: 255 }];
 const DROP_ACTIVE: [Color; 3] = [Color { A: 0, R: 0, G: 0, B: 0 }, Color { A: 125, R: 255, G: 255, B: 255 }, Color { A: 40, R: 255, G: 255, B: 255 }];
@@ -1610,8 +1703,21 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                         c.bt = s.bluetooth;
                     }
                 }
-                c.ssid = wifi::ssid();
                 if c.panel.is_some() && !c.edit {
+                    c.build();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_AIR => {
+            with(|c| {
+                let before = c.ssid.clone();
+                for r in c.air.iter().flat_map(|a| a.try_iter()) {
+                    if let wifi::Report::Link(l) = r {
+                        c.ssid = l.map(|(name, _)| name).filter(|n| !n.is_empty());
+                    }
+                }
+                if c.ssid != before && c.panel.is_some() && !c.edit {
                     c.build();
                 }
             });
@@ -1702,6 +1808,7 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 } else if m.track.map(|t| hit(t, x, y)).unwrap_or(false) {
                     if let Some(p) = c.panel.as_mut() {
                         p.slider = Some(i);
+                        show_knob(&c.comp, &p.mods[i].thumb, true);
                         raindrop(&c.comp, &p.mods[i].thumb, true);
                     }
                     SetCapture(hwnd);

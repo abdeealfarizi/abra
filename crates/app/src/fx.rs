@@ -1,6 +1,6 @@
 use crate::prefs;
 use nacre_platform::wins::park::{self, Parked};
-use nacre_platform::wins::{enumerate, focus, snapshot, tracker};
+use nacre_platform::wins::{enumerate, focus, guest, snapshot, tracker};
 use nacre_platform::{log, sys};
 use nacre_ui::gfx::Gfx;
 use nacre_ui::host::{attach, Host, Surface};
@@ -255,7 +255,7 @@ fn virtual_area(screen: (i32, i32)) -> (i32, i32, i32, i32) {
 }
 
 fn openable(h: isize, screen: (i32, i32)) -> bool {
-    if !eligible(h) || enumerate::cloaked(h) || park::is_parked(h) {
+    if !eligible(h) || guest::is(h) || enumerate::cloaked(h) || park::is_parked(h) {
         return false;
     }
     unsafe {
@@ -286,7 +286,7 @@ fn eligible(h: isize) -> bool {
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(hw, Some(&mut pid));
-        pid != std::process::id()
+        guest::outsider(h, pid)
     }
 }
 
@@ -784,7 +784,7 @@ impl Fx {
 
     fn update_shadow(&mut self, h: isize, full: bool) {
         let p = prefs::get();
-        if !p.win_shadow || h == 0 || !eligible(h) {
+        if !p.win_shadow || h == 0 || guest::is(h) || !eligible(h) {
             self.hide_shadow();
             return;
         }

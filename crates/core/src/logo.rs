@@ -178,6 +178,32 @@ pub fn render_battery_pill(w: u32, h: u32, pct: u8, rgb: [u8; 3], fill: [u8; 3],
     out
 }
 
+pub fn knock_bolt(data: &mut [u8], w: u32, h: u32) {
+    const BOLT: [(f32, f32); 6] = [(0.62, 0.02), (0.20, 0.56), (0.47, 0.56), (0.38, 0.98), (0.80, 0.44), (0.53, 0.44)];
+    let side = h as f32 * 0.98;
+    let (ox, oy) = (w as f32 * 0.47 - side / 2.0, h as f32 / 2.0 - side / 2.0);
+    let halo = 0.13;
+    let ss = 4;
+    let ink = data.as_chunks::<4>().0.iter().max_by_key(|p| p[3]).map_or([255; 3], |p| [p[0], p[1], p[2]]);
+    for (i, px) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % w) as f32, (i as u32 / w) as f32);
+        let (mut near, mut body) = (0.0f32, 0.0f32);
+        for s in 0..ss * ss {
+            let (sx, sy) = ((s % ss) as f32 + 0.5, (s / ss) as f32 + 0.5);
+            let p = ((x + sx / ss as f32 - ox) / side, (y + sy / ss as f32 - oy) / side);
+            let d = crate::symbols::poly(p, &BOLT);
+            near += if d <= halo { 1.0 } else { 0.0 };
+            body += if d <= 0.0 { 1.0 } else { 0.0 };
+        }
+        let n = (ss * ss) as f32;
+        let (near, body) = (near / n, body / n);
+        for c in 0..4 {
+            let full = if c == 3 { 255.0 } else { ink[c] as f32 };
+            px[c] = (px[c] as f32 * (1.0 - near) + full * body).round().min(255.0) as u8;
+        }
+    }
+}
+
 pub fn render_wifi(n: u32, level: u8, rgb: [u8; 3], dim: f32) -> Vec<u8> {
     let nf = n as f32;
     let (cx, cy) = (nf / 2.0, nf * 0.86);
@@ -295,6 +321,20 @@ mod tests {
         assert!(a(mx, my) > 40, "pita di sudut terisi");
         assert_eq!(a(12, 12), 0, "pusat lengkung kosong");
         assert_eq!(a(58, 2), 0, "di luar busur kosong");
+    }
+
+    #[test]
+    fn charging_battery_carries_a_knocked_out_bolt() {
+        use super::*;
+        let (w, h) = (50u32, 24u32);
+        let plain = render_battery_pill(w, h, 100, [255; 3], [255; 3], false);
+        let mut bolt = plain.clone();
+        knock_bolt(&mut bolt, w, h);
+        let a = |b: &[u8], x: u32, y: u32| b[((y * w + x) * 4 + 3) as usize];
+        let light = |b: &[u8]| (0..h).flat_map(|y| (12..36).map(move |x| (x, y))).filter(|(x, y)| a(b, *x, *y) < 80).count();
+        assert!(light(&bolt) > light(&plain) + 20, "celah petir harus terlihat");
+        assert!(a(&bolt, 23, 12) > 200, "badan petir tetap terisi");
+        assert_eq!(a(&bolt, 6, 12), a(&plain, 6, 12));
     }
 
     #[test]

@@ -517,6 +517,7 @@ impl Mgr {
                 clip.SetGeometry(&g)?;
                 v.SetClip(&clip)?;
             }
+            nacre_ui::gfx::crisp(&v)?;
             p.Children()?.InsertAtTop(&v)?;
             Ok(v)
         };
@@ -783,7 +784,7 @@ impl Mgr {
         }
         self.list[i].hover = on;
         let c = self.center(i);
-        let _ = motion::hover_pop(&self.comp, self.list[i].popup.root(), c, if on { 1.03 } else { 1.0 });
+        let _ = motion::hover_pop(&self.comp, self.list[i].popup.root(), c, if on { motion::HOVER_ROW } else { 1.0 });
     }
 
     fn move_to(&self, i: usize, pos: (i32, i32), topmost: bool) {

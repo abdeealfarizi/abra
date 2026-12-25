@@ -1,5 +1,30 @@
 pub const COLS: usize = 4;
 
+pub mod tile {
+    pub const CELL: f32 = 64.0;
+    pub const GAP: f32 = 12.0;
+    pub const RADIUS: f32 = 32.0;
+    pub const MARGIN: f32 = 14.0;
+    pub const TOP: f32 = 8.0;
+    pub const DISC: f32 = 36.0;
+    pub const DISC_INSET: f32 = 14.0;
+    pub const TEXT_X: f32 = 56.0;
+    pub const TEXT: f32 = 13.0;
+    pub const NOTE: f32 = 11.0;
+    pub const TRACK_H: f32 = 4.0;
+    pub const TRACK_Y: f32 = 42.0;
+    pub const CHIP_H: f32 = 26.0;
+    pub const CHIP_GAP: f32 = 6.0;
+    pub const EDIT_H: f32 = 24.0;
+    pub const EDIT_GAP: f32 = 16.0;
+
+    pub fn track(width: f32, output_button: bool) -> (f32, f32) {
+        let (x, right) = if output_button { (30.0, 73.0) } else { (32.0, 34.0) };
+        let span = width - x - right;
+        if span >= TRACK_H { (x, span) } else { (0.0, width.max(TRACK_H)) }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Wifi,
@@ -124,7 +149,7 @@ impl Kind {
             Kind::Wifi => "Wi-Fi",
             Kind::Bluetooth => "Bluetooth",
             Kind::Hotspot => "Hotspot",
-            Kind::Share => "Berbagi Terdekat",
+            Kind::Share => "Berbagi",
             Kind::Airplane => "Mode Pesawat",
             Kind::NowPlaying => "Playing",
             Kind::Stage => "Scene",
@@ -293,6 +318,26 @@ pub fn from_text_sized(s: &str) -> (Vec<Kind>, std::collections::HashMap<Kind, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grid_is_as_wide_as_the_measured_tahoe_panel() {
+        assert_eq!(COLS as f32 * tile::CELL + (COLS - 1) as f32 * tile::GAP, 292.0);
+        assert_eq!(2.0 * tile::CELL + tile::GAP, 140.0);
+        assert_eq!((tile::CELL - tile::DISC) / 2.0, tile::DISC_INSET);
+    }
+
+    #[test]
+    fn slider_tracks_leave_room_for_their_icons() {
+        assert_eq!(tile::track(292.0, false), (32.0, 226.0));
+        assert_eq!(tile::track(292.0, true), (30.0, 189.0));
+        let (x, w) = tile::track(64.0, false);
+        assert!(x >= 0.0 && w >= tile::TRACK_H);
+    }
+
+    #[test]
+    fn single_cells_become_circles() {
+        assert_eq!(tile::RADIUS * 2.0, tile::CELL);
+    }
 
     #[test]
     fn default_layout_matches_reference_rows() {

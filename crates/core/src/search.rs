@@ -23,19 +23,24 @@ pub fn score(query: &str, name: &str) -> Option<u32> {
     if let Some(pos) = n_low.find(&qs) {
         return Some(600 - (pos as u32).min(100));
     }
-    let mut qi = 0;
-    let mut gaps = 0u32;
-    let mut last: Option<usize> = None;
-    for (i, c) in n.iter().enumerate() {
-        if qi < q.len() && *c == q[qi] {
-            if let Some(l) = last {
-                gaps += (i - l - 1) as u32;
-            }
-            last = Some(i);
-            qi += 1;
-        }
+    if qs.contains(char::is_whitespace) {
+        return each_begins(&qs, &words).then_some(650);
     }
-    (qi == q.len()).then(|| 400u32.saturating_sub(gaps.min(300)))
+    words.iter().filter_map(|w| scattered(&q, w)).min().map(|gaps| 400 - gaps.min(300))
+}
+
+fn each_begins(query: &str, words: &[&str]) -> bool {
+    let mut rest = words.iter();
+    query.split_whitespace().all(|part| rest.any(|w| w.starts_with(part)))
+}
+
+fn scattered(query: &[char], word: &str) -> Option<u32> {
+    let mut letters = word.chars();
+    let (first, others) = query.split_first()?;
+    if letters.next() != Some(*first) {
+        return None;
+    }
+    others.iter().try_fold(0, |gaps, c| letters.position(|l| l == *c).map(|skipped| gaps + skipped as u32))
 }
 
 pub fn rank(query: &str, names: &[String], limit: usize) -> Vec<usize> {
@@ -163,6 +168,21 @@ mod tests {
         assert_eq!(score("vsc", "Visual Studio Code"), Some(700));
         assert!(score("xyz", "Chrome").is_none());
         assert!(score("cme", "Chrome").is_some(), "subsekuens");
+    }
+
+    #[test]
+    fn letters_scattered_over_several_words_are_no_match() {
+        assert_eq!(score("proy", "Inno Setup Revision History"), None);
+        assert_eq!(score("ome", "Google Maps Home"), Some(587));
+        assert_eq!(score("hrm", "Chrome"), None);
+        assert!(score("phtshp", "Adobe Photoshop 2025").is_some());
+    }
+
+    #[test]
+    fn several_words_match_by_their_beginnings() {
+        assert_eq!(score("vi st", "Visual Studio Code"), Some(650));
+        assert_eq!(score("vis code", "Visual Studio Code"), Some(650));
+        assert!(score("code vis", "Visual Studio Code").is_none());
     }
 
     #[test]
