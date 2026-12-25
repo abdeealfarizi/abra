@@ -94,7 +94,7 @@ thread_local! {
     static LIVE: RefCell<Option<Live>> = const { RefCell::new(None) };
 }
 
-fn tint(src: &[u8], rgb: [u8; 3]) -> Vec<u8> {
+pub(crate) fn tint(src: &[u8], rgb: [u8; 3]) -> Vec<u8> {
     let mut out = src.to_vec();
     for px in out.chunks_exact_mut(4) {
         let a = px[3] as u32;
@@ -155,7 +155,7 @@ fn set_hover(live: &mut Live, hit: Option<usize>) {
     }
 }
 
-fn rounded(comp: &Compositor, r: (f32, f32, f32, f32), radius: f32, c: Color) -> Result<SpriteVisual> {
+pub(crate) fn rounded(comp: &Compositor, r: (f32, f32, f32, f32), radius: f32, c: Color) -> Result<SpriteVisual> {
     let v = comp.CreateSpriteVisual()?;
     v.SetBrush(&comp.CreateColorBrushWithColor(c)?)?;
     v.SetSize(Vector2 { X: r.2, Y: r.3 })?;

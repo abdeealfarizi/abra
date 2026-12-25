@@ -45,6 +45,7 @@ pub enum Sym {
     ArrowDown,
     Check,
     ArrowUp,
+    SignOut,
 }
 
 pub fn for_command(id: usize) -> Option<Sym> {
@@ -59,6 +60,7 @@ pub fn for_command(id: usize) -> Option<Sym> {
         111 => Some(Sym::Restart),
         112 => Some(Sym::Power),
         113 => Some(Sym::Lock),
+        114 => Some(Sym::SignOut),
         201 | 202 => Some(Sym::EyeSlash),
         _ => None,
     }
@@ -227,6 +229,15 @@ fn shape(sym: Sym, p: P) -> bool {
         }
         Sym::XCircle => ring(p, (0.5, 0.5), 0.41, 0.075) <= 0.0 || line(p, (0.34, 0.34), (0.66, 0.66), 0.085) <= 0.0 || line(p, (0.66, 0.34), (0.34, 0.66), 0.085) <= 0.0,
         Sym::Moon => circle(p, (0.46, 0.5), 0.38) <= 0.0 && circle(p, (0.68, 0.36), 0.31) > 0.0,
+        Sym::SignOut => {
+            let w = 0.09;
+            line(p, (0.46, 0.16), (0.18, 0.16), w) <= 0.0
+                || line(p, (0.18, 0.16), (0.18, 0.84), w) <= 0.0
+                || line(p, (0.18, 0.84), (0.46, 0.84), w) <= 0.0
+                || line(p, (0.40, 0.5), (0.86, 0.5), w) <= 0.0
+                || line(p, (0.68, 0.32), (0.86, 0.5), w) <= 0.0
+                || line(p, (0.68, 0.68), (0.86, 0.5), w) <= 0.0
+        }
         Sym::Restart => {
             let c = (0.5, 0.5);
             let ang = (p.0 - c.0).atan2(-(p.1 - c.1));
@@ -383,8 +394,9 @@ mod tests {
     #[test]
     fn menu_symbols_draw_and_command_map() {
         assert_eq!(for_command(111), Some(Sym::Restart));
+        assert_eq!(for_command(114), Some(Sym::SignOut));
         assert_eq!(for_command(999), None);
-        for s in [Sym::Info, Sym::Gear, Sym::Bag, Sym::Grid, Sym::Windows, Sym::XCircle, Sym::Moon, Sym::Restart, Sym::Power, Sym::Lock, Sym::EyeSlash, Sym::Speaker, Sym::SpeakerWave, Sym::SpeakerLow, Sym::SpeakerMid, Sym::SpeakerMute, Sym::Sun, Sym::SunSmall, Sym::Bluetooth, Sym::Play, Sym::Pause, Sym::Backward, Sym::Forward, Sym::Plus, Sym::Minus, Sym::Calendar, Sym::Note, Sym::Stopwatch, Sym::Clock, Sym::Tray, Sym::Folder, Sym::Wifi1, Sym::Wifi2, Sym::ChevronRight, Sym::ChevronDown, Sym::Headphones, Sym::Keyboard, Sym::Mouse, Sym::ArrowDown, Sym::Check, Sym::ArrowUp] {
+        for s in [Sym::Info, Sym::Gear, Sym::Bag, Sym::Grid, Sym::Windows, Sym::XCircle, Sym::Moon, Sym::Restart, Sym::Power, Sym::Lock, Sym::EyeSlash, Sym::Speaker, Sym::SpeakerWave, Sym::SpeakerLow, Sym::SpeakerMid, Sym::SpeakerMute, Sym::Sun, Sym::SunSmall, Sym::Bluetooth, Sym::Play, Sym::Pause, Sym::Backward, Sym::Forward, Sym::Plus, Sym::Minus, Sym::Calendar, Sym::Note, Sym::Stopwatch, Sym::Clock, Sym::Tray, Sym::Folder, Sym::Wifi1, Sym::Wifi2, Sym::ChevronRight, Sym::ChevronDown, Sym::Headphones, Sym::Keyboard, Sym::Mouse, Sym::ArrowDown, Sym::Check, Sym::ArrowUp, Sym::SignOut] {
             let b = render(s, 40, [255, 255, 255]);
             let filled = b.chunks_exact(4).filter(|p| p[3] > 128).count();
             assert!(filled > 40 && filled < 40 * 40 * 3 / 4, "{s:?} terisi {filled}");
