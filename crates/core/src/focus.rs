@@ -135,6 +135,17 @@ pub fn today(entries: &[Entry], day: Day) -> Today {
     t
 }
 
+pub fn today_label(t: Today, lang: crate::i18n::Lang) -> Option<String> {
+    use crate::i18n::Lang;
+    let one = t.sessions == 1;
+    let (day, word) = match lang {
+        Lang::Id => ("Hari ini", "sesi"),
+        Lang::En => ("Today", if one { "session" } else { "sessions" }),
+        Lang::Es => ("Hoy", if one { "sesi\u{f3}n" } else { "sesiones" }),
+    };
+    (t.sessions > 0).then(|| format!("{day} {}, {} {word}", duration_label_lang(t.minutes, lang), t.sessions))
+}
+
 pub fn week(entries: &[Entry], days: &[Day; 7]) -> [u32; 7] {
     let mut out = [0u32; 7];
     for e in entries {
@@ -290,5 +301,18 @@ mod tests {
         trim(&mut v, 4);
         assert_eq!(v.len(), 4);
         assert_eq!(v[0].minutes, 7);
+    }
+
+    #[test]
+    fn todays_focus_reads_as_one_short_line() {
+        use crate::i18n::Lang;
+        let t = |minutes, sessions| Today { minutes, sessions, top: Some(0) };
+        assert_eq!(today_label(t(0, 0), Lang::Id), None);
+        assert_eq!(today_label(t(25, 1), Lang::Id).as_deref(), Some("Hari ini 25m, 1 sesi"));
+        assert_eq!(today_label(t(75, 3), Lang::Id).as_deref(), Some("Hari ini 1j 15m, 3 sesi"));
+        assert_eq!(today_label(t(25, 1), Lang::En).as_deref(), Some("Today 25m, 1 session"));
+        assert_eq!(today_label(t(75, 3), Lang::En).as_deref(), Some("Today 1h 15m, 3 sessions"));
+        assert_eq!(today_label(t(25, 1), Lang::Es).as_deref(), Some("Hoy 25m, 1 sesi\u{f3}n"));
+        assert_eq!(today_label(t(75, 3), Lang::Es).as_deref(), Some("Hoy 1 h 15 min, 3 sesiones"));
     }
 }

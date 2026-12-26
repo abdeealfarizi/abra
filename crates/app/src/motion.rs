@@ -210,3 +210,91 @@ pub fn drip(comp: &Compositor, parent: &ContainerVisual, x: f32, land: f32, size
     obj.StartAnimation(&HSTRING::from("Scale"), &sc)?;
     obj.StartAnimation(&HSTRING::from("Opacity"), &op)
 }
+
+#[derive(Clone, Copy)]
+pub struct Move {
+    pub ms: u32,
+    pub delay: u32,
+    pub curve: (f32, f32, f32, f32),
+}
+
+pub const SOFT: (f32, f32, f32, f32) = (0.2, 0.8, 0.2, 1.0);
+pub const BOUNCE: (f32, f32, f32, f32) = (0.3, 1.25, 0.4, 1.0);
+pub const LIVELY: (f32, f32, f32, f32) = (0.3, 1.5, 0.4, 1.0);
+
+impl Move {
+    pub fn new(ms: u32, delay: u32, curve: (f32, f32, f32, f32)) -> Move {
+        if crate::prefs::get().reduce_motion {
+            Move { ms: 1, delay: 0, curve }
+        } else {
+            Move { ms: ms.max(1), delay, curve }
+        }
+    }
+
+    fn ease(&self, comp: &Compositor) -> Result<CompositionEasingFunction> {
+        let (a, b, c, d) = self.curve;
+        comp.CreateCubicBezierEasingFunction(Vector2 { X: a, Y: b }, Vector2 { X: c, Y: d })?.cast()
+    }
+}
+
+pub fn scalar_by(comp: &Compositor, obj: &impl Interface, prop: &str, from: Option<f32>, to: f32, by: Move) -> Result<()> {
+    let a = comp.CreateScalarKeyFrameAnimation()?;
+    if let Some(from) = from {
+        a.InsertKeyFrame(0.0, from)?;
+    }
+    a.InsertKeyFrameWithEasingFunction(1.0, to, &by.ease(comp)?)?;
+    a.SetDuration(dur(by.ms))?;
+    if by.delay > 0 {
+        a.SetDelayTime(dur(by.delay))?;
+        a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+    }
+    obj.cast::<CompositionObject>()?.StartAnimation(&HSTRING::from(prop), &a)
+}
+
+pub fn vec3_by(comp: &Compositor, obj: &impl Interface, prop: &str, from: Option<Vector3>, to: Vector3, by: Move) -> Result<()> {
+    let a = comp.CreateVector3KeyFrameAnimation()?;
+    if let Some(from) = from {
+        a.InsertKeyFrame(0.0, from)?;
+    }
+    a.InsertKeyFrameWithEasingFunction(1.0, to, &by.ease(comp)?)?;
+    a.SetDuration(dur(by.ms))?;
+    if by.delay > 0 {
+        a.SetDelayTime(dur(by.delay))?;
+        a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+    }
+    obj.cast::<CompositionObject>()?.StartAnimation(&HSTRING::from(prop), &a)
+}
+
+pub fn stop(obj: &impl Interface, prop: &str) {
+    if let Ok(o) = obj.cast::<CompositionObject>() {
+        let _ = o.StopAnimation(&HSTRING::from(prop));
+    }
+}
+
+pub fn ripple(comp: &Compositor, obj: &impl Interface, grow: f32, ms: u32) -> Result<()> {
+    let e: CompositionEasingFunction = comp.CreateCubicBezierEasingFunction(Vector2 { X: 0.0, Y: 0.0 }, Vector2 { X: 0.58, Y: 1.0 })?.cast()?;
+    let obj = obj.cast::<CompositionObject>()?;
+    let size = comp.CreateVector3KeyFrameAnimation()?;
+    size.InsertKeyFrame(0.0, Vector3 { X: 1.0, Y: 1.0, Z: 1.0 })?;
+    size.InsertKeyFrameWithEasingFunction(1.0, Vector3 { X: grow, Y: grow, Z: 1.0 }, &e)?;
+    size.SetDuration(dur(ms))?;
+    size.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+    obj.StartAnimation(&HSTRING::from("Scale"), &size)?;
+    let fade = comp.CreateScalarKeyFrameAnimation()?;
+    fade.InsertKeyFrame(0.0, 1.0)?;
+    fade.InsertKeyFrameWithEasingFunction(1.0, 0.0, &e)?;
+    fade.SetDuration(dur(ms))?;
+    fade.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+    obj.StartAnimation(&HSTRING::from("Opacity"), &fade)
+}
+
+pub fn sway(comp: &Compositor, obj: &impl Interface, prop: &str, to: Vector3, from: Vector3, ms: u32) -> Result<()> {
+    let e: CompositionEasingFunction = comp.CreateCubicBezierEasingFunction(Vector2 { X: 0.42, Y: 0.0 }, Vector2 { X: 0.58, Y: 1.0 })?.cast()?;
+    let a = comp.CreateVector3KeyFrameAnimation()?;
+    a.InsertKeyFrame(0.0, from)?;
+    a.InsertKeyFrameWithEasingFunction(1.0, to, &e)?;
+    a.SetDuration(dur(ms))?;
+    a.SetDirection(windows::UI::Composition::AnimationDirection::Alternate)?;
+    a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+    obj.cast::<CompositionObject>()?.StartAnimation(&HSTRING::from(prop), &a)
+}

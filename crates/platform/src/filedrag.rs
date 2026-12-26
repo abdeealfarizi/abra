@@ -110,6 +110,15 @@ pub fn carry(hwnd: isize, paths: &[String], picture: Option<(Bitmap, (i32, i32))
     }
 }
 
+pub fn present(paths: &[String], wait: std::time::Duration) -> Option<bool> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let all = paths.to_vec();
+    std::thread::spawn(move || {
+        let _ = tx.send(all.iter().all(|p| std::path::Path::new(p).exists()));
+    });
+    rx.recv_timeout(wait).ok()
+}
+
 pub fn paths(data: &IDataObject) -> Vec<String> {
     let fmt = FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
     let mut out = Vec::new();
@@ -183,5 +192,20 @@ mod tests {
             assert_eq!(hand.GiveFeedback(DROPEFFECT_MOVE), S_OK);
             assert_eq!(hand.GiveFeedback(DROPEFFECT(0)), S_OK);
         }
+    }
+
+    #[test]
+    fn a_file_that_is_gone_is_refused_quickly() {
+        let gone = vec!["Z:\\tidak-ada\\hilang.txt".to_string()];
+        let start = std::time::Instant::now();
+        assert!(!carry(0, &gone, None));
+        assert_eq!(present(&gone, std::time::Duration::from_millis(400)), Some(false));
+        assert!(start.elapsed().as_millis() < 1000, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn a_file_that_is_there_is_found() {
+        let here = vec![std::env::temp_dir().to_string_lossy().to_string()];
+        assert_eq!(present(&here, std::time::Duration::from_millis(400)), Some(true));
     }
 }

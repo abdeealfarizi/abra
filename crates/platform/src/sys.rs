@@ -140,8 +140,12 @@ pub fn utc_offset_min() -> i32 {
 static TRIM_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn trim_memory() {
+    use windows::Win32::System::Memory::{HeapOptimizeResources, HeapSetInformation};
+    use windows::Win32::System::SystemServices::{HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION};
     use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+    let order = HEAP_OPTIMIZE_RESOURCES_INFORMATION { Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, Flags: 0 };
     unsafe {
+        let _ = HeapSetInformation(None, HeapOptimizeResources, Some(&order as *const _ as *const _), std::mem::size_of_val(&order));
         let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
     }
 }

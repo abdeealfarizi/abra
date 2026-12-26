@@ -1,4 +1,6 @@
+use nacre_core::glyphs;
 use nacre_core::symbols::{self, Sym};
+use nacre_platform::icons::Bitmap;
 use nacre_platform::text::{self, Style};
 use nacre_ui::gfx::Gfx;
 use std::collections::HashMap;
@@ -32,9 +34,11 @@ pub fn clip(comp: &Compositor, w: f32, h: f32, r: f32) -> windows_core::Result<C
 }
 
 fn recolor(b: &[u8], rgb: [u8; 3]) -> Vec<u8> {
+    let light = rgb.iter().map(|c| *c as u32).sum::<u32>() > 384;
     let mut out = b.to_vec();
     for px in out.chunks_exact_mut(4) {
-        let a = px[3] as u32;
+        let a = if light { glyphs::firm(px[3]) } else { px[3] } as u32;
+        px[3] = a as u8;
         px[0] = (rgb[2] as u32 * a / 255) as u8;
         px[1] = (rgb[1] as u32 * a / 255) as u8;
         px[2] = (rgb[0] as u32 * a / 255) as u8;
@@ -63,7 +67,17 @@ impl Painter {
     }
 
     pub fn measure(&self, s: &str, size: f32, weight: i32) -> f32 {
-        text::measure(s, &Style { px: (size * self.dpi).round() as i32, weight }).0 as f32
+        text::measure(s, &self.style(size, weight)).0 as f32
+    }
+
+    fn style(&self, size: f32, weight: i32) -> Style {
+        Style { px: (size * self.dpi).round() as i32, weight: glyphs::solid(weight) }
+    }
+
+    pub fn letters(&self, s: &str, size: f32, weight: i32) -> Option<Bitmap> {
+        let st = self.style(size, weight);
+        let (w, h) = text::measure(s, &st);
+        text::render(s, &st, w + 2, h).map(|b| Bitmap { bgra: b.bgra.iter().map(|a| glyphs::firm(*a)).collect(), ..b })
     }
 
     pub fn place(&self, parent: &ContainerVisual, s: &CompositionDrawingSurface, x: f32, y: f32, w: f32, h: f32, opacity: f32) -> Option<SpriteVisual> {
@@ -91,8 +105,8 @@ impl Painter {
         if s.is_empty() {
             return (0.0, None);
         }
-        let px = (size * self.dpi).round() as i32;
-        let st = Style { px, weight };
+        let st = self.style(size, weight);
+        let px = st.px;
         let (tw, th) = text::measure(s, &st);
         let w = (tw + 2).min(max_w as i32).max(1);
         let key = format!("t|{px}|{weight}|{rgb:?}|{w}|{s}");
@@ -118,39 +132,6 @@ impl Painter {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn text_soft(&mut self, parent: &ContainerVisual, s: &str, x: f32, y: f32, size: f32, weight: i32, rgb: [u8; 3], opacity: f32, blur: f32) -> Option<SpriteVisual> {
-        if s.is_empty() {
-            return None;
-        }
-        let r = blur.round().max(0.0) as usize;
-        let px = (size * self.dpi).round() as i32;
-        let st = Style { px, weight };
-        let (tw, th) = text::measure(s, &st);
-        let key = format!("tb|{px}|{weight}|{rgb:?}|{r}|{s}");
-        let hit = self.cache.get(&key).cloned();
-        let (surf, w, h) = match hit {
-            Some(v) => v,
-            None => {
-                let bmp = text::render(s, &st, tw + 2, th)?;
-                let (bw, bh) = (bmp.w as usize, bmp.h as usize);
-                let (w, h) = (bw + 2 * r, bh + 2 * r);
-                let src = recolor(&bmp.bgra, rgb);
-                let mut out = vec![0u8; w * h * 4];
-                for yy in 0..bh {
-                    let d0 = ((yy + r) * w + r) * 4;
-                    out[d0..d0 + bw * 4].copy_from_slice(&src[yy * bw * 4..(yy + 1) * bw * 4]);
-                }
-                nacre_core::notch::typeset::box_blur(&mut out, w, h, r);
-                let sf = self.gfx.surface_from_bgra(w as u32, h as u32, &out).ok()?;
-                self.trim();
-                let v = (sf, w as i32, h as i32);
-                self.cache.insert(key, v.clone());
-                v
-            }
-        };
-        self.place(parent, &surf, x - r as f32, y - r as f32, w as f32, h as f32, opacity)
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub fn sym(&mut self, parent: &ContainerVisual, s: Sym, cx: f32, cy: f32, size: f32, rgb: [u8; 3], opacity: f32) {
         let n = (size * self.dpi).round().max(8.0) as u32;
@@ -172,15 +153,15 @@ impl Painter {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn arc(&mut self, parent: &ContainerVisual, cx: f32, cy: f32, r: f32, w: f32, from: f32, to: f32, rgb: [u8; 3], alpha: u8) -> Option<(SpriteVisual, f32)> {
+    pub fn ring(&mut self, parent: &ContainerVisual, cx: f32, cy: f32, r: f32, w: f32, part: f32, rgb: [u8; 3], alpha: u8) -> Option<(SpriteVisual, f32)> {
         let (rp, wp) = (r * self.dpi, w * self.dpi);
         let n = ((rp + wp) * 2.0).ceil() as u32 + 2;
-        let key = format!("a|{n}|{rp:.1}|{wp:.1}|{from:.3}|{to:.3}|{rgb:?}|{alpha}");
+        let key = format!("a|{n}|{rp:.1}|{wp:.1}|{part:.3}|{rgb:?}|{alpha}");
         let hit = self.cache.get(&key).cloned();
         let surf = match hit {
             Some((s, _, _)) => s,
             None => {
-                let data = nacre_core::notch::download::arc_bitmap(n, rp, wp, from, to, rgb, alpha);
+                let data = nacre_core::notch::download::ring_bitmap(n, rp, wp, part, rgb, alpha);
                 let sf = self.gfx.surface_from_bgra(n, n, &data).ok()?;
                 self.trim();
                 self.cache.insert(key, (sf.clone(), n as i32, n as i32));

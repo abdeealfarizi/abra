@@ -36,6 +36,7 @@ const T_EDGE: usize = 6;
 const WM_RAIL_EDGE: u32 = WM_APP + 76;
 const WM_TONE: u32 = WM_APP + 77;
 const WM_AIR: u32 = WM_APP + 78;
+const WM_GLASS: u32 = WM_APP + 79;
 const WM_SETTINGCHANGE: u32 = 0x001A;
 static RAIL_SMART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static RAIL_EDGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -60,10 +61,10 @@ const APP: u32 = 2;
 const PROF0: u32 = 30;
 const PROF_CMD: usize = 200_000;
 const GUIDE_URL: &str = "https://github.com/abdeealfarizi/abra/blob/main/docs/PANDUAN.md";
-const CLOCK: u32 = 10;
-const CTRL: u32 = 11;
+pub const CLOCK: u32 = 10;
+pub const CTRL: u32 = 11;
 const SEARCH: u32 = 12;
-const WIFI: u32 = 13;
+pub const WIFI: u32 = 13;
 const BATT: u32 = 14;
 const STAGEI: u32 = 15;
 const NATIVE0: u32 = 50;
@@ -117,6 +118,34 @@ thread_local! {
 
 fn with_bar<R>(f: impl FnOnce(&mut Bar) -> R) -> Option<R> {
     BAR.with(|c| c.try_borrow_mut().ok().and_then(|mut b| b.as_mut().map(|b| f(b))))
+}
+
+pub fn settle() {
+    with_bar(|b| b.update_capsule());
+}
+
+pub fn handed(from: u32, at: LPARAM) {
+    if at.0 == 0 {
+        return settle();
+    }
+    let (x, y) = xy(at);
+    with_bar(|b| {
+        let pt = windows::Win32::Foundation::POINT { x: x as i32, y: y as i32 };
+        let here = unsafe { WindowFromPoint(pt) } == b.popup.hwnd;
+        let under = if here { b.id_at(x - b.area.x as f32) } else { None };
+        if let Some(id) = lay::handed(under, from) {
+            b.click(id);
+        }
+        b.update_capsule();
+    });
+}
+
+pub fn repaint_glass() {
+    if let Some(h) = with_bar(|b| b.popup.hwnd) {
+        unsafe {
+            let _ = PostMessageW(Some(h), WM_GLASS, WPARAM(0), LPARAM(0));
+        }
+    }
 }
 
 pub fn refresh_radios() {
@@ -1494,7 +1523,12 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             LRESULT(0)
         }
         MENU_CLOSE => {
-            with_bar(|b| b.close_menu());
+            let from = with_bar(|b| {
+                let from = b.open.unwrap_or(0);
+                b.close_menu();
+                from
+            });
+            handed(from.unwrap_or(0), lp);
             LRESULT(0)
         }
         WM_NOTCH => {
@@ -1551,6 +1585,10 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_TONE => {
             with_bar(|b| b.recheck_color());
+            LRESULT(0)
+        }
+        WM_GLASS => {
+            with_bar(|b| b.apply_bg());
             LRESULT(0)
         }
         WM_SETTINGCHANGE => {

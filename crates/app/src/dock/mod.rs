@@ -171,7 +171,7 @@ pub struct Dock {
     stack_files: Vec<String>,
     items: Vec<Item>,
     signature: Vec<(String, bool, usize, String)>,
-    icon_key: (nacre_core::settings::IconStyle, u8, bool, bool),
+    icon_key: (nacre_core::settings::IconStyle, u8, bool, bool, u32),
     seen: Vec<String>,
 
     entries: Vec<Entry>,
@@ -420,7 +420,7 @@ impl Dock {
                 stack_files: Vec::new(),
                 items: vec![],
                 signature: vec![],
-                icon_key: { let p = crate::prefs::get(); (p.icon_style, p.icon_tint, p.icon_pack, crate::prefs::icon_dark()) },
+                icon_key: { let p = crate::prefs::get(); (p.icon_style, p.icon_tint, p.icon_pack, crate::prefs::icon_dark(), nacre_platform::iconpack::stamp()) },
                 seen: vec![],
                 entries: vec![],
                 slots: vec![],
@@ -1083,7 +1083,7 @@ impl Dock {
 
     fn apply_prefs(&mut self) {
         let s = crate::prefs::get();
-        let key = (s.icon_style, s.icon_tint, s.icon_pack, crate::prefs::icon_dark());
+        let key = (s.icon_style, s.icon_tint, s.icon_pack, crate::prefs::icon_dark(), nacre_platform::iconpack::stamp());
         if key != self.icon_key {
             self.icon_key = key;
             nacre_platform::iconpack::configure(&paths::config_dir().join("iconpack"), s.icon_pack);

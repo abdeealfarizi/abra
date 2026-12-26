@@ -28,34 +28,48 @@ pub fn wrap(text: &str, max: f32, max_lines: usize, measure: impl Fn(&str) -> f3
     lines
 }
 
-pub fn box_blur(bgra: &mut [u8], w: usize, h: usize, r: usize) {
-    if r == 0 || w == 0 || h == 0 || bgra.len() < w * h * 4 {
-        return;
+pub fn wrap_from(text: &str, first: f32, max: f32, max_lines: usize, measure: impl Fn(&str) -> f32) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split_whitespace() {
+        let last = lines.len() - 1;
+        let room = if last == 0 { first } else { max };
+        let joined = if lines[last].is_empty() { word.to_string() } else { format!("{} {word}", lines[last]) };
+        if measure(&joined) <= room || (last > 0 && lines[last].is_empty()) {
+            lines[last] = joined;
+        } else if lines.len() == max_lines {
+            lines[last].push('\u{2026}');
+            break;
+        } else {
+            lines.push(word.to_string());
+        }
     }
-    let mut tmp = vec![0u8; bgra.len()];
-    let pass = |src: &[u8], dst: &mut [u8], len: usize, lines: usize, step: usize, stride: usize| {
-        for l in 0..lines {
-            for c in 0..4 {
-                let at = |k: usize| src[(l * stride + k * step) * 4 + c] as u32;
-                let mut acc: u32 = 0;
-                let win = (2 * r + 1) as u32;
-                for k in 0..=r.min(len - 1) {
-                    acc += at(k);
-                }
-                for k in 0..len {
-                    dst[(l * stride + k * step) * 4 + c] = (acc / win) as u8;
-                    if k + r + 1 < len {
-                        acc += at(k + r + 1);
-                    }
-                    if k >= r {
-                        acc -= at(k - r);
-                    }
-                }
+    lines
+}
+
+pub fn chop(text: &str, max: f32, max_lines: usize, measure: impl Fn(&str) -> f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut now = String::new();
+    for c in text.chars() {
+        now.push(c);
+        if now.chars().count() > 1 && measure(&now) > max {
+            now.pop();
+            lines.push(std::mem::replace(&mut now, c.to_string()));
+        }
+    }
+    if !now.is_empty() {
+        lines.push(now);
+    }
+    if lines.len() > max_lines {
+        lines.truncate(max_lines);
+        if let Some(last) = lines.last_mut() {
+            last.push('\u{2026}');
+            while measure(last) > max && last.chars().count() > 1 {
+                let keep = last.chars().count() - 2;
+                *last = last.chars().take(keep).chain(['\u{2026}']).collect();
             }
         }
-    };
-    pass(bgra, &mut tmp, w, h, 1, w);
-    pass(&tmp, bgra, h, w, w, 1);
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -67,26 +81,29 @@ mod tests {
     }
 
     #[test]
+    fn a_message_starts_after_its_title_and_uses_the_full_width_below() {
+        let m = |s: &str| s.chars().count() as f32;
+        assert_eq!(wrap_from("satu dua tiga empat", 9.0, 14.0, 2, m), ["satu dua", "tiga empat"]);
+        assert_eq!(wrap_from("satu dua", 2.0, 14.0, 2, m), ["", "satu dua"]);
+        assert_eq!(wrap_from("satu dua tiga empat lima", 9.0, 10.0, 2, m), ["satu dua", "tiga empat\u{2026}"]);
+        assert_eq!(wrap_from("satu dua", 2.0, 14.0, 1, m), ["\u{2026}"]);
+        assert_eq!(wrap_from("", 9.0, 14.0, 2, m), [""]);
+    }
+
+    #[test]
+    fn a_link_without_spaces_breaks_anywhere() {
+        assert_eq!(chop("contoh.id/undangan", 10.0, 3, m), ["contoh.id/", "undangan"]);
+        assert_eq!(chop("abcdefghijkl", 5.0, 2, m), ["abcde", "fghi\u{2026}"]);
+        assert_eq!(chop("abc", 0.5, 2, m), ["a", "\u{2026}"]);
+        assert!(chop("", 5.0, 2, m).is_empty());
+    }
+
+    #[test]
     fn wraps_by_measured_width_and_marks_overflow() {
         assert_eq!(wrap("Treat her better, boy", 12.0, 2, m), vec!["Treat her", "better, boy"]);
         assert_eq!(wrap("short", 12.0, 2, m), vec!["short"]);
         assert_eq!(wrap("one two three four five six", 9.0, 2, m), vec!["one two", "three\u{2026}"]);
         assert_eq!(wrap("Supercalifragilistic word", 6.0, 2, m), vec!["Supercalifragilistic", "word"]);
         assert!(wrap("   ", 10.0, 2, m).is_empty());
-    }
-
-    #[test]
-    fn blur_spreads_a_dot_and_keeps_energy_roughly() {
-        let (w, h) = (9usize, 9usize);
-        let mut b = vec![0u8; w * h * 4];
-        let c = (4 * w + 4) * 4;
-        b[c..c + 4].copy_from_slice(&[0, 0, 0, 255]);
-        box_blur(&mut b, w, h, 1);
-        let a = |x: usize, y: usize| b[(y * w + x) * 4 + 3];
-        assert!(a(4, 4) > 0 && a(4, 4) < 255);
-        assert!(a(3, 4) > 0 && a(5, 5) > 0, "menyebar ke tetangga");
-        assert_eq!(a(0, 0), 0);
-        let total: u32 = (0..w * h).map(|i| b[i * 4 + 3] as u32).sum();
-        assert!((200..=260).contains(&total), "energi kira-kira tetap: {total}");
     }
 }

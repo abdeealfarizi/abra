@@ -181,7 +181,7 @@ fn work(jobs: Arc<Pile>, done: Arc<Mutex<Vec<Done>>>, alive: Arc<AtomicBool>, wa
 
 fn key_for(path: &str, px: i32, look: Look) -> String {
     let p = prefs::get();
-    format!("{px}|{look:?}|{}|{:?}|{:?}|{}|{:?}|{path}", p.dock_plates, p.icon_style, p.icon_tint, prefs::icon_dark(), p.icon_pack)
+    format!("{px}|{look:?}|{}|{:?}|{:?}|{}|{:?}|{}|{path}", p.dock_plates, p.icon_style, p.icon_tint, prefs::icon_dark(), p.icon_pack, nacre_platform::iconpack::stamp())
 }
 
 pub fn at_once(path: &str, px: i32, look: Look) -> Arc<Bitmap> {

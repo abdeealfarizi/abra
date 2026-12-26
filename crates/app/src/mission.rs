@@ -9,6 +9,7 @@ use nacre_core::mission::{bin_moves, Run, Spot};
 use nacre_platform::beat::Beat;
 use nacre_platform::wins::{enumerate, focus, park, snapshot, tracker};
 use nacre_platform::{keys, log, monitors, vdesk};
+pub(crate) use spaces::outline;
 use spaces::{Desks, Guest};
 use std::cell::RefCell;
 use std::time::{Duration, Instant};

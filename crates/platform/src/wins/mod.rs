@@ -8,4 +8,5 @@ pub mod overlap;
 pub mod park;
 pub mod snapshot;
 pub mod thumbnail;
+pub mod toast;
 pub mod tracker;

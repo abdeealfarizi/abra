@@ -120,6 +120,8 @@ pub enum Sym {
     QuarterTurn,
     Bell,
     Cross,
+    Camera,
+    Phone,
 }
 
 pub fn for_command(id: usize) -> Option<Sym> {

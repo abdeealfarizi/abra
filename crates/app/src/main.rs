@@ -26,6 +26,7 @@ mod services;
 mod notch;
 mod notices;
 mod hotcorners;
+mod iconpacks;
 mod label;
 mod launchpad;
 mod menubar;

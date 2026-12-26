@@ -407,6 +407,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         }
         MENU_CLOSE => {
             with(|n| n.close());
+            crate::menubar::handed(crate::menubar::WIFI, lp);
             LRESULT(0)
         }
         WM_WIFI => {

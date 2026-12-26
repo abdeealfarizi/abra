@@ -11,6 +11,8 @@ use windows::Media::Control::{
 use windows::Storage::Streams::{DataReader, IRandomAccessStreamReference};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
+const COVER_PX: u32 = 384;
+
 pub enum ArtUpdate {
     Unchanged,
     None,
@@ -292,7 +294,7 @@ fn build(session: Option<&GlobalSystemMediaTransportControlsSession>, art_state:
                     ArtUpdate::Unchanged
                 } else {
                     art_state.hash = h;
-                    match crate::wic::decode_square(&bytes, 128) {
+                    match crate::wic::decode_square(&bytes, COVER_PX) {
                         Some(bmp) => ArtUpdate::New(bmp),
                         None if new_track => ArtUpdate::None,
                         None => ArtUpdate::Unchanged,

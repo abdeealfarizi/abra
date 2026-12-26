@@ -51,6 +51,11 @@ pub fn thumb_size(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
     (((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1))
 }
 
+pub fn fills(bgra: &[u8], w: u32, h: u32) -> bool {
+    let (w, h) = (w as usize, h as usize);
+    w > 0 && h > 0 && [0, w - 1, (h - 1) * w, h * w - 1].iter().all(|i| bgra.get(i * 4 + 3) == Some(&255))
+}
+
 pub fn downscale(src: &[u8], w: u32, h: u32, tw: u32, th: u32) -> Vec<u8> {
     let mut out = vec![0u8; (tw * th * 4) as usize];
     for ty in 0..th {
@@ -113,5 +118,13 @@ mod tests {
         assert_eq!(thumb_size(100, 50, 240, 240), (100, 50));
         let px = downscale(&[255, 0, 0, 255, 0, 0, 255, 255], 2, 1, 1, 1);
         assert_eq!(px, vec![127, 0, 127, 255]);
+    }
+
+    #[test]
+    fn a_picture_fills_its_corners_and_an_icon_does_not() {
+        let full = vec![255u8; 4 * 4 * 4];
+        let mut icon = full.clone();
+        icon[3] = 0;
+        assert_eq!((fills(&full, 4, 4), fills(&icon, 4, 4), fills(&[], 0, 0), fills(&full, 9, 9)), (true, false, false, false));
     }
 }

@@ -1,10 +1,12 @@
 mod face;
+pub use face::age_label;
 
 use crate::page::Page;
 use crate::popup::Popup;
 use crate::prefs::{self, tr};
 use crate::{menubar, motion, paths, widgets};
 use nacre_core::display::Area;
+use nacre_core::notch::alerts::{gives_up, POLL_MS};
 use nacre_core::notices::{self as lay, Column, Notice, Rect, Row, Stack};
 use nacre_core::widgets::Kind;
 use nacre_platform::icons::{self, Bitmap};
@@ -30,12 +32,15 @@ const WM_ICON: u32 = WM_APP + 181;
 const WM_AWAY: u32 = WM_APP + 182;
 const WM_TAKE: u32 = WM_APP + 183;
 const WM_DONE: u32 = WM_APP + 184;
+const WM_LOOK: u32 = WM_APP + 185;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const T_SHOW: usize = 1;
 const T_TICK: usize = 2;
 const T_GONE: usize = 3;
 const T_SHUT: usize = 4;
 const T_BANNER: usize = 5;
+const T_POLL: usize = 6;
+const SETTLE_MS: u32 = 120;
 const BANNER_MS: u32 = 5000;
 const WAIT_MS: u32 = 140;
 const TICK_MS: u32 = 1000;
@@ -96,6 +101,8 @@ struct Center {
     leaving: Vec<u32>,
     ticks: u32,
     banner: Option<banner::Keeper>,
+    polling: bool,
+    polls: u8,
 }
 
 thread_local! {
@@ -158,6 +165,8 @@ pub fn init(comp: &Compositor) -> Result<()> {
         leaving: Vec::new(),
         ticks: 0,
         banner: None,
+        polling: false,
+        polls: 0,
     };
     CENTER.with(|c| *c.borrow_mut() = Some(center));
     prefs::listen(ctl);
@@ -197,6 +206,26 @@ pub fn gallery_closed() {
     }
 }
 
+pub fn check() {
+    post(WM_LOOK, 0);
+}
+
+pub fn press(notice: Notice) {
+    with(|c| c.feed().press(notice));
+}
+
+pub fn drop_ids(ids: Vec<u32>) {
+    with(|c| c.feed().dismiss(ids));
+}
+
+pub fn reply() {
+    with(|c| c.feed().reply());
+}
+
+pub fn shut_banner() {
+    with(|c| c.feed().shut());
+}
+
 fn blocked() -> Notice {
     Notice {
         id: BLOCKED,
@@ -226,9 +255,36 @@ impl Center {
         banner::under(menubar::control_anchor().map_or(0, |a| a.1));
         if !self.banner.as_ref().is_some_and(|b| b.alive()) {
             self.banner = None;
-            self.banner = banner::keep();
+            self.banner = banner::keep(check);
+        }
+        if crate::notch::has_unread() {
+            self.feed().look();
         }
         self.timer(T_BANNER, Some(BANNER_MS));
+    }
+
+    fn feed(&mut self) -> &Feed {
+        self.feed.get_or_insert_with(|| feed(|| post(WM_FEED, 0)))
+    }
+
+    fn glimpse(&mut self) {
+        if self.polling || !crate::notch::reads_notices() {
+            return;
+        }
+        self.polling = true;
+        self.polls = 0;
+        self.feed().look();
+        self.timer(T_POLL, Some(SETTLE_MS));
+    }
+
+    fn poll(&mut self) {
+        if gives_up(self.polls, banner::answered()) {
+            banner::give_back();
+        }
+        self.polls = self.polls.saturating_add(1);
+        self.feed().look();
+        self.polling = banner::showing().is_some();
+        self.timer(T_POLL, self.polling.then_some(POLL_MS));
     }
 
     fn begin(&mut self) {
@@ -241,21 +297,27 @@ impl Center {
         self.area = mon.area;
         self.dpi = mon.scale() * prefs::ui_scale();
         self.top = anchor.map_or(mon.area.y, |a| a.1);
-        let feed = self.feed.get_or_insert_with(|| feed(|| post(WM_FEED, 0)));
-        feed.look();
+        self.feed().look();
         self.waiting = true;
         self.timer(T_SHOW, Some(WAIT_MS));
     }
 
     fn hear(&mut self) {
         let Some(report) = self.feed.as_ref().and_then(|f| f.reports.try_iter().last()) else { return };
+        banner::permit(report.allowed);
+        if report.allowed {
+            crate::notch::on_notices(report.list.clone(), report.toast);
+        }
+        if self.popup.is_none() && !self.waiting {
+            return;
+        }
         let mut list = if report.allowed { report.list } else { vec![blocked()] };
         list.retain(|n| !self.leaving.contains(&n.id));
         let same = list.iter().map(|n| n.id).eq(self.list.iter().map(|n| n.id));
         if !same {
             self.list = list;
-            self.ask_icons();
         }
+        self.ask_icons();
         if self.waiting {
             self.show();
         } else if !same && self.leaving.is_empty() {
@@ -627,7 +689,7 @@ impl Center {
         LEFT.store(i32::MAX, Relaxed);
         self.seen = unix_now();
         self.views.clear();
-        (self.strip, self.feed, self.worker, self.tracking) = (None, None, None, false);
+        (self.strip, self.worker, self.tracking) = (None, None, false);
         self.art.clear();
         if let Some(p) = self.popup.take() {
             let hwnd = p.hwnd;
@@ -643,8 +705,13 @@ impl Center {
 unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_FEED => with(|c| c.hear()),
+        WM_LOOK => with(|c| c.glimpse()),
         WM_ICON => with(|c| c.hang_icons()),
-        WM_AWAY => with(|c| c.close()),
+        WM_AWAY => {
+            let done = with(|c| c.close());
+            crate::menubar::handed(crate::menubar::CLOCK, lp);
+            done
+        }
         WM_DONE => with(|c| c.done()),
         WM_TAKE => with(|c| {
             if let Some(kind) = Kind::ALL.get(wp.0) {
@@ -659,6 +726,7 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             T_GONE => c.gone(),
             T_SHUT => c.finish_shut(),
             T_BANNER => c.keep_banner(),
+            T_POLL => c.poll(),
             _ => {}
         }),
         _ => return DefWindowProcW(hwnd, msg, wp, lp),

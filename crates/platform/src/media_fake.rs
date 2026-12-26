@@ -6,7 +6,15 @@ use std::time::Instant;
 const TITLES: [&str; 3] = ["Lagu Uji A", "Lagu Uji B", "Lagu Uji C"];
 const DUR: i64 = 180_000;
 
+fn named() -> Option<(String, String)> {
+    let v = std::env::var("NACRE_FAKE_MEDIA").ok()?;
+    v.split_once('|').map(|(t, a)| (t.to_string(), a.to_string()))
+}
+
 fn cover(idx: usize) -> Bitmap {
+    if let Some(b) = std::env::var("NACRE_FAKE_COVER").ok().and_then(|p| crate::icons::preview(&p, 300)) {
+        return b;
+    }
     let n = 64usize;
     let mut b = vec![0u8; n * n * 4];
     for y in 0..n {
@@ -27,6 +35,7 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> Media {
     std::thread::spawn(move || {
         let (mut idx, mut playing, mut base_ms, mut since) = (0usize, true, 0i64, Instant::now());
         let mut art_dirty = true;
+        let named = named();
         let pos = |playing: bool, base: i64, since: Instant| (base + if playing { since.elapsed().as_millis() as i64 } else { 0 }).min(DUR);
         loop {
             let art = if art_dirty {
@@ -37,8 +46,8 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> Media {
             };
             let _ = snap_tx.send(Snapshot {
                 has_media: true,
-                title: TITLES[idx].into(),
-                artist: "Penguji".into(),
+                title: named.as_ref().map_or(TITLES[idx].into(), |n| n.0.clone()),
+                artist: named.as_ref().map_or("Penguji".into(), |n| n.1.clone()),
                 album: "Album Uji".into(),
                 playing,
                 position_ms: pos(playing, base_ms, since),

@@ -361,6 +361,26 @@ pub fn shutdown() {
 }
 
 pub fn copy_text(text: &str) -> bool {
+    put_text(text, false)
+}
+
+pub fn copy_secret(text: &str) -> bool {
+    put_text(text, true)
+}
+
+unsafe fn mark(name: PCWSTR, value: u32) {
+    let format = RegisterClipboardFormatW(name);
+    let Ok(h) = GlobalAlloc(GMEM_MOVEABLE, 4) else { return };
+    let p = GlobalLock(h) as *mut u32;
+    if p.is_null() {
+        return;
+    }
+    *p = value;
+    let _ = GlobalUnlock(h);
+    let _ = SetClipboardData(format, Some(windows::Win32::Foundation::HANDLE(h.0)));
+}
+
+fn put_text(text: &str, private: bool) -> bool {
     unsafe {
         let hwnd = HWND(HWND_LISTENER.load(Ordering::Relaxed) as *mut _);
         for _ in 0..6 {
@@ -379,6 +399,11 @@ pub fn copy_text(text: &str) -> bool {
                     Some(())
                 })()
                 .is_some();
+                if private && ok {
+                    mark(w!("ExcludeClipboardContentFromMonitorProcessing"), 1);
+                    mark(w!("CanIncludeInClipboardHistory"), 0);
+                    mark(w!("CanUploadToCloudClipboard"), 0);
+                }
                 let _ = CloseClipboard();
                 return ok;
             }

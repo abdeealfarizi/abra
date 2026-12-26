@@ -32,6 +32,31 @@ impl Timer {
         }
     }
 
+    pub fn extend(&mut self, secs: i64, now_ms: i64) {
+        let left = (self.remaining_ms(now_ms) + secs * 1000).clamp(0, MAX_SECONDS * 1000);
+        self.duration = (self.duration + secs).clamp(1, MAX_SECONDS);
+        self.remaining_ms = left;
+        self.deadline_ms = now_ms + left;
+    }
+
+    pub fn dialed(&mut self, minutes: i64, now_ms: i64) {
+        let going = matches!(self.phase, Phase::Running | Phase::Paused);
+        *self = Timer::new(minutes.max(1) * 60);
+        if going {
+            self.start(now_ms);
+            self.pause(now_ms);
+        }
+    }
+
+    pub fn nudge(&mut self, minutes: i64, now_ms: i64) {
+        if matches!(self.phase, Phase::Idle | Phase::Finished) {
+            let whole = if minutes < 0 { (self.duration + 59) / 60 } else { self.duration / 60 };
+            self.set_duration((whole + minutes).max(1) * 60);
+        } else if self.remaining_secs(now_ms) + minutes * 60 >= 60 {
+            self.extend(minutes * 60, now_ms);
+        }
+    }
+
     pub fn start(&mut self, now_ms: i64) {
         match self.phase {
             Phase::Finished => *self = Timer::new(self.duration),
@@ -149,6 +174,20 @@ mod tests {
     }
 
     #[test]
+    fn five_more_minutes_work_while_running_and_paused() {
+        let mut t = Timer::new(60);
+        t.start(0);
+        t.extend(300, 20_000);
+        assert_eq!((t.remaining_secs(20_000), t.duration, t.phase), (340, 360, Phase::Running));
+        assert!(!t.tick(60_000));
+        t.pause(20_000);
+        t.extend(300, 90_000);
+        assert_eq!((t.remaining_secs(95_000), t.phase), (640, Phase::Paused));
+        t.extend(MAX_SECONDS, 95_000);
+        assert_eq!((t.remaining_secs(95_000), t.duration), (MAX_SECONDS, MAX_SECONDS));
+    }
+
+    #[test]
     fn formatting() {
         assert_eq!(format_mmss(65), "01:05");
         assert_eq!(format_mmss(3725), "1:02:05");
@@ -164,5 +203,34 @@ mod tests {
         assert_eq!((p.phase, p.remaining_ms(5_000)), (Phase::Paused, 90_000));
         assert_eq!(Timer::restore(1500, 0, true, 0).phase, Phase::Idle);
         assert_eq!(Timer::restore(60, 999_999, false, 0).remaining_ms(0), 60_000);
+    }
+
+    #[test]
+    fn turning_the_dial_stops_a_running_timer_at_the_new_minutes() {
+        let mut t = Timer::new(1500);
+        t.start(0);
+        t.dialed(40, 60_000);
+        assert_eq!((t.phase, t.duration, t.remaining_secs(60_000)), (Phase::Paused, 2400, 2400));
+        let mut idle = Timer::new(1500);
+        idle.dialed(10, 0);
+        assert_eq!((idle.phase, idle.remaining_secs(0)), (Phase::Idle, 600));
+    }
+
+    #[test]
+    fn arrows_move_the_time_by_a_minute_and_never_end_it() {
+        let mut t = Timer::new(1500);
+        t.nudge(1, 0);
+        assert_eq!((t.phase, t.duration), (Phase::Idle, 1560));
+        t.start(0);
+        t.nudge(-1, 0);
+        assert_eq!((t.phase, t.remaining_secs(0)), (Phase::Running, 1500));
+        t.nudge(-1, 1_470_000);
+        assert_eq!((t.phase, t.remaining_secs(1_470_000)), (Phase::Running, 30));
+        let mut small = Timer::new(60);
+        small.nudge(-1, 0);
+        assert_eq!(small.duration, 60);
+        let mut odd = Timer::new(90);
+        odd.nudge(1, 0);
+        assert_eq!(odd.duration, 120);
     }
 }

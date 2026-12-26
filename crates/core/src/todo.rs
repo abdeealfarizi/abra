@@ -47,7 +47,7 @@ fn hhmm(tok: &str) -> Option<(u32, u32)> {
     (h < 24 && m < 60 && !tok.ends_with(['.', ':'])).then_some((h, m))
 }
 
-fn span(tok: &str) -> Option<i64> {
+pub(crate) fn span(tok: &str) -> Option<i64> {
     let lower = tok.to_lowercase();
     let digits: String = lower.chars().take_while(|c| c.is_ascii_digit()).collect();
     let unit = &lower[digits.len()..];
@@ -57,6 +57,26 @@ fn span(tok: &str) -> Option<i64> {
         "j" | "jam" | "h" | "hr" | "hour" | "hours" => Some(n * 60),
         _ => None,
     }
+}
+
+fn closing_time(words: &[&str], now: Civil) -> Option<(i64, usize)> {
+    let is = |back: usize, list: &[&str]| words.len().checked_sub(back).and_then(|i| words.get(i)).is_some_and(|w| list.contains(&w.to_lowercase().as_str()));
+    let last = *words.last()?;
+    let (h, m) = hhmm(last)?;
+    let named = is(2, &["jam", "pukul", "at", "a"]);
+    let hour = last.find([':', '.'])?;
+    if last.len() - hour != 3 || !(named || hour == 2 || last.contains(':')) {
+        return None;
+    }
+    let mut taken = 1 + named as usize;
+    let mut at = days_from_civil(now.year, now.month, now.day) * 1440 + h as i64 * 60 + m as i64;
+    if is(taken + 1, &["besok", "tomorrow", "mañana"]) {
+        taken += 1;
+        at += 1440;
+    } else if at <= now.minutes() {
+        at += 1440;
+    }
+    (words.len() > taken).then_some((at, taken))
 }
 
 pub fn parse(input: &str, now: Civil) -> (String, Option<i64>) {
@@ -89,6 +109,12 @@ pub fn parse(input: &str, now: Civil) -> (String, Option<i64>) {
         }
         None => {}
     }
+    if due.is_none() {
+        if let Some((at, taken)) = closing_time(&words, now) {
+            due = Some(at);
+            words.truncate(words.len() - taken);
+        }
+    }
     if due.is_some() && words.first().is_some_and(|w| matches!(w.to_lowercase().as_str(), "-" | "–")) {
         words.remove(0);
     }
@@ -107,8 +133,17 @@ pub fn due_label_lang(due: i64, now: Civil, lang: crate::i18n::Lang) -> String {
     let day = due.div_euclid(1440);
     let (h, m) = ((due.rem_euclid(1440)) / 60, due.rem_euclid(60));
     let today = days_from_civil(now.year, now.month, now.day);
-    let t = format!("{h:02}:{m:02}");
-    match day - today {
+    on_day(day - today, day, format!("{h:02}:{m:02}"), lang)
+}
+
+pub fn due_text(due: i64, now: Civil, lang: crate::i18n::Lang, h24: bool) -> String {
+    let (day, at) = (due.div_euclid(1440), due.rem_euclid(1440) as u32);
+    let today = days_from_civil(now.year, now.month, now.day);
+    on_day(day - today, day, crate::notch::glance::clock(at / 60, at % 60, h24, lang), lang)
+}
+
+fn on_day(away: i64, day: i64, t: String, lang: crate::i18n::Lang) -> String {
+    match away {
         0 => t,
         1 => format!("{} {t}", match lang { crate::i18n::Lang::Id => "Besok", crate::i18n::Lang::En => "Tomorrow", crate::i18n::Lang::Es => "Mañana" }),
         -1 => format!("{} {t}", match lang { crate::i18n::Lang::Id => "Kemarin", crate::i18n::Lang::En => "Yesterday", crate::i18n::Lang::Es => "Ayer" }),
@@ -198,6 +233,12 @@ impl List {
         v
     }
 
+    pub fn board(&self, held: &[u32]) -> Vec<&Task> {
+        let mut v: Vec<&Task> = self.tasks.iter().filter(|t| !t.done || held.contains(&t.id)).collect();
+        v.sort_by_key(|t| (t.due.unwrap_or(i64::MAX), t.id));
+        v
+    }
+
     pub fn to_text(&self) -> String {
         let mut out = String::from("# ABRA tasks v1\n");
         for t in &self.tasks {
@@ -230,6 +271,7 @@ impl List {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::Lang;
 
     fn now() -> Civil {
         Civil { year: 2026, month: 11, day: 16, hour: 14, minute: 0 }
@@ -304,5 +346,40 @@ mod tests {
         let junk = List::from_text("\u{feff}# x\nzzz\n1\t0\t-\t0\t\n2\t1\t99\t0\tok\n2\t0\t-\t0\tdup\n");
         assert_eq!(junk.tasks.len(), 1);
         assert_eq!(junk.tasks[0].due, Some(99));
+    }
+
+    #[test]
+    fn due_text_follows_the_clock_the_user_picked() {
+        let now = Civil { year: 2026, month: 12, day: 25, hour: 9, minute: 0 };
+        let at = now.minutes() + 390;
+        assert_eq!(due_text(at, now, Lang::Id, true), "15.30");
+        assert_eq!(due_text(at, now, Lang::Id, false), "3:30 PM");
+        assert_eq!(due_text(at + 1440, now, Lang::Id, false), "Besok 3:30 PM");
+        assert_eq!(due_text(at - 1440, now, Lang::En, true), "Yesterday 15:30");
+        assert_eq!(due_text(at + 2880, now, Lang::Es, true), "27/12 15:30");
+    }
+
+    #[test]
+    fn a_time_at_the_end_is_a_reminder_too() {
+        let day = days_from_civil(2026, 11, 16) * 1440;
+        assert_eq!(parse("Beli susu 15.30", now()), ("Beli susu".into(), Some(day + 930)));
+        assert_eq!(parse("Beli susu jam 9.15", now()), ("Beli susu".into(), Some(day + 1440 + 555)));
+        assert_eq!(parse("Rapat besok 09:00", now()), ("Rapat".into(), Some(day + 1440 + 540)));
+        assert_eq!(parse("Call mom tomorrow at 9:00", now()), ("Call mom".into(), Some(day + 1440 + 540)));
+        assert_eq!(parse("Rilis versi 1.30", now()), ("Rilis versi 1.30".into(), None));
+        assert_eq!(parse("Beli 12.5", now()), ("Beli 12.5".into(), None));
+        assert_eq!(parse("jam 15.30", now()), ("jam 15.30".into(), None));
+    }
+
+    #[test]
+    fn the_board_hides_finished_tasks_but_holds_a_fresh_tick_in_place() {
+        let now = Civil { year: 2026, month: 12, day: 26, hour: 9, minute: 0 };
+        let mut l = List::default();
+        let ids: Vec<u32> = ["satu", "dua", "tiga"].iter().filter_map(|t| l.add(t, now)).collect();
+        let before: Vec<u32> = l.board(&[]).iter().map(|t| t.id).collect();
+        l.toggle(before[1]);
+        assert_eq!(l.board(&[before[1]]).iter().map(|t| t.id).collect::<Vec<_>>(), before);
+        assert_eq!(l.board(&[]).iter().map(|t| t.id).collect::<Vec<_>>(), [before[0], before[2]]);
+        assert_eq!(ids.len(), 3);
     }
 }

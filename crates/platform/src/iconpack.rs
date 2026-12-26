@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
 const MAX_DEPTH: usize = 3;
@@ -70,6 +71,7 @@ struct State {
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
+static STAMP: AtomicU32 = AtomicU32::new(0);
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -120,6 +122,27 @@ pub fn configure(dir: &Path, enabled: bool) {
             s.cache.clear();
         }
     });
+}
+
+pub fn rescan() -> bool {
+    let Some(dir) = with(|s| s.dir.clone()) else { return false };
+    let found = scan(&dir);
+    let changed = with(|s| {
+        if s.index == found {
+            return false;
+        }
+        s.index = found;
+        s.cache.clear();
+        true
+    });
+    if changed {
+        STAMP.fetch_add(1, Ordering::Relaxed);
+    }
+    changed
+}
+
+pub fn stamp() -> u32 {
+    STAMP.load(Ordering::Relaxed)
 }
 
 pub fn count() -> usize {
@@ -192,6 +215,24 @@ mod tests {
         assert!(resolve(&s, "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe").is_none());
         assert!(resolve(&s, "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe").is_none());
         assert!(resolve(&s, "C:\\Apps\\Notes.exe").is_none());
+    }
+
+    #[test]
+    fn a_pack_dropped_in_later_is_found_by_a_rescan() {
+        let dir = std::env::temp_dir().join(format!("abra-iconpack-{}", std::process::id()));
+        let deep = dir.join("Some-Pack-main").join("Utilities");
+        std::fs::create_dir_all(&deep).unwrap();
+        configure(&dir, true);
+        let before = stamp();
+        assert!(!rescan());
+        assert_eq!(stamp(), before);
+        std::fs::write(deep.join("Terminal.png"), b"x").unwrap();
+        assert!(rescan());
+        assert_ne!(stamp(), before);
+        assert!(lookup("C:\\Windows\\System32\\cmd.exe").is_some_and(|p| p.ends_with("Terminal.png")));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(rescan());
+        assert!(lookup("C:\\Windows\\System32\\cmd.exe").is_none());
     }
 
     #[test]

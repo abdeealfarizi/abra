@@ -12,6 +12,7 @@ const ONE_ROW: f32 = 0.25;
 const FORGIVEN: f32 = 0.7;
 const SHARED: f32 = 0.6;
 const TINY: f32 = 0.0001;
+const FIRM: f32 = 0.7;
 
 pub fn baseline(box_h: i32, fine_line: i32, fine_ascent: i32, fine: i32) -> i32 {
     let fine = fine.max(1) as f32;
@@ -205,9 +206,33 @@ pub fn spaced(edges: &[i32], by: f32) -> Vec<i32> {
     edges.iter().enumerate().map(|(i, e)| e + ((i + 1) as f32 * by).round() as i32).collect()
 }
 
+pub fn firm(alpha: u8) -> u8 {
+    ((alpha as f32 / 255.0).powf(FIRM) * 255.0).round() as u8
+}
+
+pub fn solid(weight: i32) -> i32 {
+    match weight {
+        ..=449 => 500,
+        450..=600 => 600,
+        _ => 700,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn light_letters_get_firmer_without_touching_empty_or_full_pixels() {
+        assert_eq!((firm(0), firm(255)), (0, 255));
+        assert!((firm(128) as i32 - 157).abs() <= 1, "{}", firm(128));
+        assert!((1..=255u8).all(|a| firm(a) >= a && firm(a) >= firm(a - 1)));
+    }
+
+    #[test]
+    fn text_on_black_is_one_step_heavier() {
+        assert_eq!([400, 500, 600, 650, 700, 750].map(solid), [500, 600, 600, 700, 700, 700]);
+    }
 
     #[test]
     fn letters_are_widened_only_as_far_as_windows_still_smooths_them() {

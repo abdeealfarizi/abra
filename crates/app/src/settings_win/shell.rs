@@ -92,10 +92,7 @@ impl Win {
     }
 
     pub fn render(&mut self) {
-        let content = self.popup.content.clone();
-        if let Ok(k) = content.Children() {
-            let _ = k.RemoveAll();
-        }
+        let Ok(content) = self.comp.CreateContainerVisual() else { return };
         self.regions.clear();
         self.choices.clear();
         let look = prefs::look(Role::Themed);
@@ -104,6 +101,10 @@ impl Win {
         self.draw_bar(&content, &look);
         self.draw_side(&content, &look);
         self.draw_lights(&content);
+        if let Ok(k) = self.popup.content.Children() {
+            let _ = k.RemoveAll();
+            let _ = k.InsertAtTop(&content);
+        }
         let size = (snap(pane::WIDE * self.dpi) as i32, snap(self.high * self.dpi) as i32);
         self.sync();
         let (x, y, w, h) = self.popup.rect;

@@ -1,3 +1,4 @@
+use nacre_core::layers;
 use nacre_platform::wins::tracker;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::core::w;
@@ -65,17 +66,16 @@ unsafe extern "system" fn collect(h: HWND, lp: LPARAM) -> BOOL {
     BOOL(1)
 }
 
-const BASE_LAYERS: [&str; 8] = ["NacreEdgeStrip", "AbraMenuBar", "AbraMissionWall", "AbraMissionStage", "AbraMission", "NacreDock", "AbraNotchShadow", "AbraNotch"];
-
 fn class_of(h: HWND) -> String {
     let mut buf = [0u16; 64];
     let n = unsafe { GetClassNameW(h, &mut buf) };
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
-fn raise(h: isize) {
+fn put(h: isize, under: Option<isize>) {
+    let after = under.map_or(HWND_TOPMOST, |u| HWND(u as *mut _));
     unsafe {
-        let _ = SetWindowPos(HWND(h as *mut _), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let _ = SetWindowPos(HWND(h as *mut _), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 }
 
@@ -85,17 +85,15 @@ pub fn raise_all() {
         let _ = EnumWindows(Some(collect), LPARAM(&mut v as *mut _ as isize));
     }
     let classes: Vec<String> = v.iter().map(|h| class_of(HWND(*h as *mut _))).collect();
-    for layer in BASE_LAYERS {
-        for (h, c) in v.iter().zip(&classes) {
-            if c == layer {
-                raise(*h);
-            }
-        }
+    let now: Vec<(isize, &str)> = v.iter().copied().zip(classes.iter().map(String::as_str)).collect();
+    let stained = layers::rail_in_front(&now);
+    let mut last = None;
+    for h in layers::order(&now) {
+        put(h, last);
+        last = Some(h);
     }
-    for (h, c) in v.iter().zip(&classes).rev() {
-        if !BASE_LAYERS.contains(&c.as_str()) {
-            raise(*h);
-        }
+    if stained {
+        crate::menubar::repaint_glass();
     }
 }
 

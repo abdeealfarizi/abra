@@ -11,12 +11,15 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::{Interface, HSTRING};
 use windows_numerics::{Vector2, Vector3};
 
+const ORB_LOOK: (f32, f32, f32) = (22.0, 8.0, 0.3);
+
 pub struct Shadow {
     pub hwnd: HWND,
     comp: Compositor,
     _surface: Surface,
     stage: ContainerVisual,
     sprite: SpriteVisual,
+    orbs: Vec<SpriteVisual>,
     brushes: HashMap<(i32, i32, i32), (CompositionBrush, f32, f32)>,
     key: (i32, i32, i32),
     pub pad: f32,
@@ -52,7 +55,7 @@ impl Shadow {
             let sprite = comp.CreateSpriteVisual()?;
             sprite.SetOpacity(0.0)?;
             stage.Children()?.InsertAtTop(&sprite)?;
-            Ok(Shadow { hwnd, comp: comp.clone(), _surface: surface, stage, sprite, brushes: HashMap::new(), key: (0, 0, 0), pad, island: 0.0 })
+            Ok(Shadow { hwnd, comp: comp.clone(), _surface: surface, stage, sprite, orbs: Vec::new(), brushes: HashMap::new(), key: (0, 0, 0), pad, island: 0.0 })
         }
     }
 
@@ -115,6 +118,46 @@ impl Shadow {
                 spring(&self.comp, &o, "Size.X", w, ratio, period);
                 spring(&self.comp, &o, "Size.Y", h, ratio, period);
                 let _ = fade(&self.comp, &o, opacity, 160);
+            }
+        }
+    }
+
+    pub fn orbs(&mut self, gfx: &Gfx, rects: &[(f32, f32, f32, f32)], dpi: f32, spring_params: Option<(f32, u32)>) {
+        let shown = self.orbs.len();
+        if rects.is_empty() {
+            for s in self.orbs.drain(..) {
+                let _ = self.stage.Children().and_then(|k| k.Remove(&s));
+            }
+            return;
+        }
+        let round = rects.first().map_or(1.0, |r| r.3 / 2.0);
+        let Some((brush, m, dy)) = self.brush(gfx, round, ORB_LOOK.0 * dpi, ORB_LOOK.1 * dpi) else { return };
+        while self.orbs.len() > rects.len() {
+            if let Some(s) = self.orbs.pop() {
+                let _ = self.stage.Children().and_then(|k| k.Remove(&s));
+            }
+        }
+        while self.orbs.len() < rects.len() {
+            let Ok(s) = self.comp.CreateSpriteVisual() else { return };
+            let _ = s.SetBrush(&brush);
+            let _ = self.stage.Children().and_then(|k| k.InsertAtBottom(&s));
+            self.orbs.push(s);
+        }
+        for (i, (s, r)) in self.orbs.iter().zip(rects).enumerate() {
+            let (x, y, w, h) = (r.0 + self.pad - m, r.1 - m, r.2 + 2.0 * m, r.3 + 2.0 * m + dy);
+            match spring_params.filter(|_| i < shown) {
+                Some((ratio, period)) => {
+                    let Ok(o) = s.cast::<CompositionObject>() else { continue };
+                    for (prop, to) in [("Offset.X", x), ("Offset.Y", y), ("Size.X", w), ("Size.Y", h)] {
+                        spring(&self.comp, &o, prop, to, ratio, period);
+                    }
+                }
+                None => {
+                    let _ = s.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 });
+                    let _ = s.SetSize(Vector2 { X: w, Y: h });
+                    let by = crate::motion::Move::new(260, 160 + 30 * i as u32, crate::motion::SOFT);
+                    let _ = crate::motion::scalar_by(&self.comp, s, "Opacity", Some(0.0), ORB_LOOK.2, by);
+                }
             }
         }
     }

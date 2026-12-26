@@ -267,6 +267,7 @@ pub fn is_open() -> bool {
 
 pub fn close() {
     with(|c| c.close());
+    crate::menubar::settle();
 }
 
 pub fn test_open_picker() {
@@ -1817,6 +1818,7 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         m if m == WM_CLOSE_CC => {
             close();
+            crate::menubar::handed(crate::menubar::CTRL, lp);
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {

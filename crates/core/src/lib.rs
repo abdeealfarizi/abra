@@ -27,6 +27,7 @@ pub mod quick;
 pub mod quicklook;
 pub mod hud;
 pub mod island;
+pub mod layers;
 pub mod lens;
 pub mod airwaves;
 pub mod lift;

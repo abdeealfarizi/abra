@@ -2,6 +2,7 @@
 pub struct Line {
     pub at_ms: i64,
     pub text: String,
+    pub words: Vec<i64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -30,6 +31,29 @@ fn stamp(tag: &str) -> Option<i64> {
     }
     let ms = if frac.is_empty() { 0 } else { frac.parse::<i64>().ok()? * 10i64.pow(3 - frac.len() as u32) };
     Some(min * 60_000 + sec * 1000 + ms)
+}
+
+fn word_stamps(s: &str, start: i64) -> Vec<i64> {
+    let mut out: Vec<Option<i64>> = Vec::new();
+    let (mut pending, mut in_word, mut rest, mut any) = (None, false, s, false);
+    while let Some(c) = rest.chars().next() {
+        let tag = rest.strip_prefix('<').and_then(|r| r.find('>').and_then(|j| Some((stamp(&r[..j])?, &r[j + 1..]))));
+        if let Some((ms, after)) = tag {
+            (pending, any, rest) = (Some(ms), true, after);
+            continue;
+        }
+        if c.is_whitespace() {
+            in_word = false;
+        } else if !in_word {
+            out.push(pending.take());
+            in_word = true;
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    if let Some(first) = out.first_mut() {
+        first.get_or_insert(start);
+    }
+    if any { out.into_iter().collect::<Option<Vec<i64>>>().unwrap_or_default() } else { Vec::new() }
 }
 
 fn strip_word_stamps(s: &str) -> String {
@@ -82,14 +106,21 @@ pub fn parse(src: &str) -> Lyrics {
         if stamps.is_empty() {
             plain.push(text);
         } else {
+            let words = match stamps.as_slice() {
+                [one] => word_stamps(rest, *one),
+                _ => Vec::new(),
+            };
             for ms in stamps {
-                timed.push(Line { at_ms: ms, text: text.clone() });
+                timed.push(Line { at_ms: ms, text: text.clone(), words: words.clone() });
             }
         }
     }
     if !timed.is_empty() {
         for l in &mut timed {
             l.at_ms = (l.at_ms - offset).max(0);
+            for at in &mut l.words {
+                *at = (*at - offset).max(0);
+            }
         }
         timed.sort_by_key(|l| l.at_ms);
         return Lyrics { lines: timed, synced: true };
@@ -99,7 +130,7 @@ pub fn parse(src: &str) -> Lyrics {
         if t.is_empty() && lines.last().is_none_or(|l| l.text.is_empty()) {
             continue;
         }
-        lines.push(Line { at_ms: 0, text: t });
+        lines.push(Line { at_ms: 0, text: t, words: Vec::new() });
     }
     while lines.last().is_some_and(|l| l.text.is_empty()) {
         lines.pop();
@@ -183,6 +214,13 @@ mod tests {
             got,
             vec![(4800, "Baris satu"), (9300, "Baris dua di sini"), (13_920, "Reff"), (19_800, ""), (25_300, "Baris empat"), (29_800, "Reff")]
         );
+    }
+
+    #[test]
+    fn word_times_are_kept_only_when_every_word_has_one() {
+        let l = parse("[offset:+500]\n[00:10.00]<00:10.00>satu <00:12.50>dua\n[00:20.00]tiga <00:21.00>empat\n[00:30.00]lima <00:31.00>enam tujuh");
+        assert_eq!(l.lines.iter().map(|l| l.words.clone()).collect::<Vec<_>>(), [vec![9500, 12_000], vec![19_500, 20_500], vec![]]);
+        assert!(parse("[00:01.00][00:05.00]a <00:02.00>b").lines.iter().all(|l| l.words.is_empty()));
     }
 
     #[test]

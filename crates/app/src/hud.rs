@@ -40,7 +40,7 @@ unsafe extern "system" fn vol_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
     if code >= 0 {
         let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
         let down = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-        if crate::dock::menu::key(k.vkCode, down) || crate::quicklook::key(k.vkCode, down) || crate::finder::key(k.vkCode, down) {
+        if crate::dock::menu::key(k.vkCode, down) || crate::quicklook::key(k.vkCode, down) || crate::finder::key(k.vkCode, down) || crate::notch::key(k.vkCode, down) {
             return LRESULT(1);
         }
         let ctl = CTL.load(Ordering::Relaxed);

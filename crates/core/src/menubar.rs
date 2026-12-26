@@ -60,6 +60,10 @@ pub fn hit(placed: &[Placed], x: f32) -> Option<u32> {
     placed.iter().find(|p| x >= p.x && x < p.x + p.w).map(|p| p.id)
 }
 
+pub fn handed(under: Option<u32>, from: u32) -> Option<u32> {
+    under.filter(|id| *id != from)
+}
+
 pub fn bar_height(dpi: f32, notch_height_dp: Option<f32>) -> f32 {
     (notch_height_dp.unwrap_or(BAR_H) * dpi).round()
 }
@@ -80,6 +84,13 @@ mod tests {
         assert!(ink_is_dark(&strip(250, 250, 250)));
         assert!(ink_is_dark(&strip(200, 225, 235)));
         assert!(!ink_is_dark(&[]));
+    }
+
+    #[test]
+    fn a_click_that_closes_one_panel_opens_the_other_item() {
+        assert_eq!(handed(Some(7), 9), Some(7));
+        assert_eq!(handed(Some(9), 9), None);
+        assert_eq!(handed(None, 9), None);
     }
 
     #[test]

@@ -24,7 +24,7 @@ const ROWS: [Row; 7] = [
     Row { sym: Sym::Location, tile: [0, 122, 255], name: "Lokasi", about: "Nama Wi-Fi di sekitarmu. Posisimu tidak dibaca.", gate: Some(Access::Wifi) },
     Row { sym: Sym::Bluetooth, tile: [0, 122, 255], name: "Wi-Fi dan Bluetooth", about: "Menyalakan, mematikan, dan melihat perangkatnya.", gate: Some(Access::Radios) },
     Row { sym: Sym::Calendar, tile: [255, 59, 48], name: "Kalender", about: "Acaramu tampil di Visor. Hanya dibaca.", gate: Some(Access::Calendar) },
-    Row { sym: Sym::Bell, tile: [255, 59, 48], name: "Notifikasi", about: "Tampil di Pusat Notifikasi. Tidak disimpan atau dikirim.", gate: Some(Access::Notices) },
+    Row { sym: Sym::Bell, tile: [255, 59, 48], name: "Notifikasi", about: "Tampil di Pusat Notifikasi dan Visor. Tidak disimpan atau dikirim.", gate: Some(Access::Notices) },
     Row { sym: Sym::Keyboard, tile: [142, 142, 147], name: "Keyboard dan mouse", about: "Pintasan, tombol volume, dan gerakan Deck. Ketikanmu tidak dicatat.", gate: None },
     Row { sym: Sym::Photo, tile: [88, 86, 214], name: "Layar, suara, dan clipboard", about: "Screenshot, animasi musik, dan riwayat salin. Tetap di PC ini.", gate: None },
     Row { sym: Sym::Globe, tile: [50, 173, 230], name: "Internet", about: "Judul dan artis lagu dikirim ke lrclib.net untuk lirik. Cek versi baru di GitHub.", gate: None },

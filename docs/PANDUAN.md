@@ -1,14 +1,7 @@
 # Panduan Pengguna ABRA
 
-ABRA mengganti taskbar Windows 11 dengan pengalaman desktop modern: **Deck**, **Visor (Capsule)**, **Rail**, **Quick Search**,
-**Apps**, **Overview**, **Scene**, **Quick Panel**, dan **Screen Corners**, semuanya bergaya Crystal
-dan ringan.
-
-> [!WARNING]
-> **Akses awal (Early Access).** ABRA masih aktif dikembangkan. Bug bisa muncul, tampilan bisa berubah, dan beberapa
-> pengaturan bisa berpindah atau kembali ke bawaan di versi berikutnya. Laporkan masalah atau ide di
-> [Issues](https://github.com/abdeealfarizi/abra/issues). Sejak 0.5, ABRA bisa memperbarui dirinya sendiri
-> (Pengaturan → Umum → Tentang).
+ABRA membuat Windows 11 terasa seperti Mac: **Deck** (dock), **Visor** (notch), **Rail** (menu bar), **Finder**,
+**Pusat Notifikasi**, **Quick Search**, **Quick Panel**, **Overview**, dan **Scene**.
 
 > Panduan ini berbahasa Indonesia. Ringkasan dalam bahasa Inggris, cara build, dan informasi pengembangan ada di
 > [README](../README.md).
@@ -25,12 +18,13 @@ dan ringan.
 8. [Overview](#8-overview)
 9. [Scene](#9-scene)
 10. [Screen Corners](#10-screen-corners)
-11. [Pengaturan](#11-pengaturan)
-12. [Pintasan keyboard](#12-pintasan-keyboard)
-13. [Privasi dan keamanan](#13-privasi-dan-keamanan)
-14. [Pemecahan masalah](#14-pemecahan-masalah)
-15. [Batasan yang diketahui](#15-batasan-yang-diketahui)
-16. [Mencopot pemasangan](#16-mencopot-pemasangan)
+11. [Finder, Pusat Notifikasi, dan jendela](#11-finder-pusat-notifikasi-dan-jendela)
+12. [Pengaturan](#12-pengaturan)
+13. [Pintasan keyboard](#13-pintasan-keyboard)
+14. [Privasi dan keamanan](#14-privasi-dan-keamanan)
+15. [Pemecahan masalah](#15-pemecahan-masalah)
+16. [Batasan yang diketahui](#16-batasan-yang-diketahui)
+17. [Mencopot pemasangan](#17-mencopot-pemasangan)
 
 ## 1. Memasang dan memulai
 
@@ -91,7 +85,7 @@ hanya disembunyikan selama ABRA berjalan (bisa dimatikan di Pengaturan → Umum 
   diletakkan di atas pelat putih. Matikan di Pengaturan → DECK bila ingin ikon asli Windows.
 - **Pratinjau jendela:** diamkan kursor di atas ikon app yang berjalan. Klik pratinjau untuk membuka jendelanya.
 - **Zoom:** ikon membesar saat kursor lewat; ukuran, jarak, zoom, dan jarak dari tepi diatur di tab **Ukuran**.
-- **Paket ikon (opsional):** letakkan folder berisi PNG ikon (mis. koleksi ikon pilihanmu) di `%APPDATA%\ABRA\iconpack`. ABRA mencocokkan app Windows yang punya padanan jelas dengan nama berkas di folder itu: Explorer → `Finder`, Kalkulator → `Calculator`, Notepad → `TextEdit`, Task Manager → `Activity Monitor`, Terminal/CMD/PowerShell → `Terminal`, Pengaturan → `System Settings`, Microsoft Store → `App Store`, Mail, Calendar, Maps, Photos, Weather, dan sebagainya, serta tombol Apps → `Apps`. Browser dan app pihak ketiga tidak pernah diganti. Ikon dari paket tampil apa adanya (tanpa pelat dan gaya tambahan) di Deck, Quick Search, dan Apps. Ikon yang Anda pilih manual lewat "Ubah ikon…" selalu menang. Matikan di Pengaturan → Tampilan → "Paket ikon". ABRA **tidak membawa** ikon apa pun; Anda memasang paketnya sendiri dan bertanggung jawab atas lisensinya.
+- **Paket ikon (opsional, langkahnya di [Paket ikon](#paket-ikon)):** letakkan folder berisi PNG ikon (mis. koleksi ikon pilihanmu) di `%APPDATA%\ABRA\iconpack`. ABRA mencocokkan app Windows yang punya padanan jelas dengan nama berkas di folder itu: Explorer → `Finder`, Kalkulator → `Calculator`, Notepad → `TextEdit`, Task Manager → `Activity Monitor`, Terminal/CMD/PowerShell → `Terminal`, Pengaturan → `System Settings`, Microsoft Store → `App Store`, Mail, Calendar, Maps, Photos, Weather, dan sebagainya, serta tombol Apps → `Apps`. Browser dan app pihak ketiga tidak pernah diganti. Ikon dari paket tampil apa adanya (tanpa pelat dan gaya tambahan) di Deck, Quick Search, dan Apps. Ikon yang Anda pilih manual lewat "Ubah ikon…" selalu menang. Matikan di Pengaturan → Tampilan → "Paket ikon". ABRA **tidak membawa** ikon apa pun; Anda memasang paketnya sendiri dan bertanggung jawab atas lisensinya.
 - **Tumpukan Unduhan** (sebelum tempat sampah): klik untuk melihat 10 berkas terbaru di folder Unduhan dan membukanya, atau pilih "Buka folder Unduhan". Berkas yang masih diunduh disembunyikan. Bisa dimatikan di Pengaturan → Deck.
 - **App terakhir dipakai:** tiga app yang baru saja Anda tutup (bukan sematan) tetap muncul di akhir daftar app agar mudah dibuka lagi; daftarnya disimpan di `recents.txt`. Bisa dimatikan di Pengaturan → Deck.
 - **Tooltip** nama ikon berekor kecil yang menunjuk ke ikon.
@@ -101,147 +95,74 @@ hanya disembunyikan selama ABRA berjalan (bisa dimatikan di Pengaturan → Umum 
 
 **Gaya ikon:** Pengaturan → Tampilan → *Gaya ikon* mengubah semua ikon Deck, tombol Apps, dan grid Apps: **Gelap** menggelapkan latar ikon, **Bening** membuatnya abu-abu kaca tembus pandang, **Berwarna** memetakan warna ikon ke satu warna tint (Biru, Ungu, Merah Muda, Oranye, Hijau). Ikon yang Anda ganti sendiri tidak ikut berubah.
 
+### Paket ikon
+
+ABRA tidak membawa ikon buatan orang lain. ABRA hanya membaca paket yang Anda unduh sendiri.
+
+1. Unduh paket berisi ikon PNG, misalnya [macOS-26-Icons](https://github.com/zagnut531/macOS-26-Icons)
+   (*Code → Download ZIP*).
+2. Ekstrak ZIP-nya.
+3. Di ABRA, buka Pengaturan → Tampilan → *Folder paket ikon*, lalu pindahkan folder hasil ekstrak ke sana.
+4. Klik lagi jendela Pengaturan. Ikon di Deck berganti tanpa membuka ulang ABRA.
+
+Paket itu proyek pihak ketiga. Repo-nya tidak punya berkas lisensi dan isinya ikon asli milik Apple Inc. ABRA tidak
+menyimpan, menyertakan, atau mendukung paket itu, jadi izin pemakaiannya urusan Anda dengan pemiliknya. Jangan
+membagikannya sebagai bagian dari ABRA.
+
 ## 3. Visor
 
-Pil kecil di tengah atas layar dengan bayangan tipis di bawahnya. Materialnya (**Blur**, **Crystal**, atau **Hitam**)
-dipilih lewat *Material Visor* di Pengaturan → Tampilan; teksnya selalu putih.
+Notch di tengah atas layar. Pilih **Visor** (menempel di tepi) atau **Capsule** (mengambang) di Pengaturan → Visor →
+**Bentuk**.
 
-**Saat diam** Visor menampilkan **sapaan & info** yang berganti pelan tiap ±9 detik: sapaan ("Selamat malam, Kreativa",
-hanya tulisan di tengah), jam, tanggal, dan baterai (ikon di kiri, nilai di kanan). Di Pengaturan → Visor → *Saat Visor
-diam* → **Tampilkan** ada tiga pilihan: **Sapaan & info**, **Musik & lirik**, dan **Kosong**; di sana juga **Nama
-panggilan** dan **Teks sapaan**.
+**Saat diam** Visor menampilkan sampul dan baris lirik kalau ada musik. Kalau tidak ada, isinya sesuai pilihan di
+Pengaturan → Visor → **Saat Visor diam**: sapaan dan info, musik dan lirik, atau kosong. Untuk sapaan dan info, **Modul
+Capsule** mengatur isinya (sapaan, jam, tanggal, baterai, status sistem, Wi-Fi, agenda), urutannya, dan apakah tampil
+bergantian atau berdampingan.
 
-**Modul Capsule** (Pengaturan → Visor → *Modul Capsule*, muncul bila *Tampilkan* = Sapaan & info) mengatur isi Visor dan
-Capsule saat diam:
+**Membuka:** diamkan kursor di Visor atau klik. Visor menampilkan satu hal dalam satu waktu. Tombol bulat di bawahnya
+berpindah ke yang lain, begitu juga panah kiri dan kanan. `Esc` atau klik di luar menutupnya.
 
-- **Modul**: Sapaan, Jam, Tanggal, Baterai, Status sistem (CPU dan RAM), Wi‑Fi (nama jaringan), dan Agenda berikutnya
-  (acara hari ini dari Kalender Windows). Nyalakan atau matikan tiap modul; modul yang menyala selalu di atas dan bisa
-  diurutkan dengan tombol **↑ ↓**. Modul yang datanya tidak ada (misalnya Baterai di PC desktop, atau Wi‑Fi saat memakai
-  kabel) dilewati. Bila semua modul mati, Visor kosong saat diam.
-- **Tata letak**: **Bergantian** menampilkan satu modul yang berganti tiap ±9 detik. **Berdampingan** menampilkan dua
-  sekaligus di Capsule yang sedikit lebih lebar: modul pertama tetap di kiri, sisanya bergantian di kanan. Paling banyak
-  dua modul tampil bersamaan, dan bila *Ukuran* Visor di bawah 90% tampilannya kembali satu per satu.
-- **Hiasan**: **Tidak ada**, **Titik aksen** (titik kecil berwarna aksen di kiri), atau **Kilau tepi** (cahaya lembut
-  berwarna aksen di bagian bawah Visor saat diam).
+| Tampilan | Yang bisa dilakukan |
+|---|---|
+| **Musik** | Klik baris lirik untuk melompat ke sana, gulir untuk mengintip, klik sampul untuk jeda. Lompat hanya jalan di pemutar yang mengizinkannya |
+| **Fokus** | Putar jarum untuk mengatur menit, lalu **Mulai**. Satu sesi berisi empat putaran dengan istirahat. Total hari ini tampil sebelum mulai |
+| **Tugas** | Centang tugas, tulis tugas baru. Waktu di awal teks menjadikannya pengingat |
+| **Rak** | Tempat menaruh berkas sementara. Seret keluar saat dibutuhkan, atau pilih **Kirim ke HP** dan **Ubah** |
+| **Pesan** | Muncul kalau ada notifikasi. **Balas**, **Buka**, salin kode OTP, atau geser kartunya untuk membuang |
+| **Unduhan** | Muncul saat ada unduhan dari Microsoft Store, Steam, atau browser |
+| **Rapat** | Muncul 10 menit sebelum rapat di Kalender Windows, dengan tombol **Gabung** kalau ada tautannya |
 
-Aktivitas (rapat, musik, fokus, unduhan, pill) tetap lebih penting dan menggantikan modul selama berlangsung.
+### Notifikasi di Visor
 
-**Musik & lirik:** selama ada lagu (diputar maupun dijeda), Visor diam melebar dan sedikit turun: sampul kecil dengan
-ikon app pemutarnya (Spotify, browser, Media Player…) di sudutnya, tombol **mundur · putar/jeda · maju** di bawah sampul,
-dan lirik di kanan dengan gaya yang sama seperti tab Putar (baris aktif tebal, baris lain redup dan buram, bergulir naik).
-Tombolnya bisa langsung diklik; diam di atas tombol tidak membuka panel. Diam atau klik di bagian lain membuka panel
-seperti biasa. Lagu tanpa lirik tersinkron menampilkan judul dan artis.
+Notifikasi dari aplikasi apa pun bisa muncul di Visor. Pengaturan → Visor → Notifikasi → **Tampil di Visor** punya pilihan:
 
-**Aktivitas** yang sedang berlangsung menggantikan sapaan, dari yang paling penting: berkas sedang diseret ke Visor → timer
-yang tinggal di bawah 1 menit → unduhan → lirik → lagu (sampul + visualizer berwarna sampul) → baterai baru mulai diisi → timer
-berjalan → jumlah berkas di Rak. Titik **oranye** (mikrofon) atau **hijau** (kamera) kecil muncul di tepi kanan bila ada
-app yang sedang memakainya.
+- **Dengan isi**: nama aplikasi, pengirim, dan isi pesannya;
+- **Nama aplikasi**: hanya logo dan nama aplikasinya, isinya disembunyikan;
+- **Mati**.
 
-**Membuka panel:** diamkan kursor di Visor ±0,3 detik (atau klik, bila *Buka otomatis saat kursor di Visor* dimatikan).
-Panel menutup sendiri sesaat setelah kursor keluar. Panel punya tiga tab (klik, atau gulir mouse untuk berpindah):
+**Pilihan per aplikasi** mengaturnya satu per satu. ABRA perlu izin Windows untuk membaca notifikasi; tombolnya ada di
+halaman yang sama. **Balas** memakai kolom balas milik Windows.
 
-- **Putar**: kartu lagu (sampul, judul, artis, penggeser posisi yang bisa diseret, mundur · putar/jeda · maju) dan
-  **lirik besar**: baris yang sedang dinyanyikan tebal dan terang, baris sebelum/sesudahnya redup dan sedikit buram, dan
-  isinya bergulir naik saat baris berganti.
-- **Rak**: berkas yang Anda taruh di Visor. Klik untuk membuka; klik kanan untuk *Tampilkan di folder*, *Salin jalur*,
-  atau *Hapus dari Rak*; **Kosongkan** menghapus semuanya dari Rak. Rak hanya menyimpan **jalur** berkas (isinya tidak
-  disalin) dan kosong lagi saat ABRA ditutup.
-- **Sesi Fokus** (halaman Timer): kotak kiri berisi kategori **Kerja**, **Belajar**, **Baca**, dan **Kustom** (namanya bisa
-  Anda isi di Pengaturan → Visor → Sesi fokus), cincin progres, sisa waktu, dan tombol −5 menit · mulai/jeda · ulang · +5 menit.
-  Tiap kategori punya durasi fokus dan istirahat sendiri; tombol −5/+5 mengubah durasi kategori yang aktif dan langsung
-  disimpan, atau atur semuanya lewat slider di Pengaturan → Visor → Sesi fokus (istirahat 0 berarti tanpa istirahat).
-  Sesi berjalan dalam 4 putaran: fokus → istirahat otomatis → fokus berikutnya, dengan pill pemberitahuan di Visor tiap
-  pergantian. Sesi tetap berjalan bila ABRA dibuka ulang. Kotak kanan **Hari ini** menunjukkan total menit fokus, jumlah
-  sesi, kategori terbanyak, dan grafik 7 hari; tombol **Kalender ›** menukarnya dengan kalender. Riwayat tersimpan di
-  `focus_log.txt` di perangkat Anda saja.
-- **Kalender** (tombol **Kalender ›** di halaman Sesi Fokus): **kalender** horizontal: bulan,
-  lima tanggal di sekitar tanggal terpilih (hari ini berwarna aksen), dan acara tanggal itu dari Kalender Windows
-  ("Tidak ada acara hari ini" bila kosong). Klik tanggal untuk melihat acaranya; kalender kembali ke hari ini saat panel
-  ditutup.
+### Lirik
 
-Di kanan atas panel ada baterai dan tombol Pengaturan ABRA.
+Sumber lirik, berurutan: berkas `.lrc` milikmu di `%APPDATA%\ABRA\lyrics` (`Artis - Judul.lrc` atau `Judul.lrc`), hasil
+pencarian yang tersimpan, lalu [LRCLIB](https://lrclib.net). Pencarian online bisa dimatikan di Pengaturan → Visor →
+Lirik. Lagu yang tidak ditemukan dicoba lagi setelah 3 hari.
 
-**Menyeret berkas ke Visor:** saat berkas dari Explorer diseret ke Visor, muncul lima zona: **Simpan ke Rak**,
-**Kirim** (ke HP, lihat di bawah), **Salin ke…** (pilih folder, lalu disalin dengan jendela salin Windows), **Buka
-dengan…** (dialog "Buka dengan" Windows untuk berkas pertama), dan **Aksi cepat**.
+### Tugas dan pengingat
 
-**Aksi cepat:** setelah berkas ditaruh di zona ini, tab Rak menampilkan empat tombol: **Kecilkan gambar 50%**, **Jadikan JPG**,
-**Jadikan PNG** (khusus gambar: PNG, JPG, BMP, GIF, WEBP, TIFF), dan **Kompres jadi ZIP** (semua jenis berkas). Hasilnya
-disimpan di folder yang sama dengan nama baru, misalnya `foto (kecil).png` atau `Arsip.zip`; berkas asli tidak diubah dan
-nama yang sudah ada tidak ditimpa. Pill di Visor memberi tahu bila sudah selesai. ZIP memakai `tar.exe` bawaan Windows.
+`Ctrl+Alt+N` menambah tugas dari mana saja. Contoh pengingat: `15:30 rapat tim`, `10m minum`, `2j istirahat`,
+`besok 08:00 kirim laporan`. Kalau Visor mati atau kamu sedang layar penuh, pengingat muncul sebagai balon di area tray.
+Tugas disimpan di `%APPDATA%\ABRA\todo.txt`.
 
-### Kirim ke HP
+### Menyeret berkas dan kirim ke HP
 
-Taruh berkas di zona **Kirim** (atau klik kanan berkas di Rak → **Kirim ke HP**). Tab Rak menampilkan **kode QR**.
-Arahkan kamera HP (Android atau iPhone, tanpa aplikasi tambahan) ke QR itu, buka tautannya, lalu ketuk **Unduh** di
-halaman yang muncul. Kemajuan tampil di kartu dan di Visor tertutup (busur hijau dengan panah ke atas), lalu
-"Terkirim ✓".
+Seret berkas ke Visor, lalu lepas di salah satu tujuan: **Simpan** (ke Rak), **Kirim ke HP**, atau **Ubah** (JPG, PNG,
+setengah ukuran, atau ZIP). Hasil **Ubah** disimpan di folder yang sama dengan nama baru; berkas asli tidak berubah.
 
-- Laptop dan HP harus tersambung ke **Wi-Fi/jaringan yang sama**.
-- Saat pertama dipakai, Windows Firewall bisa menanyakan izin untuk ABRA: pilih **Jaringan pribadi** agar HP bisa
-  mengunduh.
-- Sesi berakhir saat **Batal** (atau **Tutup** setelah selesai) diklik, setelah 15 menit tanpa aktivitas, atau saat ABRA ditutup.
-- Matikan zona ini lewat Pengaturan → Visor → Aktivitas → "Kirim ke HP lewat QR (Wi-Fi yang sama)".
-
-Perilaku (tetap, menimpa, sembunyi otomatis, saat tertimpa) dan kebulatan sudut diatur di Pengaturan → Visor; Visor bisa
-dimatikan dengan **Aktifkan Visor**.
-
-### Unduhan di Visor
-
-Saat ada unduhan berjalan, Visor tertutup sedikit memanjang: **ikon app pengunduh** di kiri (Microsoft Store, Steam, atau
-browser yang mengunduh, mis. Brave), dan di kanan **busur hijau** yang terisi searah jarum jam dari ±jam 8 sampai ±jam 4
-dengan panah unduh di tengahnya. Angka di bawahnya adalah **persen** (tanpa tanda %).
-
-- **Microsoft Store** dan **Steam** memberi persen yang sebenarnya.
-- **Browser** tidak memberi tahu ukuran total, jadi busurnya **berputar** dan angkanya menunjukkan ukuran yang sudah
-  terunduh (mis. `26M`). ABRA mengenali berkas sementara `.crdownload` / `.part` di folder Unduhan.
-- Saat selesai, busur penuh dengan tanda centang tampil ±3 detik.
-
-Matikan lewat Pengaturan → Visor → Aktivitas → "Tampilkan unduhan (Store, Steam, peramban)".
-
-### Lirik di Visor
-
-Saat lagu diputar dan liriknya tersedia, Visor tertutup menampilkan **baris lirik yang sedang dinyanyikan** di tengah, di
-antara sampul (kiri) dan visualizer (kanan); barisnya berganti mengikuti posisi lagu. Tab **Putar** di Visor terbuka
-menampilkan lirik besar seperti di atas.
-
-Sumber lirik, berurutan:
-1. **Berkas `.lrc` Anda sendiri** di `%APPDATA%\ABRA\lyrics`, bernama `Artis - Judul.lrc` atau `Judul.lrc` (huruf besar/kecil
-   tidak berpengaruh). Buka foldernya lewat Pengaturan → Visor → Lirik → "Folder lirik (.lrc)".
-2. **Cache** hasil pencarian sebelumnya.
-3. **LRCLIB online** (bila diizinkan, aktif bawaan). Lagu yang tidak ditemukan dicoba lagi setelah 3 hari.
-
-Lirik tanpa cap waktu hanya tampil di kartu Lirik. Baris lirik di Visor tertutup bisa dimatikan lewat "Tampilkan lirik di Visor".
-
-### Tab Tugas dan pengingat
-
-Halaman **Tugas** berisi daftar tugas Anda dengan angka besar jumlah yang sudah selesai. Klik sebuah tugas untuk mencentangnya;
-**Hapus yang selesai** membersihkan yang sudah dicentang. Tombol **Tambah tugas** (atau `Ctrl+Alt+N` dari mana saja) berubah
-menjadi kolom ketik langsung di Visor: ketik lalu tekan Enter (kolomnya tetap terbuka untuk tugas berikutnya), Esc untuk menutup.
-Saat Anda mengetik, Visor langsung menampilkan jam pengingat yang dikenali. Bila Visor dimatikan, `Ctrl+Alt+N` membuka Quick Search
-dalam mode **Tugas** sebagai gantinya.
-
-Pindah halaman Visor (Putar, Rak, Timer, Tugas) lewat titik di bagian bawah atau roda mouse; tiap halaman punya warnanya sendiri.
-
-Waktu di awal teks menjadikannya pengingat:
-- `15:30 rapat tim` – hari ini pukul 15.30 (besok bila jamnya sudah lewat), `09.15` juga bisa;
-- `10m minum` / `2j istirahat` – sepuluh menit / dua jam dari sekarang;
-- `besok 08:00 kirim laporan` – besok pagi; awalan `ingatkan` boleh dipakai.
-
-Saat jatuh tempo, Visor menampilkan pill pengingat yang menetap sampai diklik (klik membuka tab Tugas). Bila Visor mati atau Anda
-sedang layar penuh, pengingat muncul sebagai balon di area tray. Tugas disimpan di `%APPDATA%\ABRA\todo.txt`.
-
-### Pill dan konteks
-
-Pill adalah kabar singkat di Visor: pengingat, pembaruan, dan perangkat yang tersambung atau terputus (earbuds, mouse, keyboard
-Bluetooth, flashdisk). Klik pill untuk menindaklanjutinya (mis. membuka flashdisk), klik kanan untuk menutupnya. Pilih yang ingin
-tampil di Pengaturan → Visor → **Pill & Konteks**. Di sana juga ada **Aurora warna album**: saat musik main, gelombang cahaya
-lembut berwarna sampul album bergerak di bagian bawah Visor dan Capsule, naik-turun mengikuti bass, vokal, dan treble.
-
-### Ukuran dan jarak
-
-Pengaturan → Visor → **Ukuran Visor** (80–130%) mengubah besar Visor dan Capsule. Untuk bentuk Capsule ada **Jarak dari tepi atas**.
-Berganti Visor ↔ Capsule memakai animasi "tetesan air".
+Untuk **Kirim ke HP**, arahkan kamera HP ke kode QR, buka tautannya, lalu ketuk **Unduh**. HP dan PC harus di Wi-Fi yang
+sama. Kalau Windows Firewall bertanya, pilih **Jaringan pribadi**. Sesi berakhir saat kamu menutupnya, setelah 15 menit
+tanpa aktivitas, atau saat ABRA ditutup.
 
 ## 4. Rail
 
@@ -269,7 +190,7 @@ Rail aktif secara bawaan. Matikan atau nyalakan di Pengaturan → Umum → **Akt
 tanpa memesan ruang), atau **Pintar** (Rail menyingkir saat tertutup jendela yang dimaksimalkan dan muncul lagi saat kursor menyentuh
 tepi atas layar).
 
-**Sisi kanan** (dari kanan ke kiri): jam (klik membuka Pusat Notifikasi Windows), **Quick Panel**, **Quick Search**, Wi-Fi, baterai
+**Sisi kanan** (dari kanan ke kiri): jam (klik membuka [Pusat Notifikasi](#11-finder-pusat-notifikasi-dan-jendela)), **Quick Panel**, **Quick Search**, Wi-Fi, baterai
 (klik membuka pengaturan Windows terkait). Ada ikon Scene saat fiturnya aktif.
 
 **Menu Wi-Fi:** klik ikon Wi-Fi untuk membuka menu: sakelar Wi-Fi, **Jaringan Dikenal** (lingkaran biru = tersambung,
@@ -313,7 +234,7 @@ Bila ada app yang sedang memakai **mikrofon** (titik oranye) atau **kamera** (ti
 
 ## 6. Quick Search
 
-`Ctrl+Space` atau ikon kaca pembesar di Rail. Quick Search muncul memudar sebagai kapsul "Quick Search Search". Arahkan kursor ke atasnya: kapsul memendek dan empat tombol bulat muncul di kanan (Apps, Berkas, Aksi, Papan Klip); menunjuk sebuah tombol menampilkan nama mode dan pintasannya di kapsul. Memilih mode membuat kapsul melebar menelan tombol, lalu panel tumbuh ke bawah dan isinya memudar masuk. Begitu Anda mengetik, kapsul berubah menjadi panel hasil.
+`Ctrl+Space` atau ikon kaca pembesar di Rail. Quick Search muncul memudar sebagai kapsul "Quick Search". Arahkan kursor ke atasnya: kapsul memendek dan empat tombol bulat muncul di kanan (Apps, Berkas, Aksi, Papan Klip); menunjuk sebuah tombol menampilkan nama mode dan pintasannya di kapsul. Memilih mode membuat kapsul melebar menelan tombol, lalu panel tumbuh ke bawah dan isinya memudar masuk. Begitu Anda mengetik, kapsul berubah menjadi panel hasil.
 
 **Mencari:** ketik nama aplikasi (fuzzy, inisial didukung), ekspresi hitung seperti `12*(3+4)`, nama berkas, atau nama aksi. Hasil dikelompokkan: kalkulator, aplikasi, aksi, berkas, lalu baris **Cari di web**. Chip **Aplikasi / Berkas Saya / Aksi** di bawah kolom input menyaring jenis hasil. Panah atas/bawah memilih, `Enter` membuka, `Esc` membersihkan input lalu menutup. Baris web membuka Google di browser Anda **hanya bila dipilih**; ABRA sendiri tidak mengirim apa pun lewat jaringan.
 
@@ -369,7 +290,7 @@ kartu miring di strip samping layar, lengkap dengan lencana ikon. **Kartu itu hi
   Hanya untuk app yang mendaftarkan sesi media Windows.
 - **Ikon desktop:** sembunyi, otomatis (tampil saat panggung kosong), atau tampil.
 - **Program dikecualikan:** tulis potongan jalur atau nama exe (satu per baris, huruf kecil) di `stage_exclude.txt` pada folder
-  konfigurasi ABRA (lihat [Pengaturan](#11-pengaturan)). Jendela program itu tidak pernah diparkir.
+  konfigurasi ABRA (lihat [Pengaturan](#12-pengaturan)). Jendela program itu tidak pernah diparkir.
 
 App yang berjalan sebagai Administrator tidak bisa dipindah oleh proses biasa, jadi Scene membiarkannya apa adanya.
 
@@ -379,9 +300,36 @@ Pengaturan → Jendela → **Screen Corners**. Klik tombol tiap sudut untuk berp
 Tampilkan Desktop, Scene, Pusat Notifikasi, Kunci Layar. Aksi berjalan setelah kursor diam di sudut sekitar 0,25 detik dan
 diabaikan saat tombol mouse ditekan, jadi aman saat menyeret jendela.
 
-## 11. Pengaturan
+## 11. Finder, Pusat Notifikasi, dan jendela
 
-Jendela Pengaturan ABRA bergaya panel pengaturan modern: sidebar berikon warna di kiri dan halaman berisi kartu grup di kanan (gulir dengan roda mouse bila isinya panjang). Tutup jendela dengan tombol **✕** di kanan atas, lampu merah di kiri atas, atau `Esc`; judul bisa diseret. Di sidebar ada kolom **Cari** (ketik untuk menyaring halaman; `Enter` membuka yang pertama, `Esc` menghapus) dan kartu akun Windows; tombol **◀ ▶** di bilah judul kembali/maju antar halaman yang sudah dibuka.
+**Finder** menggantikan File Explorer saat membuka folder. Matikan di Pengaturan → Umum → **Finder ABRA menggantikan File
+Explorer**.
+
+| Pintasan di Finder | Aksi |
+|---|---|
+| `Ctrl+1` … `Ctrl+4` | Tampilan ikon, daftar, kolom, galeri |
+| `Spasi` | Pratinjau (Quick Look), juga jalan di Explorer |
+| `Enter` / `Ctrl+O` | Ganti nama / buka |
+| `Ctrl+N` / `Ctrl+Shift+N` | Jendela baru / folder baru |
+| `Ctrl+F` / `Ctrl+I` | Cari / info |
+| `Ctrl+Backspace` / `Ctrl+Z` | Pindah ke Sampah / urungkan |
+
+Salin, pindah, dan hapus dikerjakan oleh Windows sendiri, jadi bisa diurungkan dan yang dihapus masuk Recycle Bin.
+
+**Pusat Notifikasi** terbuka saat jam di Rail diklik. Isinya notifikasi Windows yang dikelompokkan per aplikasi dan widget.
+**Edit Widget** menambah, memindah, dan menghapus widget. Widget juga bisa ditaruh di desktop.
+
+**Tombol merah, kuning, hijau** menutup, mengecilkan, dan membesarkan jendela aktif. Diamkan kursor di tombol hijau untuk
+membagi layar.
+
+**Screenshot:** `Alt+Shift+3` untuk layar, `Alt+Shift+4` untuk area, `Alt+Shift+5` untuk menunya.
+
+**Mode Game** membuat ABRA menyingkir saat ada game layar penuh. **Kursor ala Mac**, **suara antarmuka**, dan **menu klik
+kanan desktop** bisa dinyalakan atau dimatikan di Pengaturan → Umum.
+
+## 12. Pengaturan
+
+Jendela Pengaturan ABRA bergaya panel pengaturan modern: sidebar berikon warna di kiri dan halaman berisi kartu grup di kanan (gulir dengan roda mouse bila isinya panjang). Tutup jendela dengan lampu merah di kiri atas atau `Ctrl+W`; judul bisa diseret. Di sidebar ada kolom **Cari** (ketik untuk menyaring halaman; `Enter` membuka yang pertama, `Esc` menghapus) dan kartu akun Windows; tombol **◀ ▶** di bilah judul kembali/maju antar halaman yang sudah dibuka.
 
 | Halaman | Isi |
 |---|---|
@@ -463,7 +411,7 @@ Semua perubahan langsung berlaku. Berkas konfigurasi ada di folder `%APPDATA%\AB
 `--add-app <jalur>`, dan `--set-icon <app|start> <gambar>`. Variabel lingkungan `NACRE_CONFIG_DIR` memakai folder konfigurasi lain
 (sekaligus menjadi instance terpisah).
 
-## 12. Pintasan keyboard
+## 13. Pintasan keyboard
 
 | Pintasan | Aksi |
 |---|---|
@@ -471,6 +419,7 @@ Semua perubahan langsung berlaku. Berkas konfigurasi ada di folder `%APPDATA%\AB
 | `Ctrl+Shift+Space` | Apps |
 | `Ctrl+Alt+N` | Tambah tugas atau pengingat (Quick Search mode Tugas) |
 | `Ctrl+↑` | Overview |
+| `Alt+Shift+3` / `4` / `5` | Screenshot layar, area, atau menu |
 | `Alt+Tab` | Pengalih ABRA (hanya saat Scene aktif) |
 | `` Alt+` `` / `` Alt+Shift+` `` | Pindah ke jendela berikut / sebelumnya dari app yang sama |
 | `Ctrl+Alt+H` | Sembunyikan (minimalkan) semua jendela app aktif |
@@ -481,7 +430,7 @@ Semua perubahan langsung berlaku. Berkas konfigurasi ada di folder `%APPDATA%\AB
 Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak bekerja, mungkin sudah dipakai program lain (tercatat di
 `abra.log`).
 
-## 13. Privasi dan keamanan
+## 14. Privasi dan keamanan
 
 - **Tanpa telemetri.** ABRA tidak mengumpulkan atau mengirim data pemakaian.
 - **Cek pembaruan.** Kira-kira tiap 12 jam ABRA membaca daftar rilis publik dari `api.github.com`; tidak ada data tentang Anda yang
@@ -493,6 +442,8 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
 - **Data lokal.** Pengaturan, sematan, dan log disimpan di `%APPDATA%\ABRA`. Tidak ada data yang dikumpulkan.
 - **Unduhan di Visor.** ABRA hanya membaca nama dan ukuran berkas sementara di folder Unduhan, antrean pemasangan Microsoft
   Store milik Windows, dan berkas status Steam (`appmanifest_*.acf`); isi berkas tidak dibuka dan tidak ada yang dikirim.
+- **Notifikasi.** Dengan izinmu, ABRA membaca notifikasi yang sedang ditampilkan Windows untuk Pusat Notifikasi dan Visor.
+  Isinya tidak ditulis ke disk dan tidak dikirim ke mana pun.
 - **Wi-Fi dan Bluetooth.** Daftar jaringan dan perangkat dibaca dari Windows saat menunya dibuka dan tidak disimpan.
 - **Kirim ke HP.** Selama sesi Kirim, ABRA membuka server web kecil sementara di alamat jaringan lokal laptop (port
   acak, tautan berisi kode acak). Hanya berkas yang Anda taruh yang bisa diunduh, hanya dari perangkat di jaringan
@@ -521,7 +472,7 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
 - Perangkat lunak ini disediakan **apa adanya** tanpa jaminan (lihat [LICENSE](../LICENSE.md)). Kode sumbernya terbuka untuk
   diperiksa.
 
-## 14. Pemecahan masalah
+## 15. Pemecahan masalah
 
 | Masalah | Solusi |
 |---|---|
@@ -541,7 +492,7 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
 | Teks di Visor, Rail, atau Pengaturan berubah jadi huruf acak | Sudah diperbaiki di 0.6.2. Penyebabnya font *Inter* lain yang terpasang di Windows bercampur dengan font bawaan ABRA; sejak 0.6.2 font bawaan bernama *ABRA Inter* sehingga tidak bisa bentrok. |
 | Melaporkan bug | Sertakan versi Windows, langkah mengulang, dan isi `abra.log` pada Issues proyek. |
 
-## 15. Batasan yang diketahui
+## 16. Batasan yang diketahui
 
 - **Beberapa layar** (baru di 0.6.0): Deck, Rail, Visor, dan widget desktop bisa ditaruh di layar mana pun
   lewat **Tampilkan di** (Utama, Layar 1, Layar 2, …; layar dinomori dari kiri ke kanan). Bila layar yang dipilih dicabut,
@@ -558,7 +509,7 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
 - "Paksa Keluar" membuka Task Manager.
 - Diuji pada Windows 11 dengan satu layar utama.
 
-## 16. Mencopot pemasangan
+## 17. Mencopot pemasangan
 
 - **Installer:** Pengaturan Windows → Aplikasi → ABRA → Copot. Installer menghentikan ABRA, memulihkan taskbar, dan menghapus entri
   mulai otomatis.

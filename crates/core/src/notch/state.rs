@@ -1,23 +1,5 @@
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tab {
-    Play,
-    Shelf,
-    Timer,
-    Todo,
-}
-
-impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Play, Tab::Shelf, Tab::Timer, Tab::Todo];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Tab::Play => "Putar",
-            Tab::Shelf => "Rak",
-            Tab::Timer => "Timer",
-            Tab::Todo => "Tugas",
-        }
-    }
-}
+use super::feed::Now;
+use super::scene::{card_size, idle, panel_size, Card, Idle, Scene, PAD, RADIUS, WIDTH};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenOn {
@@ -29,7 +11,7 @@ pub enum OpenOn {
 pub enum Mode {
     Rest,
     Peek,
-    Open(Tab),
+    Open,
     Drop,
 }
 
@@ -39,7 +21,6 @@ pub enum Event {
     Leave,
     Dwell,
     Click,
-    SelectTab(Tab),
     DragEnter,
     DragLeave,
     Dropped,
@@ -51,119 +32,113 @@ pub fn step(mode: Mode, ev: Event, open_on: OpenOn, hovering: bool) -> Mode {
     match (mode, ev) {
         (_, Event::DragEnter) => Mode::Drop,
         (Mode::Drop, Event::DragLeave) => rest,
-        (Mode::Drop, Event::Dropped) => Mode::Open(Tab::Shelf),
+        (Mode::Drop, Event::Dropped) => Mode::Open,
         (Mode::Drop, _) => Mode::Drop,
         (Mode::Rest, Event::Enter) => Mode::Peek,
         (Mode::Peek, Event::Leave) => Mode::Rest,
-        (Mode::Peek, Event::Dwell) if open_on == OpenOn::Hover => Mode::Open(Tab::Play),
-        (Mode::Rest | Mode::Peek, Event::Click) => Mode::Open(Tab::Play),
-        (Mode::Open(_), Event::SelectTab(t)) => Mode::Open(t),
-        (Mode::Open(_), Event::Leave) => Mode::Rest,
-        (Mode::Open(_), Event::Escape) => rest,
+        (Mode::Peek, Event::Dwell) if open_on == OpenOn::Hover => Mode::Open,
+        (Mode::Rest | Mode::Peek, Event::Click) => Mode::Open,
+        (Mode::Open, Event::Leave) => Mode::Rest,
+        (Mode::Open, Event::Escape) => rest,
         (m, _) => m,
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Activity {
-    TimerEnding,
-    Download,
-    Pill,
-    Meeting,
-    Player,
+    Item(Scene),
     Lyrics,
-    Music,
+    Pill,
     Charging,
-    Timer,
-    Shelf,
     Glance,
     GlancePair,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sheet {
+    Send,
+    Convert,
+    Code,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Live {
-    pub media: bool,
-    pub playing: bool,
-    pub lyric_line: bool,
-    pub lyrics_on: bool,
-    pub timer_left_s: Option<i64>,
-    pub charging_fresh: bool,
-    pub shelf: usize,
-    pub glance: bool,
-    pub download: bool,
-    pub wide_music: bool,
+    pub now: Now,
+    pub lyric: bool,
+    pub charging: bool,
     pub pill: bool,
-    pub meeting: bool,
+    pub glance: bool,
     pub glance_pair: bool,
 }
 
-pub fn activity(l: &Live) -> Option<Activity> {
-    if l.timer_left_s.is_some_and(|s| s <= 60) {
-        return Some(Activity::TimerEnding);
-    }
-    if l.download {
-        return Some(Activity::Download);
-    }
-    if l.pill {
-        return Some(Activity::Pill);
-    }
-    if l.meeting {
-        return Some(Activity::Meeting);
-    }
-    if l.media && l.wide_music {
-        return Some(Activity::Player);
-    }
-    if l.media && l.playing && l.lyrics_on && l.lyric_line {
-        return Some(Activity::Lyrics);
-    }
-    if l.media {
-        return Some(Activity::Music);
-    }
-    if l.charging_fresh {
-        return Some(Activity::Charging);
-    }
-    if l.timer_left_s.is_some() {
-        return Some(Activity::Timer);
-    }
-    if l.shelf > 0 {
-        return Some(Activity::Shelf);
-    }
-    if l.glance {
-        return Some(if l.glance_pair { Activity::GlancePair } else { Activity::Glance });
-    }
-    None
+pub fn activity(l: &Live) -> (Option<Activity>, Idle) {
+    let busy = l.pill || l.charging;
+    let around = idle(&l.now, busy);
+    let act = match around.main {
+        _ if l.pill => Some(Activity::Pill),
+        _ if l.charging => Some(Activity::Charging),
+        Some(Scene::Music) if l.lyric => Some(Activity::Lyrics),
+        Some(scene) => Some(Activity::Item(scene)),
+        None if l.glance && l.glance_pair => Some(Activity::GlancePair),
+        None if l.glance => Some(Activity::Glance),
+        None => None,
+    };
+    (act, around)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     Rest,
     Compact(Activity),
-    Open(Tab),
+    Card(Card),
+    Open(Scene),
+    Sheet(Sheet),
     Drop,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+impl View {
+    pub fn big(self) -> bool {
+        !matches!(self, View::Rest | View::Compact(_) | View::Card(Card::App { hover: false }))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub view: View,
     pub peek: bool,
-    pub rows: u8,
+    pub fit: (f32, f32),
 }
 
-pub const TODO_MAX_ROWS: u8 = 7;
-pub const TODO_ROW: f32 = 38.0;
-
-pub fn todo_height(rows: u8) -> f32 {
-    let list = rows.min(TODO_MAX_ROWS + 1) as f32 * TODO_ROW;
-    48.0 + list.max(140.0) + 30.0
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stage {
+    pub act: Option<Activity>,
+    pub card: Option<Card>,
+    pub sheet: Option<Sheet>,
+    pub scene: Scene,
+    pub lyrics: bool,
+    pub tasks: u8,
+    pub wide: f32,
 }
 
-pub fn look(mode: Mode, act: Option<Activity>) -> Look {
-    let collapsed = |peek| Look { view: act.map_or(View::Rest, View::Compact), peek, rows: 0 };
+impl Default for Stage {
+    fn default() -> Self {
+        Stage { act: None, card: None, sheet: None, scene: Scene::Tasks, lyrics: false, tasks: 0, wide: 0.0 }
+    }
+}
+
+pub fn look(mode: Mode, stage: &Stage) -> Look {
+    let small = |peek| match stage.card {
+        Some(c) => Look { view: View::Card(c), peek: false, fit: (0.0, 0.0) },
+        None => Look { view: stage.act.map_or(View::Rest, View::Compact), peek, fit: (if stage.act == Some(Activity::Pill) { stage.wide } else { 0.0 }, 0.0) },
+    };
     match mode {
-        Mode::Rest => collapsed(false),
-        Mode::Peek => collapsed(true),
-        Mode::Open(t) => Look { view: View::Open(t), peek: false, rows: 0 },
-        Mode::Drop => Look { view: View::Drop, peek: false, rows: 0 },
+        Mode::Rest => small(false),
+        Mode::Peek => small(true),
+        Mode::Open => match stage.sheet {
+            Some(s) => Look { view: View::Sheet(s), peek: false, fit: (0.0, 0.0) },
+            None => Look { view: View::Open(stage.scene), peek: false, fit: panel_size(stage.scene, stage.lyrics, stage.tasks) },
+        },
+        Mode::Drop => Look { view: View::Drop, peek: false, fit: (0.0, 0.0) },
     }
 }
 
@@ -174,38 +149,50 @@ pub struct Size {
     pub radius: f32,
 }
 
-pub const PEEK_GROW: (f32, f32) = (16.0, 4.0);
+pub const PEEK_GROW: (f32, f32) = (16.0, 5.0);
+pub const PILL_W: (f32, f32) = (200.0, 360.0);
+pub const DROP: (f32, f32) = (480.0, 164.0);
+pub const CODE: f32 = 120.0;
+const REST: Size = Size { w: 184.0, h: 32.0, radius: 12.0 };
 
 pub fn size(l: Look, dpi: f32) -> Size {
-    let (mut w, mut h, mut r): (f32, f32, f32) = match l.view {
-        View::Rest => (184.0, 30.0, 15.0),
-        View::Compact(Activity::Lyrics) => (420.0, 32.0, 16.0),
-        View::Compact(Activity::Glance) => (220.0, 30.0, 15.0),
-        View::Compact(Activity::GlancePair) => (300.0, 30.0, 15.0),
-        View::Compact(Activity::Download) => (300.0, 36.0, 18.0),
-        View::Compact(Activity::Pill) => (330.0, 36.0, 18.0),
-        View::Compact(Activity::Player) => (540.0, 100.0, 30.0),
-        View::Compact(_) => (292.0, 30.0, 15.0),
-        View::Open(Tab::Play) => (600.0, 226.0, 28.0),
-        View::Open(Tab::Todo) => (600.0, todo_height(l.rows), 28.0),
-        View::Open(_) => (600.0, 188.0, 28.0),
-        View::Drop => (520.0, 120.0, 28.0),
+    let small = |w: f32| Size { w, ..REST };
+    let big = |w: f32, h: f32| Size { w, h, radius: RADIUS };
+    let mut z = match l.view {
+        View::Rest => REST,
+        View::Compact(Activity::Lyrics | Activity::Item(Scene::Music) | Activity::GlancePair) => small(300.0),
+        View::Compact(Activity::Item(Scene::Meeting)) => small(270.0),
+        View::Compact(Activity::Item(Scene::Focus)) => small(186.0),
+        View::Compact(Activity::Item(Scene::Download)) => small(250.0),
+        View::Compact(Activity::Item(_)) => small(200.0),
+        View::Compact(Activity::Pill) => small(l.fit.0.clamp(PILL_W.0, PILL_W.1)),
+        View::Compact(Activity::Charging | Activity::Glance) => small(220.0),
+        View::Card(c) => {
+            let (w, h) = card_size(c);
+            Size { w, h, radius: if l.view.big() { RADIUS } else { REST.radius } }
+        }
+        View::Open(_) => big(l.fit.0, l.fit.1),
+        View::Sheet(Sheet::Send | Sheet::Code) => big(WIDTH, CODE + 2.0 * PAD),
+        View::Sheet(Sheet::Convert) => big(WIDTH, 120.0),
+        View::Drop => big(DROP.0, DROP.1),
     };
-    if l.peek && matches!(l.view, View::Rest | View::Compact(_)) {
-        w += PEEK_GROW.0;
-        h += PEEK_GROW.1;
-        r += PEEK_GROW.1 / 2.0;
+    if l.peek && !l.view.big() {
+        z = Size { w: z.w + PEEK_GROW.0, h: z.h + PEEK_GROW.1, radius: z.radius };
     }
-    Size { w: w * dpi, h: h * dpi, radius: r * dpi }
+    Size { w: z.w * dpi, h: z.h * dpi, radius: z.radius * dpi }
+}
+
+pub fn springs(old: Look, new: Look) -> (f32, u32) {
+    match (old.view.big(), new.view.big()) {
+        (false, true) => (motion::OPEN_RATIO, motion::OPEN_PERIOD_MS),
+        (true, false) => (motion::CLOSE_RATIO, motion::CLOSE_PERIOD_MS),
+        (false, false) if old.view == new.view => (motion::PEEK_RATIO, motion::PEEK_PERIOD_MS),
+        _ => (motion::SWAP_RATIO, motion::SWAP_PERIOD_MS),
+    }
 }
 
 pub fn shadow(l: Look) -> (f32, f32, f32) {
-    let strong = l.peek || matches!(l.view, View::Open(_) | View::Drop);
-    if strong {
-        (18.0, 4.0, 0.34)
-    } else {
-        (18.0, 4.0, 0.24)
-    }
+    (18.0, 4.0, if l.peek || l.view.big() { 0.34 } else { 0.24 })
 }
 
 pub mod motion {
@@ -232,113 +219,143 @@ pub mod motion {
 mod tests {
     use super::*;
 
-    #[test]
-    fn hover_peeks_then_dwell_opens_play_and_leaving_closes() {
-        let m = step(Mode::Rest, Event::Enter, OpenOn::Hover, true);
-        assert_eq!(m, Mode::Peek);
-        let m = step(m, Event::Dwell, OpenOn::Hover, true);
-        assert_eq!(m, Mode::Open(Tab::Play));
-        assert_eq!(step(m, Event::Leave, OpenOn::Hover, false), Mode::Rest);
+    fn step_on(m: Mode, e: Event, hovering: bool) -> Mode {
+        step(m, e, OpenOn::Hover, hovering)
+    }
+
+    fn rest(act: Option<Activity>) -> Look {
+        look(Mode::Rest, &Stage { act, ..Stage::default() })
     }
 
     #[test]
-    fn click_mode_ignores_dwell_but_opens_on_click() {
-        let m = step(Mode::Peek, Event::Dwell, OpenOn::Click, true);
-        assert_eq!(m, Mode::Peek);
-        assert_eq!(step(m, Event::Click, OpenOn::Click, true), Mode::Open(Tab::Play));
+    fn hover_peeks_then_dwell_opens_and_leaving_closes() {
+        assert_eq!(step_on(Mode::Rest, Event::Enter, true), Mode::Peek);
+        assert_eq!(step_on(Mode::Peek, Event::Dwell, true), Mode::Open);
+        assert_eq!(step_on(Mode::Open, Event::Leave, false), Mode::Rest);
+        assert_eq!(step(Mode::Peek, Event::Dwell, OpenOn::Click, true), Mode::Peek);
+        assert_eq!(step(Mode::Peek, Event::Click, OpenOn::Click, true), Mode::Open);
+        assert_eq!(step_on(Mode::Rest, Event::Click, false), Mode::Open);
     }
 
     #[test]
-    fn dragging_files_shows_drop_zones_and_dropping_opens_the_shelf() {
-        for from in [Mode::Rest, Mode::Peek, Mode::Open(Tab::Timer)] {
-            assert_eq!(step(from, Event::DragEnter, OpenOn::Hover, false), Mode::Drop);
+    fn dragging_files_shows_targets_and_dropping_opens_the_panel() {
+        for from in [Mode::Rest, Mode::Peek, Mode::Open] {
+            assert_eq!(step_on(from, Event::DragEnter, false), Mode::Drop);
         }
-        assert_eq!(step(Mode::Drop, Event::Leave, OpenOn::Hover, false), Mode::Drop, "keluar biasa diabaikan selama menyeret");
-        assert_eq!(step(Mode::Drop, Event::DragLeave, OpenOn::Hover, false), Mode::Rest);
-        assert_eq!(step(Mode::Drop, Event::DragLeave, OpenOn::Hover, true), Mode::Peek);
-        assert_eq!(step(Mode::Drop, Event::Dropped, OpenOn::Hover, true), Mode::Open(Tab::Shelf));
+        assert_eq!(step_on(Mode::Drop, Event::Leave, false), Mode::Drop);
+        assert_eq!(step_on(Mode::Drop, Event::DragLeave, false), Mode::Rest);
+        assert_eq!(step_on(Mode::Drop, Event::DragLeave, true), Mode::Peek);
+        assert_eq!(step_on(Mode::Drop, Event::Dropped, true), Mode::Open);
     }
 
     #[test]
-    fn tabs_switch_only_while_open_and_escape_collapses() {
-        assert_eq!(step(Mode::Open(Tab::Play), Event::SelectTab(Tab::Shelf), OpenOn::Hover, true), Mode::Open(Tab::Shelf));
-        assert_eq!(step(Mode::Rest, Event::SelectTab(Tab::Shelf), OpenOn::Hover, false), Mode::Rest);
-        assert_eq!(step(Mode::Open(Tab::Shelf), Event::Escape, OpenOn::Hover, true), Mode::Peek);
-        assert_eq!(step(Mode::Open(Tab::Shelf), Event::Escape, OpenOn::Hover, false), Mode::Rest);
+    fn escape_closes_and_peeks_when_the_pointer_is_still_there() {
+        assert_eq!(step_on(Mode::Open, Event::Escape, true), Mode::Peek);
+        assert_eq!(step_on(Mode::Open, Event::Escape, false), Mode::Rest);
+        assert_eq!(step_on(Mode::Rest, Event::Escape, false), Mode::Rest);
     }
 
     #[test]
-    fn activity_priority() {
-        let base = Live { media: true, playing: true, lyric_line: true, lyrics_on: true, timer_left_s: Some(30), charging_fresh: true, shelf: 2, glance: true, download: true, wide_music: false, pill: false, meeting: false, glance_pair: false };
-        assert_eq!(activity(&base), Some(Activity::TimerEnding));
-        assert_eq!(activity(&Live { timer_left_s: Some(300), ..base }), Some(Activity::Download), "unduhan di atas lirik dan musik");
-        let l = Live { timer_left_s: Some(300), download: false, ..base };
-        assert_eq!(activity(&Live { wide_music: true, ..l }), Some(Activity::Player), "lebar menggantikan lirik/musik ringkas");
-        assert_eq!(activity(&Live { wide_music: true, playing: false, ..l }), Some(Activity::Player), "dijeda: tetap tampil");
-        assert_eq!(activity(&Live { wide_music: true, media: false, playing: false, charging_fresh: false, timer_left_s: None, shelf: 0, glance: false, ..l }), None, "tanpa lagu: notch kosong");
-        assert_eq!(activity(&Live { wide_music: true, download: true, ..l }), Some(Activity::Download));
-        assert_eq!(activity(&Live { pill: true, ..l }), Some(Activity::Pill), "pill di atas musik, di bawah unduhan");
-        assert_eq!(activity(&Live { pill: true, download: true, ..l }), Some(Activity::Download));
-        assert_eq!(activity(&l), Some(Activity::Lyrics));
-        assert_eq!(activity(&Live { lyrics_on: false, ..l }), Some(Activity::Music));
-        assert_eq!(activity(&Live { playing: false, ..l }), Some(Activity::Music), "dijeda: lirik ringkas tidak tampil");
-        let no_media = Live { media: false, playing: false, ..l };
-        assert_eq!(activity(&no_media), Some(Activity::Charging));
-        assert_eq!(activity(&Live { charging_fresh: false, ..no_media }), Some(Activity::Timer));
-        assert_eq!(activity(&Live { charging_fresh: false, timer_left_s: None, ..no_media }), Some(Activity::Shelf));
-        let idle = Live { charging_fresh: false, timer_left_s: None, shelf: 0, ..no_media };
-        assert_eq!(activity(&idle), Some(Activity::Glance), "sapaan & info hanya bila tidak ada apa-apa lagi");
-        assert_eq!(activity(&Live { glance: false, ..idle }), None);
-        assert_eq!(activity(&Live { glance_pair: true, ..idle }), Some(Activity::GlancePair));
-        assert_eq!(activity(&Live { glance_pair: true, glance: false, ..idle }), None);
-        assert_eq!(activity(&Live::default()), None);
+    fn the_shape_shows_the_first_activity_and_circles_for_the_rest() {
+        let now = Now { music: true, focus: true, download: true, apps: 2, ..Now::default() };
+        let l = Live { now, ..Live::default() };
+        let around = Idle { main: Some(Scene::Music), left: Some(Scene::Messages), right: Some(Scene::Focus) };
+        assert_eq!(activity(&l), (Some(Activity::Item(Scene::Music)), around));
+        assert_eq!(activity(&Live { lyric: true, ..l }), (Some(Activity::Lyrics), around));
+        let meeting = activity(&Live { now: Now { meeting: true, ..now }, lyric: true, ..l });
+        assert_eq!(meeting, (Some(Activity::Item(Scene::Meeting)), Idle { main: Some(Scene::Meeting), ..around }));
     }
 
     #[test]
-    fn sizes_follow_the_view_and_peek_grows_only_when_collapsed() {
-        let rest = size(look(Mode::Rest, None), 1.0);
-        let peek = size(look(Mode::Peek, None), 1.0);
-        assert_eq!((rest.w, rest.h), (184.0, 30.0));
-        assert_eq!((peek.w - rest.w, peek.h - rest.h), PEEK_GROW);
-        let glance = size(look(Mode::Rest, Some(Activity::Glance)), 1.0);
-        assert!(glance.w > rest.w && glance.w < 240.0 && glance.h == rest.h, "sapaan & info sedikit lebih lebar dari notch kosong");
-        let pair = size(look(Mode::Rest, Some(Activity::GlancePair)), 1.0);
-        assert!(pair.w > glance.w && pair.h == glance.h, "dua modul butuh Capsule lebih lebar");
-        let player = size(look(Mode::Rest, Some(Activity::Player)), 1.0);
-        assert!(player.w > 500.0 && player.w < 600.0 && player.h > 80.0 && player.h < 214.0, "lebar: lebih kecil dari panel terbuka");
-        let dl = size(look(Mode::Rest, Some(Activity::Download)), 1.0);
-        assert!(dl.h > rest.h && dl.h <= 40.0, "unduhan sedikit lebih tinggi untuk busur + angka");
-        let music = size(look(Mode::Rest, Some(Activity::Music)), 1.0);
-        let lyr = size(look(Mode::Rest, Some(Activity::Lyrics)), 1.0);
-        assert!(music.w > rest.w && music.h == rest.h);
-        assert!(lyr.w > music.w && lyr.h >= music.h && lyr.h < 40.0, "lirik ringkas: satu baris yang lebih lebar");
-        let open = size(look(Mode::Open(Tab::Play), Some(Activity::Music)), 1.0);
-        assert_eq!((open.w, open.h, open.radius), (600.0, 226.0, 28.0));
-        for t in Tab::ALL {
-            assert_eq!(size(look(Mode::Open(t), None), 1.0).w, 600.0);
+    fn short_news_keeps_the_running_activity_as_a_circle() {
+        let now = Now { focus: true, ..Now::default() };
+        let focus = Idle { right: Some(Scene::Focus), ..Idle::default() };
+        assert_eq!(activity(&Live { now, pill: true, ..Live::default() }), (Some(Activity::Pill), focus));
+        assert_eq!(activity(&Live { now, charging: true, ..Live::default() }), (Some(Activity::Charging), focus));
+        assert_eq!(activity(&Live { pill: true, charging: true, ..Live::default() }), (Some(Activity::Pill), Idle::default()));
+    }
+
+    #[test]
+    fn greeting_and_modules_only_fill_an_empty_shape() {
+        let l = Live { glance: true, ..Live::default() };
+        assert_eq!(activity(&l).0, Some(Activity::Glance));
+        assert_eq!(activity(&Live { glance_pair: true, ..l }).0, Some(Activity::GlancePair));
+        assert_eq!(activity(&Live { now: Now { shelf: true, ..Now::default() }, ..l }).0, Some(Activity::Glance));
+        assert_eq!(activity(&Live { now: Now { focus: true, ..Now::default() }, ..l }).0, Some(Activity::Item(Scene::Focus)));
+        assert_eq!(activity(&Live::default()), (None, Idle::default()));
+    }
+
+    #[test]
+    fn a_card_replaces_the_small_shape_but_never_the_open_panel() {
+        let card = Card::Full;
+        let stage = Stage { card: Some(card), scene: Scene::Music, ..Stage::default() };
+        assert_eq!(look(Mode::Rest, &stage).view, View::Card(card));
+        let peek = look(Mode::Peek, &stage);
+        assert_eq!((peek.view, peek.peek), (View::Card(card), false));
+        assert_eq!(look(Mode::Open, &stage).view, View::Open(Scene::Music));
+        assert_eq!(look(Mode::Drop, &stage).view, View::Drop);
+    }
+
+    #[test]
+    fn a_sheet_takes_over_the_open_panel() {
+        let stage = Stage { sheet: Some(Sheet::Convert), ..Stage::default() };
+        assert_eq!(look(Mode::Open, &stage).view, View::Sheet(Sheet::Convert));
+        assert_eq!(look(Mode::Rest, &stage).view, View::Rest);
+    }
+
+    #[test]
+    fn compact_sizes_match_the_design() {
+        let at = |l: Look| size(l, 1.0);
+        let small = |w| Size { w, h: 32.0, radius: 12.0 };
+        assert_eq!(at(rest(None)), small(184.0));
+        for (scene, w) in [(Scene::Music, 300.0), (Scene::Focus, 186.0), (Scene::Download, 250.0), (Scene::Meeting, 270.0)] {
+            assert_eq!(at(rest(Some(Activity::Item(scene)))), small(w), "{scene:?}");
         }
-        let few = size(Look { rows: 2, ..look(Mode::Open(Tab::Todo), None) }, 1.0);
-        let many = size(Look { rows: 6, ..look(Mode::Open(Tab::Todo), None) }, 1.0);
-        let capped = size(Look { rows: 30, ..look(Mode::Open(Tab::Todo), None) }, 1.0);
-        assert_eq!(few.h, 48.0 + 140.0 + 30.0);
-        assert!(many.h > few.h && capped.h == todo_height(TODO_MAX_ROWS + 1) && capped.h <= 384.0);
-        let b = size(look(Mode::Open(Tab::Play), None), 1.5);
-        assert_eq!((b.w, b.radius), (900.0, 42.0));
+        assert_eq!(at(rest(Some(Activity::Lyrics))), small(300.0));
+        assert_eq!(at(look(Mode::Peek, &Stage::default())), Size { w: 200.0, h: 37.0, radius: 12.0 });
     }
 
     #[test]
-    fn shadow_keeps_its_shape_and_only_deepens_when_active() {
-        let (b0, y0, o0) = shadow(look(Mode::Rest, None));
-        let (b1, y1, o1) = shadow(look(Mode::Open(Tab::Play), None));
+    fn short_news_is_as_wide_as_its_words() {
+        let pill = |wide: f32| size(look(Mode::Rest, &Stage { act: Some(Activity::Pill), wide, ..Stage::default() }), 1.0).w;
+        assert_eq!((pill(90.0), pill(264.0), pill(900.0)), (PILL_W.0, 264.0, PILL_W.1));
+    }
+
+    #[test]
+    fn big_shapes_match_the_design() {
+        let open = |scene, lyrics, tasks| size(look(Mode::Open, &Stage { scene, lyrics, tasks, ..Stage::default() }), 1.0);
+        assert_eq!(open(Scene::Music, true, 0), Size { w: 538.0, h: 234.0, radius: 32.0 });
+        assert_eq!((open(Scene::Music, false, 0).w, open(Scene::Tasks, false, 3).h), (400.0, 252.0));
+        assert_eq!(size(look(Mode::Open, &Stage { scene: Scene::Focus, ..Stage::default() }), 1.5), Size { w: 645.0, h: 318.0, radius: 48.0 });
+        assert_eq!(size(look(Mode::Drop, &Stage::default()), 1.0), Size { w: 480.0, h: 164.0, radius: 32.0 });
+        let sheet = |s| size(look(Mode::Open, &Stage { sheet: Some(s), ..Stage::default() }), 1.0).h;
+        assert_eq!((sheet(Sheet::Send), sheet(Sheet::Code), sheet(Sheet::Convert)), (148.0, 148.0, 120.0));
+        let card = |c| size(look(Mode::Rest, &Stage { card: Some(c), ..Stage::default() }), 1.0);
+        assert_eq!(card(Card::Full), Size { w: 430.0, h: 148.0, radius: 32.0 });
+        assert_eq!(card(Card::App { hover: true }), card(Card::Full));
+        assert_eq!(card(Card::Reminder), Size { w: 440.0, h: 96.0, radius: 32.0 });
+        assert_eq!(card(Card::Choices), Size { w: 430.0, h: 188.0, radius: 32.0 });
+        assert_eq!(card(Card::App { hover: false }), Size { w: 230.0, h: 32.0, radius: 12.0 });
+    }
+
+    #[test]
+    fn springs_follow_the_kind_of_change() {
+        let small = rest(None);
+        let peek = look(Mode::Peek, &Stage::default());
+        let open = |scene, tasks| look(Mode::Open, &Stage { scene, tasks, ..Stage::default() });
+        let (music, tasks) = (open(Scene::Music, 0), open(Scene::Tasks, 2));
+        assert_eq!(springs(small, music), (motion::OPEN_RATIO, motion::OPEN_PERIOD_MS));
+        assert_eq!(springs(music, small), (motion::CLOSE_RATIO, motion::CLOSE_PERIOD_MS));
+        assert_eq!(springs(music, tasks), (motion::SWAP_RATIO, motion::SWAP_PERIOD_MS));
+        assert_eq!(springs(tasks, open(Scene::Tasks, 3)), (motion::SWAP_RATIO, motion::SWAP_PERIOD_MS));
+        assert_eq!(springs(small, peek), (motion::PEEK_RATIO, motion::PEEK_PERIOD_MS));
+    }
+
+    #[test]
+    fn the_shadow_only_deepens_when_active() {
+        let (b0, y0, o0) = shadow(rest(None));
+        let (b1, y1, o1) = shadow(look(Mode::Open, &Stage::default()));
         assert!(o0 < 0.3 && o1 > o0);
         assert_eq!((b0, y0), (b1, y1));
-    }
-
-    #[test]
-    fn meeting_sits_between_pills_and_music() {
-        let l = Live { media: true, playing: true, meeting: true, ..Live::default() };
-        assert_eq!(activity(&l), Some(Activity::Meeting));
-        assert_eq!(activity(&Live { pill: true, ..l }), Some(Activity::Pill));
-        assert_eq!(activity(&Live { meeting: false, ..l }), Some(Activity::Music));
     }
 }

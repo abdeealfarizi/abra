@@ -10,6 +10,7 @@ use nacre_core::hud::slider;
 use nacre_core::prefpane as pane;
 use nacre_core::i18n::Lang;
 use nacre_core::settings::{Behavior, Material, Theme};
+use nacre_platform::consent::{self, Access, Consent};
 use nacre_platform::icons::Bitmap;
 use nacre_platform::text::{measure, render, render_face, snap, Style, ICON_FACE};
 use nacre_platform::{log, sys};
@@ -26,6 +27,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 use windows_numerics::{Vector2, Vector3};
 
 const WM_CLOSE_SELF: u32 = WM_APP + 50;
+const WM_ACCESS: u32 = WM_APP + 51;
 
 fn side_glass(mut g: nacre_ui::glass::GlassParams) -> nacre_ui::glass::GlassParams {
     g.blur_sigma = g.blur_sigma.max(16.0);
@@ -90,7 +92,9 @@ enum Action {
     UpdateNotes,
     PillReminders,
     PillDevices,
-    NotchGlow,
+    VisorNotices(u8),
+    VisorAppsReset,
+    VisorPermit,
     TodoHotkey,
     Close,
     Takeover,
@@ -135,6 +139,8 @@ enum Action {
     HideIcons,
     DockPlates,
     IconPack,
+    IconPackFolder,
+    IconPackHelp,
     DownloadsStack,
     RecentApps,
     AboveFull,
@@ -203,6 +209,21 @@ enum RowDef {
     Text(&'static str, String, String, u8),
     Order(&'static str, bool, u8, bool, bool),
     Theme(String, String, u8, Option<Action>),
+}
+
+fn visor_notice_rows(s: &nacre_core::settings::Settings, allowed: bool, rules: bool) -> Vec<RowDef> {
+    let mut rows = vec![RowDef::Seg(
+        prefs::tr("Tampil di Visor"),
+        vec![(prefs::tr("Dengan isi"), Action::VisorNotices(2)), (prefs::tr("Nama aplikasi"), Action::VisorNotices(1)), (prefs::tr("Mati"), Action::VisorNotices(0))],
+        2 - s.visor_notices.min(2) as usize,
+    )];
+    if s.visor_notices != 0 && !allowed {
+        rows.push(RowDef::Pick(prefs::tr("Izin membaca notifikasi"), prefs::tr("Buka").to_string(), Action::VisorPermit));
+    }
+    if rules {
+        rows.push(RowDef::Pick(prefs::tr("Pilihan per aplikasi"), prefs::tr("Atur ulang").to_string(), Action::VisorAppsReset));
+    }
+    rows
 }
 
 #[derive(Clone, Copy)]
@@ -299,6 +320,9 @@ struct Win {
     edit_buf: String,
     frame: Option<windows::UI::Composition::SpriteVisual>,
     frame_key: (i32, i32, bool),
+    board: consent::Board,
+    notices_allowed: bool,
+    rules: bool,
 }
 
 thread_local! {
@@ -337,7 +361,11 @@ fn create(comp: &Compositor) -> windows_core::Result<()> {
         if !c.transparency || c.battery_saver || c.remote_session { nacre_ui::glass::Tier::Solid } else { nacre_ui::glass::Tier::Full }
     };
     let _ = popup.panel.set_tier(tier);
-    let mut win = Box::new(Win { popup, gfx, comp: comp.clone(), dpi, high: pane::tall(mon.area.size().1 as f32 / dpi), key: true, over_lights: false, rolling: false, before: None, lift: Lift::window(comp).ok(), menu: None, offered: vec![], choices: vec![], flips: HashMap::new(), mids: HashMap::new(), regions: vec![], cache: HashMap::new(), dragging: None, side_scroll: 0.0, press: None, tab: 0, scroll: 0.0, content_h: 0.0, history: vec![0], hpos: 0, search: String::new(), search_focus: false, thumbs: HashMap::new(), edit: None, edit_buf: String::new(), frame: None, frame_key: (0, 0, false) });
+    let target = popup.hwnd.0 as isize;
+    let board = consent::board(move || unsafe {
+        let _ = PostMessageW(Some(HWND(target as *mut _)), WM_ACCESS, WPARAM(0), LPARAM(0));
+    });
+    let mut win = Box::new(Win { popup, gfx, comp: comp.clone(), dpi, high: pane::tall(mon.area.size().1 as f32 / dpi), key: true, over_lights: false, rolling: false, before: None, lift: Lift::window(comp).ok(), menu: None, offered: vec![], choices: vec![], flips: HashMap::new(), mids: HashMap::new(), regions: vec![], cache: HashMap::new(), dragging: None, side_scroll: 0.0, press: None, tab: 0, scroll: 0.0, content_h: 0.0, history: vec![0], hpos: 0, search: String::new(), search_focus: false, thumbs: HashMap::new(), edit: None, edit_buf: String::new(), frame: None, frame_key: (0, 0, false), board, notices_allowed: true, rules: crate::notch::has_rules() });
     if let Some(t) = std::env::var("NACRE_TEST_PAGE").ok().and_then(|v| v.parse::<u8>().ok()) {
         win.tab = t;
         win.history = vec![t];
@@ -676,9 +704,9 @@ impl Win {
                     {
                         use crate::updater::Phase;
                         let ver: &'static str = match s.lang {
-                            Lang::Id => concat!("Versi ", env!("CARGO_PKG_VERSION"), " \u{00B7} Early Access"),
-                            Lang::En => concat!("Version ", env!("CARGO_PKG_VERSION"), " \u{00B7} Early Access"),
-                            Lang::Es => concat!("Versión ", env!("CARGO_PKG_VERSION"), " \u{00B7} Acceso anticipado"),
+                            Lang::Id => concat!("Versi ", env!("CARGO_PKG_VERSION")),
+                            Lang::En => concat!("Version ", env!("CARGO_PKG_VERSION")),
+                            Lang::Es => concat!("Versión ", env!("CARGO_PKG_VERSION")),
                         };
                         let button = match crate::updater::phase() {
                             Phase::Idle => prefs::tr("Periksa pembaruan").to_string(),
@@ -741,6 +769,9 @@ impl Win {
                 .chain(std::iter::once(RowDef::Toggle(prefs::tr("Buka otomatis saat kursor di Visor"), s.notch_hover_open, Action::HoverOpen)))
                 .collect(),
             ), (
+                Some(prefs::tr("Notifikasi")),
+                visor_notice_rows(&s, self.notices_allowed, self.rules),
+            ), (
                 Some(prefs::tr("Saat Visor diam")),
                 {
                     let name = if s.greet_name.is_empty() { user_name() } else { s.greet_name.as_str().to_string() };
@@ -749,12 +780,8 @@ impl Win {
                     vec![
                         RowDef::Seg(
                             prefs::tr("Tampilkan"),
-                            vec![(prefs::tr("Sapaan & info"), Action::NotchIdle(0)), (prefs::tr("Musik & lirik"), Action::NotchIdle(2)), (prefs::tr("Kosong"), Action::NotchIdle(1))],
-                            match s.notch_idle {
-                                0 => 0,
-                                2 => 1,
-                                _ => 2,
-                            },
+                            vec![(prefs::tr("Kosong"), Action::NotchIdle(1)), (prefs::tr("Sapaan & info"), Action::NotchIdle(0))],
+                            (s.notch_idle == 0) as usize,
                         ),
                         RowDef::Text(prefs::tr("Nama panggilan"), s.greet_name.as_str().to_string(), user_name(), 0),
                         RowDef::Text(prefs::tr("Teks sapaan"), s.greet_text.as_str().to_string(), auto, 1),
@@ -774,12 +801,11 @@ impl Win {
                     RowDef::Toggle(prefs::tr("Kirim ke HP lewat QR (Wi-Fi yang sama)"), s.notch_send, Action::NotchSend),
                 ],
             ), (
-                Some(prefs::tr("Pill & Konteks")),
+                Some(prefs::tr("Pengingat & perangkat")),
                 vec![
                     RowDef::Toggle(prefs::tr("Pengingat tugas"), s.pill_reminders, Action::PillReminders),
                     RowDef::Toggle(prefs::tr("Shortcut Ctrl+Alt+N untuk menambah tugas"), s.todo_hotkey, Action::TodoHotkey),
                     RowDef::Toggle(prefs::tr("Perangkat Bluetooth & flashdisk tersambung"), s.pill_devices, Action::PillDevices),
-                    RowDef::Toggle(prefs::tr("Aurora warna album saat musik main"), s.notch_glow, Action::NotchGlow),
                 ],
             )],
             3 => {
@@ -882,6 +908,10 @@ impl Win {
                     ));
                 }
                 theme.push(RowDef::Toggle(prefs::tr("Paket ikon (folder iconpack)"), s.icon_pack, Action::IconPack));
+                if s.icon_pack {
+                    theme.push(RowDef::Pick(prefs::tr("Folder paket ikon"), prefs::tr("Buka folder").to_string(), Action::IconPackFolder));
+                    theme.push(RowDef::Pick(prefs::tr("Cara memasang paket ikon"), prefs::tr("Buka").to_string(), Action::IconPackHelp));
+                }
                 let scale_idx = match s.ui_scale {
                     0..=112 => 0,
                     113..=137 => 1,
@@ -1126,7 +1156,12 @@ fn perform(hwnd: HWND, act: Option<Action>) {
             },
             Some(Action::PillReminders) => prefs::update(|s| s.pill_reminders = !s.pill_reminders),
             Some(Action::PillDevices) => prefs::update(|s| s.pill_devices = !s.pill_devices),
-            Some(Action::NotchGlow) => prefs::update(|s| s.notch_glow = !s.notch_glow),
+            Some(Action::VisorNotices(v)) => prefs::update(|s| s.visor_notices = v),
+            Some(Action::VisorAppsReset) => {
+                crate::notch::forget_rules();
+                prefs::broadcast();
+            }
+            Some(Action::VisorPermit) => nacre_platform::launch::open(Access::Notices.page()),
             Some(Action::TodoHotkey) => prefs::update(|s| s.todo_hotkey = !s.todo_hotkey),
             Some(Action::MenuLogoPick) => {
                 let _ = SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -1293,6 +1328,8 @@ fn perform(hwnd: HWND, act: Option<Action>) {
             Some(Action::AboveFull) => prefs::update(|s| s.above_fullscreen = !s.above_fullscreen),
             Some(Action::DockPlates) => prefs::update(|s| s.dock_plates = !s.dock_plates),
             Some(Action::IconPack) => prefs::update(|s| s.icon_pack = !s.icon_pack),
+            Some(Action::IconPackFolder) => crate::iconpacks::open_folder(),
+            Some(Action::IconPackHelp) => crate::iconpacks::open_help(),
             Some(Action::DownloadsStack) => prefs::update(|s| s.downloads_stack = !s.downloads_stack),
             Some(Action::RecentApps) => prefs::update(|s| s.recent_apps = !s.recent_apps),
             Some(Action::HideIcons) => prefs::update(|s| s.hide_desktop_icons = !s.hide_desktop_icons),
@@ -1368,6 +1405,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_ACTIVATE => {
             let key = (wp.0 & 0xFFFF) as u32 != WA_INACTIVE;
             with_win(|w| {
+                if key {
+                    w.board.recheck();
+                    crate::iconpacks::look_again();
+                }
                 if w.key != key {
                     w.key = key;
                     w.render();
@@ -1545,8 +1586,22 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             perform(hwnd, act);
             LRESULT(0)
         }
+        WM_ACCESS => {
+            with_win(|w| {
+                let Some(now) = w.board.states.try_iter().last() else { return };
+                let allowed = consent::ALL.iter().zip(now).any(|(a, c)| *a == Access::Notices && c == Consent::Allowed);
+                if allowed != w.notices_allowed {
+                    w.notices_allowed = allowed;
+                    w.render();
+                }
+            });
+            LRESULT(0)
+        }
         WM_PREFS => {
-            with_win(|w| w.render());
+            with_win(|w| {
+                w.rules = crate::notch::has_rules();
+                w.render();
+            });
             let (themed, _) = (prefs::look(Role::Themed), ());
             with_win(|w| {
                 let base = nacre_ui::glass::GlassParams::dark((10.0, 10.0), pane::SIDE_RADIUS * w.dpi);

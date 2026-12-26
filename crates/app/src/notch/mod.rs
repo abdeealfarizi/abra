@@ -1,20 +1,37 @@
+mod alert;
+mod aura;
 mod body;
+mod compact;
 mod draw;
 mod drop;
 mod ears;
+mod field;
+mod grab;
+mod orbs;
+mod rack;
 mod shadow;
+mod sheets;
+mod show;
 mod views;
+
+pub use field::key;
+pub use alert::{forget_rules, has_rules, has_unread, on_notices, reads_notices};
 
 use crate::dock::menu::{Item as MItem, Menu, MENU_CLOSE, MENU_PICK};
 use crate::strip::Strip;
+use aura::{Aura, Room};
 use body::Body;
 use draw::Painter;
 use nacre_core::island::calendar;
 use nacre_core::island::timer::{Phase, Timer};
+use grab::{Grab, WM_ARROW};
+use nacre_core::notch::feed::{self, Now};
 use nacre_core::notch::glance;
+use nacre_core::notch::glow;
 use nacre_core::notch::pills::{Kind as PillKind, Queue as Pills};
 use crate::prefs::tr;
-use nacre_core::notch::state::{self, motion, Event, Live, Look, Mode, OpenOn, Size, Tab, View};
+use nacre_core::notch::scene::{self, Idle, Scene};
+use nacre_core::notch::state::{self, motion, Activity, Event, Live, Look, Mode, OpenOn, Sheet, Size, Stage, View};
 use nacre_core::visibility::policy::{should_hide, Inputs, Mode as Vis};
 use nacre_platform::loopback::{self, Loopback};
 use nacre_platform::media::{self, ArtUpdate, Command, Media};
@@ -23,16 +40,17 @@ use nacre_platform::{log, sys};
 use nacre_ui::gfx::Gfx;
 use nacre_ui::glass::Tier;
 use nacre_ui::host::{Host, Surface};
+use orbs::Orbs;
 use shadow::Shadow;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::Instant;
-use views::{Action, Data, Frame, LyrState, LyricsView, MediaView, Region};
+use views::{Action, CardAct, Data, Frame, LyrState, LyricsView, MediaView, Region};
 use windows::core::w;
 use windows::UI::Composition::{AnimationDelayBehavior, CompositionDrawingSurface, CompositionObject, Compositor, Visual};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_OR};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::{Interface, HSTRING};
 use windows_numerics::{Vector2, Vector3};
@@ -46,11 +64,17 @@ const STRIP_ENTER: u32 = WM_APP + 14;
 const STRIP_LEAVE: u32 = WM_APP + 15;
 const WM_TOPMOST: u32 = WM_APP + 72;
 const WM_OPEN: u32 = WM_APP + 73;
+const WM_CARRY: u32 = WM_APP + 74;
+const WM_LANDED: u32 = WM_APP + 75;
+const CARRY_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
 const WM_MEDIA: u32 = WM_APP + 10;
 const WM_BANDS: u32 = WM_APP + 11;
 const WM_LYRICS: u32 = WM_APP + 18;
 const WM_DND: u32 = WM_APP + 19;
 const WM_AFTERDROP: u32 = WM_APP + 20;
+const MENU_FOCUS: usize = 20;
+const MENU_TASK: usize = 30;
+const MENU_NEWS: usize = 40;
 const WM_DOWNLOAD: u32 = WM_APP + 21;
 const WM_AGENDA: u32 = WM_APP + 23;
 const WM_SEND: u32 = WM_APP + 24;
@@ -79,6 +103,21 @@ const T_TESTSEND: usize = 21;
 const T_PILL: usize = 22;
 const T_TODO: usize = 23;
 const T_CARET: usize = 24;
+const T_ALERT: usize = 25;
+const T_OUTSIDE: usize = 26;
+const T_PEEK: usize = 27;
+const T_TICKED: usize = 28;
+const T_NOTE: usize = 29;
+const T_STALL: usize = 30;
+const TICKED_MS: u64 = 620;
+const PEEK_MS: u32 = 2200;
+const CARD_DWELL_MS: u32 = 180;
+const HOVER_MS: u32 = 120;
+const OUTSIDE_MS: u32 = 60;
+const WM_NOTICES: u32 = WM_APP + 30;
+const WM_LOGO: u32 = WM_APP + 31;
+const WM_RULES: u32 = WM_APP + 32;
+const WM_ESCAPE: u32 = WM_APP + 33;
 const WM_TODO_EDIT: u32 = WM_APP + 28;
 const WM_PILLS: u32 = WM_APP + 26;
 const WM_TASKS: u32 = WM_APP + 27;
@@ -97,7 +136,7 @@ struct SendSess {
 }
 
 const WIN_W: f32 = 640.0;
-const WIN_H: f32 = 392.0;
+const WIN_H: f32 = 520.0;
 const SHADOW_PAD: f32 = 36.0;
 
 static NOTCH_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -305,7 +344,6 @@ pub struct Notch {
     meeting: Option<(nacre_core::quick::Slot, nacre_core::quick::When)>,
     agenda_tick: u32,
     focus_log: Vec<nacre_core::focus::Entry>,
-    show_cal: bool,
     t0: Instant,
     last_sec: i64,
     battery: Option<(u8, bool)>,
@@ -324,23 +362,32 @@ pub struct Notch {
     dur_ms: i64,
     pos_at: Instant,
     can_seek: bool,
+    cover: Option<nacre_platform::icons::Bitmap>,
     art: Option<CompositionDrawingSurface>,
+    art_small: Option<CompositionDrawingSurface>,
     tint: Option<[u8; 3]>,
     loopback: Option<Loopback>,
     live_vis: views::Live,
-    seek_drag: Option<(f32, f32, f32)>,
+    grab: Option<Grab>,
+    canvas: Option<show::Canvas>,
+    entry: show::Entry,
+    mouse: Option<(f32, f32)>,
+    ticked: Vec<(u32, Instant)>,
+    spun: i32,
+    zone: usize,
+    glow: Option<glow::Trio>,
 
     album: String,
     lyr_worker: nacre_platform::lyrics::Lyrics,
     lyr: Option<nacre_core::notch::lyrics::Lyrics>,
     lyr_state: LyrState,
-    lyr_lrclib: bool,
     lyr_key: String,
     lyr_track: String,
     lyr_idx: Option<usize>,
 
     shelf: nacre_core::notch::shelf::Shelf,
-    shelf_icons: std::collections::HashMap<String, CompositionDrawingSurface>,
+    shelf_icons: std::collections::HashMap<String, rack::Thumb>,
+    rack: rack::Rack,
     shelf_asked: std::collections::HashSet<String>,
     shelf_worker: Option<nacre_platform::icons::Worker>,
     dnd: drop::Shared,
@@ -349,14 +396,20 @@ pub struct Notch {
     pending: Vec<String>,
     menu: Option<Menu>,
     menu_item: Option<usize>,
+    orbs: Option<Orbs>,
+    aura: Option<Aura>,
+    idle: Idle,
+    scene: Option<Scene>,
+    sheet: Option<Sheet>,
+    held: bool,
+    typing: field::Typing,
+    alerts: alert::Alerts,
     privacy: (bool, bool),
     dl_watch: Option<nacre_platform::dlwatch::Watch>,
     dl: Option<nacre_core::notch::download::Download>,
     dl_done: Option<nacre_core::notch::download::Download>,
-    dl_icons: std::collections::HashMap<String, Option<CompositionDrawingSurface>>,
-    cal_sel: i32,
+    dl_rate: nacre_core::notch::download::Rate,
     agenda: Option<nacre_platform::agenda::Agenda>,
-    cal_events: Option<(views::Date, Option<Vec<nacre_platform::agenda::Event>>)>,
     send: Option<SendSess>,
     send_err: bool,
     media_app: String,
@@ -374,12 +427,6 @@ pub struct Notch {
     tier: Tier,
     glass_override: Option<Tier>,
     pills: Pills,
-    glow_level: [f32; 3],
-    todo_edit: Option<String>,
-    caret: bool,
-    edit_prev: isize,
-    surrogate: Option<u16>,
-    todo_draft: String,
     _bt: Option<nacre_platform::devices::Watchers>,
 }
 
@@ -422,7 +469,9 @@ impl Notch {
                     None
                 }
             };
-            let rest = state::look(Mode::Rest, None);
+            let rest = state::look(Mode::Rest, &Stage::default());
+            let orbs = Orbs::new(&comp, &body.stage, tier).ok();
+            let aura = Aura::new(&comp, &gfx, &body.depth).ok();
             let mut n = Box::new(Notch {
                 hwnd,
                 paint: Painter::new(comp, gfx, dpi),
@@ -448,7 +497,6 @@ impl Notch {
                 meeting: None,
                 agenda_tick: 0,
                 focus_log: Vec::new(),
-                show_cal: false,
                 t0: Instant::now(),
                 last_sec: -1,
                 battery: sys::battery(),
@@ -477,11 +525,20 @@ impl Notch {
                 dur_ms: 0,
                 pos_at: Instant::now(),
                 can_seek: false,
+                cover: None,
                 art: None,
+                art_small: None,
                 tint: None,
                 loopback: None,
                 live_vis: views::Live::default(),
-                seek_drag: None,
+                grab: None,
+                canvas: None,
+                entry: show::Entry::Fresh,
+                mouse: None,
+                ticked: Vec::new(),
+                spun: 0,
+                zone: 0,
+                glow: None,
                 album: String::new(),
                 lyr_worker: {
                     let hw = hwnd.0 as isize;
@@ -489,12 +546,12 @@ impl Notch {
                 },
                 lyr: None,
                 lyr_state: LyrState::Idle,
-                lyr_lrclib: false,
                 lyr_key: String::new(),
                 lyr_track: String::new(),
                 lyr_idx: None,
                 shelf: nacre_core::notch::shelf::Shelf::new(24),
                 shelf_icons: std::collections::HashMap::new(),
+                rack: rack::Rack::default(),
                 shelf_asked: std::collections::HashSet::new(),
                 shelf_worker: None,
                 dnd: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
@@ -503,16 +560,22 @@ impl Notch {
                 pending: Vec::new(),
                 menu: None,
                 menu_item: None,
+                orbs,
+                aura,
+                idle: Idle::default(),
+                scene: None,
+                sheet: None,
+                held: false,
+                typing: field::Typing::default(),
+                alerts: alert::Alerts::new(),
                 privacy: (false, false),
                 dl_watch: None,
                 dl: None,
                 dl_done: None,
-                dl_icons: std::collections::HashMap::new(),
-                cal_sel: 0,
+                dl_rate: Default::default(),
                 agenda: None,
                 send: None,
                 send_err: false,
-                cal_events: None,
                 media_app: String::new(),
                 app_icons: std::collections::HashMap::new(),
                 vis: opts.mode,
@@ -528,12 +591,6 @@ impl Notch {
                 tier,
                 glass_override: opts.glass,
                 pills: Pills::default(),
-                glow_level: [0.0; 3],
-                todo_edit: None,
-                caret: false,
-                edit_prev: 0,
-                surrogate: None,
-                todo_draft: String::new(),
                 _bt: None,
             });
             n.refresh();
@@ -578,7 +635,7 @@ impl Notch {
                 d.sync_download_watch();
             });
             crate::prefs::listen(hwnd);
-            if ["NACRE_TEST_SEND", "NACRE_TEST_OPEN", "NACRE_TEST_QUICK", "NACRE_TEST_QR", "NACRE_TEST_SHELF"].iter().any(|k| std::env::var_os(k).is_some()) {
+            if ["NACRE_TEST_SEND", "NACRE_TEST_OPEN", "NACRE_TEST_QUICK", "NACRE_TEST_QR", "NACRE_TEST_SHELF", "NACRE_TEST_ALERT"].iter().any(|k| std::env::var_os(k).is_some()) {
                 timer(hwnd, T_TESTSEND, 2500);
             }
             log::line("notch", &format!("dibuat tier={tier:?} dpi={dpi} jendela={win:?} layar_w={screen_w}"));
@@ -594,38 +651,68 @@ impl Notch {
         ((self.win.0 as f32 - self.size.w) / 2.0).floor()
     }
 
-    fn live(&self) -> Live {
-        let running = self.timer.phase == Phase::Running;
-        let n_glance = self.glance_active().len();
-        Live {
-            media: self.has_media,
-            playing: self.playing,
-            lyric_line: self.lyr.as_ref().is_some_and(|l| l.synced),
-            lyrics_on: crate::prefs::get().lyrics_compact,
-            timer_left_s: running.then(|| self.timer.remaining_secs(self.now_ms())),
-            charging_fresh: self.charging_fresh,
-            shelf: self.shelf.len(),
-            glance: crate::prefs::get().notch_idle == 0 && n_glance > 0,
-            download: (crate::prefs::get().notch_downloads && (self.dl.is_some() || self.dl_done.is_some())) || self.send_compact().is_some(),
-            wide_music: crate::prefs::get().notch_idle == 2,
-            pill: self.pills.current(self.now_ms()).is_some(),
+    fn feed_now(&self) -> Now {
+        let focus = matches!(self.timer.phase, Phase::Running | Phase::Paused);
+        Now {
             meeting: self.meeting.is_some(),
-            glance_pair: self.glance_pair(n_glance),
+            music: self.has_media,
+            focus,
+            focus_ending: self.timer.phase == Phase::Running && self.timer.remaining_secs(self.now_ms()) <= 60,
+            download: (crate::prefs::get().notch_downloads && (self.dl.is_some() || self.dl_done.is_some())) || self.send_compact().is_some(),
+            shelf: !self.shelf.is_empty(),
+            apps: self.alerts.groups().len().min(feed::MAX_APPS as usize) as u8,
         }
+    }
+
+    fn live(&self) -> Live {
+        let s = crate::prefs::get();
+        let n = self.glance_active().len();
+        Live {
+            now: self.feed_now(),
+            lyric: s.lyrics_compact && self.playing && self.lyr.as_ref().is_some_and(|l| l.synced),
+            charging: self.charging_fresh,
+            pill: self.pills.current(self.now_ms()).is_some(),
+            glance: s.notch_idle == 0 && n > 0,
+            glance_pair: self.glance_pair(n),
+        }
+    }
+
+    fn arrange(&mut self) -> Look {
+        let now = self.feed_now();
+        let scene = self.scene.map_or_else(|| scene::first(&now), |s| scene::stay(s, &now));
+        if self.mode == Mode::Open {
+            self.scene = Some(scene);
+        }
+        let (act, around) = state::activity(&self.live());
+        let wide = match self.pills.current(self.now_ms()) {
+            Some(p) if act == Some(Activity::Pill) => compact::pill_width(&self.paint, &p.title, &p.sub),
+            _ => 0.0,
+        };
+        let lyrics = self.lyr.as_ref().is_some_and(|l| !l.is_empty());
+        let tasks = crate::tasks::with(|l| l.board(&self.held_ticks()).len()).min(scene::MAX_TASKS as usize) as u8;
+        let look = state::look(self.mode, &Stage { act, card: self.alerts.card(), sheet: self.sheet, scene, lyrics, tasks, wide });
+        self.idle = if look.view.big() || matches!(look.view, View::Card(_)) { Idle::default() } else { around };
+        look
     }
 
     fn start_send(&mut self, paths: Vec<String>) {
         if paths.is_empty() {
             return;
         }
+        self.rack.flip = false;
+        self.prepare_send(paths, sheets::CODE_INK);
+        self.open_sheet(Sheet::Send);
+    }
+
+    fn prepare_send(&mut self, paths: Vec<String>, side: f32) -> bool {
         self.send = None;
         let lang = crate::prefs::get().lang;
         let hw = self.hwnd.0 as isize;
         match nacre_platform::sendsrv::start(&paths, lang, move || post(hw, WM_SEND)) {
             Ok(server) => {
-                let px = (86.0 * self.dpi).floor();
+                let px = (side * self.dpi).floor();
                 let qr = nacre_core::qr::encode(&server.url).and_then(|m| {
-                    let bmp = nacre_core::qr::render(&m, px as u32, 1);
+                    let bmp = nacre_core::qr::render(&m, px as u32, 0);
                     self.paint.gfx.surface_from_bgra(px as u32, px as u32, &bmp).ok()
                 });
                 let names = paths.iter().filter_map(|p| std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().to_string())).collect();
@@ -647,14 +734,35 @@ impl Notch {
                 self.send_err = true;
             }
         }
+        self.send.is_some()
+    }
+
+    fn open_sheet(&mut self, sheet: Sheet) {
+        self.sheet = Some(sheet);
+        self.held = true;
         match self.mode {
+            Mode::Open => self.refresh(),
             Mode::Drop => self.dispatch(Event::Dropped),
-            Mode::Open(Tab::Shelf) => self.refresh(),
-            Mode::Open(_) => self.dispatch(Event::SelectTab(Tab::Shelf)),
-            _ => {
-                self.dispatch(Event::Click);
-                self.dispatch(Event::SelectTab(Tab::Shelf));
-            }
+            _ => self.dispatch(Event::Click),
+        }
+        self.watch_outside();
+    }
+
+    fn close_sheet(&mut self) {
+        match self.sheet.take() {
+            Some(Sheet::Send) => return self.stop_send(),
+            Some(Sheet::Convert) => self.quick = None,
+            Some(Sheet::Code) => self.qr_card = None,
+            None => {}
+        }
+        self.after_sheet();
+    }
+
+    fn after_sheet(&mut self) {
+        self.refresh();
+        if !self.tracking && self.mode == Mode::Open {
+            self.held = false;
+            self.dispatch(Event::Leave);
         }
     }
 
@@ -663,16 +771,17 @@ impl Notch {
             log::line("kirim", "sesi diakhiri");
         }
         self.send_err = false;
+        self.rack.flip = false;
         kill(self.hwnd, T_SEND);
         kill(self.hwnd, T_SENDDONE);
-        self.refresh();
-        if !self.tracking && matches!(self.mode, Mode::Open(_)) {
-            self.dispatch(Event::Leave);
+        if self.sheet == Some(Sheet::Send) {
+            self.sheet = None;
         }
+        self.after_sheet();
     }
 
     fn send_pinned(&self) -> bool {
-        self.mode == Mode::Open(Tab::Shelf) && (self.send.is_some() || self.send_err)
+        self.mode == Mode::Open && (self.sheet == Some(Sheet::Send) || self.rack.flip && self.scene == Some(Scene::Shelf))
     }
 
     fn on_send(&mut self) {
@@ -707,43 +816,18 @@ impl Notch {
         (t.year, t.month, t.day)
     }
 
-    fn cal_date(&self) -> views::Date {
-        let (y, m, d) = Self::today();
-        nacre_core::island::calendar::add_days(y, m, d, self.cal_sel)
-    }
-
-    fn ensure_events(&mut self) {
-        let date = self.cal_date();
-        if self.cal_events.as_ref().is_some_and(|(d, _)| *d == date) {
-            return;
-        }
-        if self.agenda.is_none() {
-            let hw = self.hwnd.0 as isize;
-            self.agenda = Some(nacre_platform::agenda::spawn(move || post(hw, WM_AGENDA)));
-        }
-        if let Some(a) = &self.agenda {
-            let _ = a.requests.send(date);
-        }
-    }
-
     fn on_agenda(&mut self) {
         let Some(a) = &self.agenda else { return };
-        let mut got = false;
         let today = Self::today();
         let mut today_list = None;
         while let Ok(ans) = a.answers.try_recv() {
             if ans.0 == today {
-                today_list = Some(ans.1.clone().unwrap_or_default());
+                today_list = Some(ans.1.unwrap_or_default());
             }
-            self.cal_events = Some(ans);
-            got = true;
         }
         if let Some(list) = today_list {
             self.today_events = list;
             self.update_meeting();
-        }
-        if got && self.mode == Mode::Open(Tab::Timer) {
-            self.render();
         }
     }
 
@@ -777,6 +861,11 @@ impl Notch {
         let mut changed = false;
         while let Ok(s) = w.snapshots.try_recv() {
             self.dl = nacre_core::notch::download::primary(&s.active).cloned();
+            let now = self.now_ms();
+            if let Some(d) = &self.dl {
+                self.dl_rate.follow(d, now);
+                timer(self.hwnd, T_STALL, nacre_core::notch::download::STALL_MS);
+            }
             if self.dl.is_some() {
                 self.dl_done = None;
             } else if let Some(f) = s.finished {
@@ -787,38 +876,50 @@ impl Notch {
             changed = true;
         }
         if changed {
-            let app = self.dl.as_ref().or(self.dl_done.as_ref()).map(|d| d.app.clone()).unwrap_or_default();
-            if !app.is_empty() && !self.dl_icons.contains_key(&app) {
-                let px = (44.0 * self.dpi).round() as i32;
-                let s = nacre_platform::icons::load(&app, px).and_then(|b| self.paint.gfx.surface_from_bgra(b.w, b.h, &b.bgra).ok());
-                self.dl_icons.insert(app, s);
-            }
             self.refresh();
         }
     }
 
-    fn download_view<'a>(
-        dl: &'a Option<nacre_core::notch::download::Download>,
-        dl_done: &'a Option<nacre_core::notch::download::Download>,
-        icons: &'a std::collections::HashMap<String, Option<CompositionDrawingSurface>>,
-        send: Option<(f32, bool)>,
-    ) -> Option<views::DownloadView<'a>> {
-        let (d, done) = match (dl, dl_done) {
+    fn download_view(&self) -> Option<views::DownloadView> {
+        use nacre_core::notch::download::{amount, label, pace, size_parts};
+        let (d, done) = match (&self.dl, &self.dl_done) {
             (Some(d), _) => (d, false),
             (None, Some(d)) => (d, true),
             _ => {
-                let (fr, done) = send?;
-                let pct = (fr * 100.0).floor() as u32;
-                return Some(views::DownloadView { icon: None, label: format!("{}", if done { 100 } else { pct.min(99) }), frac: Some(fr), done, up: true });
+                let (part, done) = self.send_compact()?;
+                let name = self.send_title();
+                let value = format!("{}%", if done { 100 } else { ((part * 100.0) as u32).min(99) });
+                let detail = if done { tr("Terkirim") } else { tr("Mengirim ke HP") };
+                let big = (value.clone(), "");
+                return Some(views::DownloadView { name, value, big, detail: detail.to_string(), frac: Some(if done { 1.0 } else { part }), done, up: true });
             }
         };
-        Some(views::DownloadView {
-            icon: icons.get(&d.app).and_then(|s| s.as_ref()),
-            label: nacre_core::notch::download::label(d),
-            frac: d.percent.map(|p| p / 100.0),
-            done,
-            up: false,
-        })
+        let lang = crate::prefs::get().lang;
+        let size = amount(d, lang);
+        let value = if done { tr("Selesai").to_string() } else { d.percent.map_or(String::new(), |_| format!("{}%", label(d))) };
+        let speed = self.dl_rate.speed().filter(|s| *s > 0);
+        let detail = match speed {
+            _ if done && size.is_empty() => tr("Selesai diunduh").to_string(),
+            _ if done => format!("{}, {size}", tr("Selesai")),
+            Some(s) => pace(s, d.percent.and_then(|p| self.dl_rate.left(d.bytes, p)), lang),
+            None if size.is_empty() => tr("Mengunduh").to_string(),
+            None => size,
+        };
+        let big = match d.percent {
+            Some(_) if done => ("100%".to_string(), ""),
+            Some(_) => (value.clone(), ""),
+            None => size_parts(d.bytes, lang).unwrap_or_default(),
+        };
+        let frac = if done { Some(1.0) } else { d.percent.map(|p| p / 100.0) };
+        Some(views::DownloadView { name: d.name.clone(), value, big, detail, frac, done, up: false })
+    }
+
+    fn send_title(&self) -> String {
+        match self.send.as_ref().map(|s| s.names.as_slice()) {
+            Some([one]) => one.clone(),
+            Some(many) => views::count_text(many.len()),
+            None => String::new(),
+        }
     }
 
     fn glance_active(&self) -> Vec<glance::Item> {
@@ -883,8 +984,8 @@ impl Notch {
 
     fn sync_glance(&self) {
         let act = self.glance_active();
-        let pair = self.look.view == View::Compact(state::Activity::GlancePair);
-        let rest = matches!(self.look.view, View::Compact(state::Activity::Glance | state::Activity::GlancePair)) && !self.look.peek;
+        let pair = self.look.view == View::Compact(Activity::GlancePair);
+        let rest = matches!(self.look.view, View::Compact(Activity::Glance | Activity::GlancePair)) && !self.look.peek;
         let live_data = act.iter().any(|i| matches!(i, glance::Item::System | glance::Item::Clock));
         if rest && (glance::turns(act.len(), pair) > 1 || live_data) {
             let ms = std::env::var("NACRE_GLANCE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(glance::ROTATE_MS);
@@ -921,39 +1022,38 @@ impl Notch {
     fn dispatch(&mut self, ev: Event) {
         let open_on = if crate::prefs::get().notch_hover_open { OpenOn::Hover } else { OpenOn::Click };
         let next = state::step(self.mode, ev, open_on, self.tracking);
-        if next != self.mode && next != Mode::Open(Tab::Todo) && self.todo_edit.is_some() {
-            self.suspend_edit();
-        }
         if next != self.mode {
             log::line("notch", &format!("{:?} --{ev:?}--> {next:?}", self.mode));
+            let shut = self.mode == Mode::Open;
             self.mode = next;
+            if shut {
+                (self.scene, self.held) = (None, false);
+                if self.sheet != Some(Sheet::Send) {
+                    (self.sheet, self.quick, self.qr_card) = (None, None, None);
+                }
+                kill(self.hwnd, T_OUTSIDE);
+                self.keep_card();
+                self.drop_keys();
+            }
+            if next == Mode::Open {
+                if has_unread() {
+                    crate::notices::check();
+                }
+                self.alerts_hush();
+            }
             self.refresh();
             self.update_visibility();
         }
     }
 
     fn refresh(&mut self) {
-        let mut look = state::look(self.mode, state::activity(&self.live()));
-        if self.mode == Mode::Open(Tab::Todo) {
-            look.rows = crate::tasks::with(|l| l.tasks.len()).min(state::TODO_MAX_ROWS as usize) as u8 + u8::from(self.todo_edit.is_some());
-        }
+        self.sync_escape();
+        let look = self.arrange();
         if look != self.look || self.first {
             self.transition(look);
         } else {
+            self.place_orbs(false);
             self.render();
-        }
-    }
-
-    fn springs(old: Look, new: Look) -> (f32, u32) {
-        let big = |v: View| matches!(v, View::Open(_) | View::Drop);
-        if big(new.view) && !big(old.view) {
-            (motion::OPEN_RATIO, motion::OPEN_PERIOD_MS)
-        } else if big(old.view) && !big(new.view) {
-            (motion::CLOSE_RATIO, motion::CLOSE_PERIOD_MS)
-        } else if old.view == new.view {
-            (motion::PEEK_RATIO, motion::PEEK_PERIOD_MS)
-        } else {
-            (motion::SWAP_RATIO, motion::SWAP_PERIOD_MS)
         }
     }
 
@@ -963,19 +1063,31 @@ impl Notch {
         self.first = false;
         self.look = new;
         let view_changed = old.view != new.view || first;
-        if !matches!(new.view, View::Open(_)) {
-            self.cal_sel = 0;
+        let springy = (!first && !crate::prefs::get().reduce_motion).then(|| state::springs(old, new));
+        let shrinking = self.canvas.as_ref().filter(|_| !new.view.big()).and_then(|v| v.cover());
+        if let (true, Some((_, r))) = (new.view == View::Open(Scene::Music), &self.live_vis.cover) {
+            self.entry = show::Entry::Cover(*r);
         }
-        let springy = (!first).then(|| Self::springs(old, new));
         if view_changed && !first {
-            let closing = matches!(old.view, View::Open(_) | View::Drop) && !matches!(new.view, View::Open(_) | View::Drop);
+            let closing = old.view.big() && !new.view.big();
+            let lands = matches!(new.view, View::Compact(Activity::Lyrics | Activity::Item(Scene::Music)));
+            if let Some((v, _)) = shrinking.as_ref().filter(|_| lands) {
+                let _ = v.SetOpacity(0.0);
+            }
             self.retire_content(if closing { motion::CLOSE_FADE_MS } else { motion::SWAP_FADE_MS });
         }
         self.apply_size(springy);
         self.render();
         self.sync_glance();
         if view_changed && !first {
-            self.intro(matches!(new.view, View::Open(_) | View::Drop) && !matches!(old.view, View::Open(_) | View::Drop));
+            if self.canvas.is_some() {
+                self.steady();
+            } else {
+                self.intro(new.view.big() && !old.view.big());
+            }
+        }
+        if let (Some((big, from)), Some((v, to))) = (shrinking, &self.live_vis.cover) {
+            self.land(&big, from, v, *to);
         }
     }
 
@@ -983,11 +1095,11 @@ impl Notch {
         let (px0, pw, ph) = (self.x0(), self.size.w, self.size.h);
         let mut z = state::size(self.look, self.dpi);
         z.radius *= crate::prefs::round(crate::prefs::Role::Notch);
-        z.w = z.w.min(self.win.0 as f32 - 16.0 * self.dpi).max(z.h).round();
+        z.w = z.w.min(self.win.0 as f32 - 16.0 * self.dpi).round();
         z.h = z.h.round();
         let gap = island_gap(self.dpi);
         if gap > 0.0 {
-            z.radius = (z.h / 2.0).min(36.0 * self.dpi);
+            z.radius = (z.h / 2.0).min(scene::RADIUS * self.dpi);
         }
         ISLAND_GAP.store(gap.to_bits(), std::sync::atomic::Ordering::Relaxed);
         self.body.set_island(gap, self.shown);
@@ -1002,62 +1114,107 @@ impl Notch {
         if let Some(sh) = self.shadow.as_mut() {
             sh.follow(&self.paint.gfx, (x0, -over, z.w, z.h + over), z.radius, (blur * self.dpi, dy * self.dpi, op), springy);
         }
-        self.paint_glow();
+        self.light_up();
+        self.place_orbs(springy.is_some());
         let e = self.body.ear;
         let (l, r) = (px0.min(x0) - e, (px0 + pw).max(x0 + z.w) + e);
-        self.set_region((l.max(0.0), 0.0, r.min(self.win.0 as f32), gap + ph.max(z.h)));
+        self.set_region((l.max(0.0), 0.0, r.min(self.win.0 as f32), gap + ph.max(z.h)), true);
         timer(self.hwnd, T_REGION, 700);
     }
 
-    fn set_region(&self, r: (f32, f32, f32, f32)) {
+    fn light_up(&mut self) {
+        let room = Room { x: self.x0(), w: self.size.w, h: self.size.h, wide: self.look.view == View::Open(Scene::Music) };
+        let tint = match self.look.view {
+            View::Open(Scene::Music) => Some(self.glow.unwrap_or(glow::of(Scene::Music))),
+            View::Open(Scene::Messages) => Some(self.alerts.tint(self.held_card()).map_or(glow::of(Scene::Messages), glow::shades)),
+            View::Open(s) => Some(glow::of(s)),
+            View::Card(c) if c != scene::Card::App { hover: false } => Some(self.alerts.glow()),
+            _ => None,
+        };
+        if let Some(a) = self.aura.as_mut() {
+            match tint {
+                Some(t) => a.show(t, room, self.dpi),
+                None => a.rest(),
+            }
+        }
+    }
+
+    fn place_orbs(&mut self, springy: bool) {
+        let island = island_gap(self.dpi) > 0.0;
+        let springy = springy && !crate::prefs::get().reduce_motion;
+        let list = scene::scenes(&self.feed_now());
+        let mid = (self.win.0 as f32 / 2.0).floor();
+        let Some(o) = self.orbs.as_mut() else { return };
+        let was: Vec<_> = o.areas(self.dpi, false).iter().map(|a| a.rect).collect();
+        match self.look.view {
+            View::Open(s) => o.open(&self.paint, &list, s, mid, self.size.h, springy),
+            _ => {
+                o.close();
+                o.satellites(&self.paint, self.idle, mid, self.size.w, island, springy);
+            }
+        }
+        let rects = o.rects();
+        let moved = was != o.areas(self.dpi, false).iter().map(|a| a.rect).collect::<Vec<_>>();
+        if moved {
+            if let Some(sh) = self.shadow.as_mut() {
+                sh.orbs(&self.paint.gfx, &rects, self.dpi, springy.then_some((motion::SWAP_RATIO, motion::SWAP_PERIOD_MS)));
+            }
+            self.set_region(self.body_area(), true);
+            self.keep_region();
+        }
+    }
+
+    fn body_area(&self) -> (f32, f32, f32, f32) {
+        let (x0, e) = (self.x0(), self.body.ear);
+        ((x0 - e).max(0.0), 0.0, (x0 + self.size.w + e).min(self.win.0 as f32), island_gap(self.dpi) + self.size.h)
+    }
+
+    fn set_region(&self, r: (f32, f32, f32, f32), leaving: bool) {
+        let gap = island_gap(self.dpi);
+        let areas = self.orbs.as_ref().map(|o| o.areas(self.dpi, leaving)).unwrap_or_default();
         unsafe {
             let rgn = CreateRectRgn(r.0 as i32, r.1 as i32, r.2.ceil() as i32, r.3.ceil() as i32);
+            for a in areas {
+                let (x, y, w, h) = a.rect;
+                let (l, t, r, b) = (x.floor() as i32, (y + gap).max(0.0).floor() as i32, (x + w).ceil() as i32, (y + gap + h).ceil() as i32);
+                let extra = CreateRoundRectRgn(l, t, r + 1, b + 1, a.round as i32, a.round as i32);
+                CombineRgn(Some(rgn), Some(rgn), Some(extra), RGN_OR);
+                let _ = DeleteObject(extra.into());
+            }
             SetWindowRgn(self.hwnd, Some(rgn), true);
         }
     }
 
-    fn settle_region(&self) {
-        let (x0, e) = (self.x0(), self.body.ear);
-        self.set_region(((x0 - e).max(0.0), 0.0, (x0 + self.size.w + e).min(self.win.0 as f32), island_gap(self.dpi) + self.size.h));
+    fn settle_region(&mut self) {
+        if let Some(o) = self.orbs.as_mut() {
+            o.settled();
+        }
+        self.set_region(self.body_area(), false);
     }
 
     fn render(&mut self) {
         let c = self.body.content.clone();
-        if let Ok(k) = c.Children() {
-            let _ = k.RemoveAll();
-        }
+        let before = self.hover_act.and_then(|a| self.regions.iter().find(|r| r.action == a)).and_then(|r| r.vis.clone());
         self.regions.clear();
         let f = Frame { x0: self.x0(), w: self.size.w, h: self.size.h };
         let now_ms = self.now_ms();
-        let glance: Vec<(glance::Item, String)> = if matches!(self.look.view, View::Compact(state::Activity::Glance | state::Activity::GlancePair)) {
+        let glance: Vec<(glance::Item, String)> = if matches!(self.look.view, View::Compact(Activity::Glance | Activity::GlancePair)) {
             let act = self.glance_active();
-            let pair = self.look.view == View::Compact(state::Activity::GlancePair);
+            let pair = self.look.view == View::Compact(Activity::GlancePair);
             glance::shown(&act, self.glance_idx, pair).into_iter().map(|i| (i, self.glance_text(i))).collect()
         } else {
             Vec::new()
         };
         self.live_vis = views::Live::default();
-        if self.mode == Mode::Open(Tab::Shelf) {
+        if self.mode == Mode::Open {
             self.load_shelf_icons();
-        }
-        if self.mode == Mode::Open(Tab::Timer) {
-            self.ensure_events();
         }
         if self.has_media && self.art.is_none() {
             self.ensure_app_icon();
         }
-        let cal_date = self.cal_date();
-        let events = match &self.cal_events {
-            Some((d, Some(list))) if *d == cal_date => views::Events::List(list),
-            Some((d, None)) if *d == cal_date => views::Events::Unavailable,
-            _ => views::Events::Loading,
-        };
-        let send_c = self.send_compact();
-        let cal = views::CalView { today: Self::today(), sel: cal_date, events };
         let send = match &self.send {
             Some(ss) => {
-                let n = ss.names.len();
-                let title = if n == 1 { ss.names[0].clone() } else { format!("{} {}", crate::prefs::tr("Kirim"), views::count_text(n)) };
+                let title = format!("{}, {}", self.send_title(), nacre_core::fileinfo::size(ss.prog.total, crate::prefs::get().lang != nacre_core::i18n::Lang::En));
                 let frac = nacre_core::notch::send::fraction(ss.prog.sent, ss.prog.total);
                 let done = ss.done_at.is_some() && !ss.prog.active;
                 let status = if done {
@@ -1082,12 +1239,13 @@ impl Notch {
             dur_ms: self.dur_ms,
             can_seek: self.can_seek,
             art: self.art.as_ref().or(app_icon),
+            small: self.art_small.as_ref().or(app_icon),
             tint: self.tint,
-            drag: self.seek_drag.map(|(_, _, fr)| fr),
         });
-        let lyrics = LyricsView { lines: self.lyr.as_ref(), state: self.lyr_state, pos_ms, lrclib: self.lyr_lrclib };
-        let shelf = self.shelf.items().iter().map(|i| (i.name(), self.shelf_icons.get(&i.path))).collect();
-        let drop_count = if self.mode == Mode::Drop { self.dnd.borrow().len() } else { 0 };
+        let lyrics = LyricsView { lines: self.lyr.as_ref(), pos_ms };
+        let shelf = self.shelf.items().iter().map(|i| views::FileView { path: &i.path, name: i.name(), art: self.shelf_icons.get(&i.path) }).collect();
+        let groups = self.alerts.groups();
+        let open = matches!(self.look.view, View::Open(_));
         let d = Data {
             battery: self.battery,
             timer: &self.timer,
@@ -1096,34 +1254,159 @@ impl Notch {
             media,
             lyrics,
             shelf,
+            rack: views::RackView { pick: self.rack_pick(), flip: self.rack.flip, lost: self.rack.lost },
+            deck: if self.look.view == View::Open(Scene::Messages) { self.alerts.deck(self.held_card()) } else { views::DeckView::default() },
             drop_zone: self.drop_zone,
-            drop_count,
-            privacy: self.privacy,
-            download: (self.look.view == View::Compact(state::Activity::Download)).then(|| Self::download_view(&self.dl, &self.dl_done, &self.dl_icons, send_c)).flatten(),
-            cal,
-            send,
             send_zone: crate::prefs::get().notch_send,
+            privacy: self.privacy,
+            download: self.download_view(),
+            send,
             pill: self.pills.current(now_ms).map(|p| views::PillView { kind: p.kind, title: p.title.clone(), sub: p.sub.clone(), swatch: p.key.strip_prefix("color:").and_then(nacre_core::clipstack::parse_color) }),
-            todo: if self.mode == Mode::Open(Tab::Todo) { Self::todo_rows() } else { Vec::new() },
-            todo_done: if self.mode == Mode::Open(Tab::Todo) { crate::tasks::with(|l| l.tasks.iter().filter(|t| t.done).count()) } else { 0 },
-            todo_total: if self.mode == Mode::Open(Tab::Todo) { crate::tasks::with(|l| l.tasks.len()) } else { 0 },
-            todo_more: if self.mode == Mode::Open(Tab::Todo) { crate::tasks::with(|l| l.tasks.len()).saturating_sub(state::TODO_MAX_ROWS as usize) } else { 0 },
-            todo_edit: self.todo_edit.clone().map(|t| (t, self.caret)),
             focus: self.focus_view(),
-            quick: self.quick.as_ref().map(|q| views::QuickView { count: q.paths.len(), images: q.paths.iter().filter(|p| nacre_core::quick::is_image(p)).count(), busy: q.busy, status: q.status.clone() }),
-            qr: self.qr_card.as_ref().map(|(t, s, px)| views::QrView { surface: s.as_ref(), px: *px, text: t.clone() }),
-            meeting: self.meeting.as_ref().map(|(s, w)| views::MeetingView { title: s.title.clone(), when: *w, link: s.link.is_some(), mic: self.privacy.0, cam: self.privacy.1 }),
+            quick: Self::quick_view(&self.quick, &self.shelf_icons),
+            qr: self.qr_card.as_ref().map(|(t, s, px)| views::QrView { surface: s.as_ref(), px: *px, text: t }),
+            meeting: self.meeting.as_ref().map(|(s, w)| views::MeetingView { title: s.title.clone(), when: *w, span: Self::meeting_span(s), link: s.link.is_some() }),
+            tasks: self.tasks_view(open),
+            field: self.typing.view(),
+            apps: alert::apps(&groups, &self.alerts),
+            card: self.alerts.view(&self.paint),
+            grab: self.grab,
+            mouse: self.mouse,
         };
-        views::draw(&mut self.paint, &c, self.look, f, &d, &mut self.regions, &mut self.live_vis);
+        let view = self.look.view;
+        let old = self.canvas.take();
+        let kept = old.as_ref().is_some_and(|v| v.fits(view, f));
+        let mut fresh = false;
+        self.canvas = if kept {
+            old
+        } else {
+            if let Some(v) = old {
+                if let Some((_, r)) = v.cover().filter(|_| view == v.view) {
+                    self.entry = show::Entry::Cover(r);
+                }
+                v.close();
+            }
+            fresh = true;
+            if let Ok(k) = c.Children() {
+                let _ = k.RemoveAll();
+            }
+            show::Canvas::open(&mut self.paint, &c, view, &d, f)
+        };
+        match self.canvas.as_mut() {
+            Some(v) => {
+                self.regions = v.sync(&mut self.paint, &d, f);
+                if fresh {
+                    v.enter(&self.paint.comp, self.entry, f, self.dpi);
+                }
+            }
+            None => views::draw(&mut self.paint, &c, self.look, f, &d, &mut self.regions, &mut self.live_vis),
+        }
+        self.entry = show::Entry::Fresh;
+        if let Some(o) = self.orbs.as_mut() {
+            o.paint(&mut self.paint, &d);
+        }
         if let Some(r) = self.hover_act.and_then(|a| self.regions.iter().find(|r| r.action == a)) {
-            if let Some(v) = &r.vis {
+            if let Some(v) = r.vis.as_ref().filter(|v| before.as_ref() != Some(*v)) {
                 let k = hover_scale(r.action);
                 let _ = v.SetCenterPoint(Vector3 { X: r.x + r.w / 2.0, Y: r.y + r.h / 2.0, Z: 0.0 });
                 let _ = v.SetScale(Vector3 { X: k, Y: k, Z: 1.0 });
             }
+            if let Some(v) = &r.fill {
+                let _ = v.SetOpacity(1.0);
+            }
         }
+        let ring = self.canvas.as_ref().map_or(c, |v| v.over.clone());
+        self.draw_ring(&ring);
         self.sync_visualizer();
         self.sync_progress();
+    }
+
+    fn draw_ring(&mut self, c: &windows::UI::Composition::ContainerVisual) {
+        let Some(a) = self.typing.ring else { return };
+        let Some(r) = self.regions.iter().find(|r| r.action == a) else {
+            self.typing.ring = None;
+            return;
+        };
+        let line = (2.0 * self.dpi).round().max(1.0);
+        let gap = if r.fill.is_some() { 0.0 } else { line };
+        let at = nacre_core::mission::Rect { x: r.x - gap, y: r.y - gap, w: r.w + 2.0 * gap, h: r.h + 2.0 * gap };
+        let radius = (at.h / 2.0).min(18.0 * self.dpi);
+        if let Ok(v) = crate::mission::outline(&self.paint.comp, at, radius, line, views::rgb(crate::prefs::accent(), 255)) {
+            let _ = c.Children().and_then(|k| k.InsertAtTop(&v));
+        }
+    }
+
+    fn quick_view<'a>(quick: &'a Option<QuickSess>, icons: &'a std::collections::HashMap<String, rack::Thumb>) -> Option<views::QuickView<'a>> {
+        use nacre_core::quick::{is_image, Op};
+        let q = quick.as_ref()?;
+        let first = q.paths.first()?;
+        let name = std::path::Path::new(first).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let images = q.paths.iter().filter(|p| is_image(p)).count();
+        let every = |ext: &[&str]| q.paths.iter().all(|p| ext.iter().any(|e| p.to_lowercase().ends_with(e)));
+        let fits = |op: Op| match op {
+            Op::Zip => true,
+            Op::Half => images > 0,
+            Op::Jpg => images > 0 && !every(&[".jpg", ".jpeg"]),
+            Op::Png => images > 0 && every(&[".jpg", ".jpeg"]),
+        };
+        let ops = Op::ALL.iter().enumerate().filter(|(_, op)| fits(**op)).map(|(i, _)| i as u8).collect();
+        Some(views::QuickView {
+            name: if q.paths.len() > 1 { format!("{name} +{}", q.paths.len() - 1) } else { name },
+            art: icons.get(first).map(|t| &t.surface),
+            ops,
+            busy: q.busy,
+            status: q.status.clone(),
+        })
+    }
+
+    fn meeting_span(s: &nacre_core::quick::Slot) -> String {
+        use nacre_core::i18n::Lang;
+        let p = crate::prefs::get();
+        let clock = |m: u32| glance::clock(m / 60 % 24, m % 60, p.clock_24h, p.lang);
+        let (mut a, b) = (clock(s.start), clock(s.start + s.minutes));
+        for half in [" AM", " PM"] {
+            if a.ends_with(half) && b.ends_with(half) {
+                a.truncate(a.len() - half.len());
+            }
+        }
+        match p.lang {
+            Lang::Id => format!("{a} sampai {b}"),
+            Lang::En => format!("{a} to {b}"),
+            Lang::Es => format!("{a} a {b}"),
+        }
+    }
+
+    fn held_ticks(&self) -> Vec<u32> {
+        self.ticked.iter().map(|(id, _)| *id).collect()
+    }
+
+    fn tick_task(&mut self, id: u32) {
+        self.ticked.retain(|(k, _)| *k != id);
+        let done = crate::tasks::with(|l| {
+            l.toggle(id);
+            l.get(id).is_some_and(|t| t.done)
+        });
+        if done {
+            self.ticked.push((id, Instant::now()));
+            timer(self.hwnd, T_TICKED, TICKED_MS as u32);
+        }
+        crate::tasks::changed();
+        self.refresh();
+    }
+
+    fn drop_ticks(&mut self) {
+        self.ticked.retain(|(_, at)| at.elapsed().as_millis() < TICKED_MS as u128);
+        if let Some(at) = self.ticked.iter().map(|(_, at)| *at).min() {
+            timer(self.hwnd, T_TICKED, (TICKED_MS.saturating_sub(at.elapsed().as_millis() as u64) as u32).max(10));
+        }
+        self.refresh();
+    }
+
+    fn tasks_view(&self, open: bool) -> views::TasksView {
+        crate::tasks::with(|l| {
+            let board = l.board(&self.held_ticks());
+            views::TasksView { open: l.open_count(), done: l.tasks.len() - l.open_count(), total: board.len(), rows: if open { Self::todo_rows(&board) } else { Vec::new() } }
+        })
     }
 
     fn retire_content(&mut self, ms: u32) {
@@ -1141,7 +1424,42 @@ impl Notch {
             keyframes(&self.paint.comp, &g, "Opacity", 1.0, 0.0, ms, 0)
         };
         let _ = go();
+        self.canvas = None;
         timer(self.hwnd, T_GHOST, 260);
+    }
+
+    fn steady(&self) {
+        let c = &self.body.content;
+        for prop in ["Opacity", "Scale.X", "Scale.Y", "Offset.Y"] {
+            crate::motion::stop(c, prop);
+        }
+        let _ = c.SetOpacity(1.0);
+        let _ = c.SetScale(Vector3 { X: 1.0, Y: 1.0, Z: 1.0 });
+        let _ = c.SetOffset(Vector3 { X: 0.0, Y: 0.0, Z: 0.0 });
+    }
+
+    fn land(&self, big: &windows::UI::Composition::ContainerVisual, from: scene::Rect, small: &windows::UI::Composition::ContainerVisual, to: scene::Rect) {
+        let comp = &self.paint.comp;
+        self.steady();
+        if let Ok(all) = self.body.content.Children() {
+            for v in all.into_iter().filter(|v| small.cast::<Visual>().is_ok_and(|s| s != *v)) {
+                let _ = crate::motion::scalar_by(comp, &v, "Opacity", Some(0.0), v.Opacity().unwrap_or(1.0), crate::motion::Move::new(220, 160, crate::motion::SOFT));
+            }
+        }
+        show::fly(comp, small, from, to);
+        if let Some(v) = self.art.as_ref().and_then(|a| self.paint.image(small, a, 0.0, 0.0, to.2, to.3, 5.0 * self.dpi)) {
+            let _ = crate::motion::scalar(comp, &v, "Opacity", 1.0, 0.0, 520);
+        }
+        let _ = big.SetOpacity(0.0);
+    }
+
+    fn paint_cover(&mut self) {
+        let Some(b) = &self.cover else { return };
+        let make = |pt: f32| {
+            let n = ((pt * self.dpi).round() as u32).min(b.w).max(1);
+            self.paint.gfx.surface_from_bgra(n, n, &nacre_core::shot::downscale(&b.bgra, b.w, b.h, n, n)).ok()
+        };
+        (self.art, self.art_small) = (make(150.0), make(20.0));
     }
 
     fn intro(&self, opening: bool) {
@@ -1192,12 +1510,14 @@ impl Notch {
             match s.art {
                 ArtUpdate::Unchanged => {}
                 ArtUpdate::None => {
-                    self.art = None;
-                    self.tint = None;
+                    (self.cover, self.art, self.art_small, self.tint) = (None, None, None, None);
+                    self.glow = None;
                 }
                 ArtUpdate::New(b) => {
                     self.tint = nacre_core::notch::tint::from_art(&b.bgra, b.w, b.h);
-                    self.art = self.paint.gfx.surface_from_bgra(b.w, b.h, &b.bgra).ok();
+                    self.glow = nacre_core::notch::tint::palette(&b.bgra, b.w, b.h);
+                    self.cover = Some(b);
+                    self.paint_cover();
                 }
             }
         }
@@ -1215,7 +1535,6 @@ impl Notch {
     fn request_lyrics(&mut self) {
         self.lyr = None;
         self.lyr_idx = None;
-        self.lyr_lrclib = false;
         if !self.has_media {
             self.lyr_state = LyrState::Idle;
             self.lyr_key.clear();
@@ -1243,7 +1562,6 @@ impl Notch {
             got = true;
             let parsed = a.text.map(|t| nacre_core::notch::lyrics::parse(&t)).filter(|l| !l.is_empty());
             self.lyr_state = if parsed.is_some() { LyrState::Ready } else { LyrState::Missing };
-            self.lyr_lrclib = a.source == nacre_platform::lyrics::Source::Lrclib;
             log::line("lirik", &format!("{:?} sumber={:?} baris={}", self.lyr_state, a.source, parsed.as_ref().map_or(0, |l| l.lines.len())));
             self.lyr = parsed;
             self.lyr_idx = None;
@@ -1270,19 +1588,11 @@ impl Notch {
         let pos = self.position_ms();
         let idx = self.lyr.as_ref().and_then(|l| l.index_at(pos));
         if idx != self.lyr_idx {
-            let forward = matches!((self.lyr_idx, idx), (Some(a), Some(b)) if b == a + 1) || (self.lyr_idx.is_none() && idx == Some(0));
             self.lyr_idx = idx;
-            if self.look.view == View::Compact(state::Activity::Lyrics) {
+            if self.look.view == View::Compact(Activity::Lyrics) {
                 self.swap_lyric();
-            } else if self.mode == Mode::Open(Tab::Play) || self.look.view == View::Compact(state::Activity::Player) {
+            } else if self.look.view == View::Open(Scene::Music) {
                 self.render();
-                if forward {
-                    if let Some(sc) = &self.live_vis.lyric_scroll {
-                        if let Ok(o) = sc.cast::<CompositionObject>() {
-                            let _ = keyframes(&self.paint.comp, &o, "Offset.Y", self.live_vis.lyric_shift, 0.0, 420, 0);
-                        }
-                    }
-                }
             }
         }
         self.schedule_lyric();
@@ -1323,10 +1633,6 @@ impl Notch {
         } else if !want && self.loopback.is_some() {
             self.loopback = None;
         }
-        if !want {
-            self.glow_level = [0.0; 3];
-        }
-        self.paint_glow();
     }
 
     fn on_bands(&mut self) {
@@ -1358,82 +1664,31 @@ impl Notch {
                 let _ = bar.SetScale(Vector3 { X: 1.0, Y: 0.25 + 0.75 * v, Z: 1.0 });
             }
         }
-        let pick = |i: usize| b.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
-        let target = [pick(0).max(pick(1)), pick(2), pick(3).max(pick(4))];
-        for (cur, t) in self.glow_level.iter_mut().zip(target) {
-            *cur = if t > *cur { 0.6 * t + 0.4 * *cur } else { 0.2 * t + 0.8 * *cur };
-        }
-        self.body.react(self.glow_level);
-    }
-
-    fn glow_on(&self) -> bool {
-        crate::prefs::get().notch_glow && self.has_media && self.playing && self.shown && !self.off && !self.overlap.fullscreen && crate::prefs::get().anim && !crate::prefs::get().reduce_motion
-    }
-
-    fn paint_glow(&mut self) {
-        let s = crate::prefs::get();
-        let edge = s.capsule_decor == glance::Decor::Edge
-            && matches!(self.look.view, View::Compact(state::Activity::Glance | state::Activity::GlancePair))
-            && self.shown
-            && !self.off
-            && !self.overlap.fullscreen;
-        let music = self.glow_on();
-        let rgb = if music { Some(self.tint.unwrap_or_else(crate::prefs::accent)) } else { edge.then(crate::prefs::accent) };
-        self.body.set_aurora(rgb);
-        if edge && !music {
-            self.body.react([0.3, 0.22, 0.3]);
-        }
     }
 
     fn sync_progress(&self) {
-        if self.mode == Mode::Open(Tab::Play) && self.has_media && self.playing && self.seek_drag.is_none() {
+        if self.look.view == View::Open(Scene::Music) && self.playing && self.grab.is_none() {
             timer(self.hwnd, T_PROGRESS, 1000);
         } else {
             kill(self.hwnd, T_PROGRESS);
         }
     }
 
-    fn on_down(&mut self, x: f32, y: f32) -> bool {
-        if !matches!(self.mode, Mode::Open(_)) {
-            return false;
-        }
-        if let Some(Action::Seek(sx, sw)) = self.regions.iter().find(|r| r.hit(x, y)).map(|r| r.action) {
-            self.seek_drag = Some((sx, sw, ((x - sx) / sw).clamp(0.0, 1.0)));
-            self.render();
-            return true;
-        }
-        false
-    }
-
-    fn on_drag(&mut self, x: f32) {
-        if let Some((sx, sw, _)) = self.seek_drag {
-            self.seek_drag = Some((sx, sw, ((x - sx) / sw).clamp(0.0, 1.0)));
-            self.render();
-        }
-    }
-
-    fn on_up(&mut self) -> bool {
-        let Some((_, _, fr)) = self.seek_drag.take() else { return false };
-        if self.dur_ms > 0 {
-            let ms = (self.dur_ms as f32 * fr) as i64;
-            let _ = self.media.commands.send(Command::SeekMs(ms));
-            self.pos_ms = ms;
-            self.pos_at = Instant::now();
-        }
-        self.render();
-        self.schedule_lyric();
-        true
-    }
-
     fn load_shelf_icons(&mut self) {
-        let mut want: Vec<String> = self.shelf.items().iter().take(8).map(|i| i.path.clone()).filter(|p| !self.shelf_asked.contains(p)).collect();
+        let seen = nacre_core::notch::fan::window(self.shelf.len(), self.rack_pick());
+        let want: Vec<String> = self.shelf.items().get(seen).unwrap_or(&[]).iter().map(|i| i.path.clone()).filter(|p| !self.shelf_asked.contains(p)).collect();
+        self.ask_thumbs(want);
+    }
+
+    fn ask_thumbs(&mut self, mut want: Vec<String>) {
+        want.retain(|p| !self.shelf_asked.contains(p));
         want.sort_by_key(|p| p.starts_with("\\\\") || p.starts_with("//"));
         if want.is_empty() {
             return;
         }
         if self.shelf_worker.is_none() {
             let hw = self.hwnd.0 as isize;
-            let px = (40.0 * self.dpi).round() as i32;
+            let px = (128.0 * self.dpi).round() as i32;
             self.shelf_worker = Some(nacre_platform::icons::spawn_thumb_worker(px, move || post(hw, WM_SHELFICON)));
         }
         if let Some(w) = &self.shelf_worker {
@@ -1451,13 +1706,14 @@ impl Notch {
             while let Ok((path, bmp)) = w.results.try_recv() {
                 if let Some(b) = bmp {
                     if let Ok(s) = self.paint.gfx.surface_from_bgra(b.w, b.h, &b.bgra) {
-                        self.shelf_icons.insert(path, s);
+                        let full = nacre_core::shot::fills(&b.bgra, b.w, b.h);
+                        self.shelf_icons.insert(path, rack::Thumb { surface: s, full, bitmap: b });
                         got = true;
                     }
                 }
             }
         }
-        if got && self.mode == Mode::Open(Tab::Shelf) {
+        if got && self.mode == Mode::Open {
             self.render();
         }
     }
@@ -1472,9 +1728,13 @@ impl Notch {
     fn on_dnd(&mut self, kind: usize, lp: LPARAM) {
         let (sx, sy) = ((lp.0 as u32 & 0xFFFF) as u16 as i16 as f32, ((lp.0 as u32 >> 16) & 0xFFFF) as u16 as i16 as f32);
         let (cx, cy) = (sx - self.win_x() as f32, sy - self.area.y as f32);
+        if self.rack.away {
+            return;
+        }
         match kind {
             drop::ENTER => {
                 self.drop_zone = None;
+                self.close_card();
                 self.dispatch(Event::DragEnter);
                 self.drop_zone = self.zone_at(cx, cy);
                 self.render();
@@ -1499,15 +1759,13 @@ impl Notch {
                     for p in &paths {
                         self.shelf.add(p);
                     }
+                    self.sheet = None;
+                    self.scene = Some(Scene::Shelf);
                     self.dispatch(Event::Dropped);
                 } else if zone == 1 {
                     self.start_send(paths);
-                } else if zone == 4 {
-                    self.start_quick(paths);
                 } else {
-                    self.pending = paths;
-                    self.dispatch(Event::DragLeave);
-                    post_w(self.hwnd.0 as isize, WM_AFTERDROP, zone);
+                    self.start_quick(paths);
                 }
             }
             _ => {}
@@ -1515,25 +1773,61 @@ impl Notch {
     }
 
     fn shelf_menu(&mut self, i: usize, x: f32, y: f32) {
+        let items = vec![
+            MItem::action(1, tr("Buka"), true),
+            MItem::action(6, tr("Buka dengan\u{2026}"), true),
+            MItem::action(2, tr("Tampilkan di folder"), true),
+            MItem::action(3, tr("Salin jalur"), true),
+            MItem::action(7, tr("Salin ke\u{2026}"), true),
+            MItem::action(5, tr("Kirim ke HP"), crate::prefs::get().notch_send),
+            MItem::action(8, tr("Ubah"), true),
+            MItem::separator(),
+            MItem::action(4, tr("Hapus dari Rak"), true),
+            MItem::action(9, tr("Kosongkan"), true),
+        ];
+        self.pick_file(i);
+        self.menu_item = Some(i);
+        self.show_menu(items, x, y);
+    }
+
+    fn show_menu(&mut self, items: Vec<MItem>, x: f32, y: f32) {
         if self.menu.is_none() {
             match Menu::new(&self.paint.comp, self.hwnd, self.dpi, Tier::Full) {
                 Ok(m) => self.menu = Some(m),
                 Err(_) => return,
             }
         }
-        let tr = crate::prefs::tr;
-        let items = vec![
-            MItem::action(1, tr("Buka"), true),
-            MItem::action(2, tr("Tampilkan di folder"), true),
-            MItem::action(3, tr("Salin jalur"), true),
-            MItem::action(5, tr("Kirim ke HP"), crate::prefs::get().notch_send),
-            MItem::separator(),
-            MItem::action(4, tr("Hapus dari Rak"), true),
-        ];
-        self.menu_item = Some(i);
-        let (wx, wy) = (self.win_x(), self.area.y);
+        let (wx, wy) = (self.win_x(), self.area.y + island_gap(self.dpi) as i32);
         if let Some(m) = self.menu.as_mut() {
+            m.set_dpi(self.dpi);
             let _ = m.show(&self.paint.comp, &self.paint.gfx, items, wx + x as i32, wy + y as i32);
+        }
+    }
+
+    fn focus_menu(&mut self, x: f32, y: f32) {
+        let names = Self::focus_names();
+        let items = names.iter().enumerate().map(|(i, n)| MItem::action(MENU_FOCUS + i, n, true).checked(i == self.session.cat)).collect();
+        self.menu_item = None;
+        self.show_menu(items, x, y);
+    }
+
+    fn task_menu(&mut self, id: u32, x: f32, y: f32) {
+        let done = crate::tasks::with(|l| l.tasks.iter().any(|t| t.done));
+        let items = vec![MItem::action(MENU_TASK, tr("Hapus tugas"), true), MItem::action(MENU_TASK + 1, tr("Hapus yang selesai"), done)];
+        self.menu_item = Some(id as usize);
+        self.show_menu(items, x, y);
+    }
+
+    fn news_menu(&mut self, id: u32, x: f32, y: f32) {
+        let items = vec![MItem::action(MENU_NEWS, tr("Buka"), true), MItem::action(MENU_NEWS + 1, tr("Hapus pesan"), true), MItem::action(MENU_NEWS + 2, tr("Hapus Semua"), true)];
+        self.menu_item = Some(id as usize);
+        self.show_menu(items, x, y);
+    }
+
+    fn held_card(&self) -> Option<u32> {
+        match self.grab {
+            Some(Grab::News { id, .. }) => Some(id),
+            _ => None,
         }
     }
 
@@ -1541,7 +1835,27 @@ impl Notch {
         if let Some(m) = &self.menu {
             m.hide();
         }
+        if (MENU_FOCUS..MENU_TASK).contains(&id) {
+            let cat = (id - MENU_FOCUS).min(nacre_core::focus::CATS - 1);
+            self.session = nacre_core::focus::Session { cat, ..Default::default() };
+            crate::prefs::update(|s| s.focus_cat = cat as u8);
+            self.start_focus(None);
+            return;
+        }
         let Some(i) = self.menu_item.take() else { return };
+        if id >= MENU_NEWS {
+            match id - MENU_NEWS {
+                0 => self.open_news(i as u32),
+                1 => self.toss_news(i as u32),
+                _ => self.toss_all(),
+            }
+            return;
+        }
+        if id >= MENU_TASK {
+            crate::tasks::with(|l| if id == MENU_TASK { l.remove(i as u32) } else { l.clear_done() > 0 });
+            crate::tasks::changed();
+            return;
+        }
         let Some(path) = self.shelf.items().get(i).map(|it| it.path.clone()) else { return };
         match id {
             1 => nacre_platform::launch::open(&path),
@@ -1550,12 +1864,15 @@ impl Notch {
                 let _ = nacre_platform::clipboard::copy_text(&path);
             }
             4 => {
-                self.shelf.remove(&path);
-                self.shelf_icons.remove(&path);
-                self.shelf_asked.remove(&path);
-                self.refresh();
+                self.drop_file(&path);
             }
+            9 => self.press(Action::ShelfClear, None),
             5 => self.start_send(vec![path]),
+            6 | 7 => {
+                self.pending = vec![path];
+                post_w(self.hwnd.0 as isize, WM_AFTERDROP, if id == 7 { 2 } else { 3 });
+            }
+            8 => self.start_quick(vec![path]),
             _ => {}
         }
     }
@@ -1603,9 +1920,9 @@ impl Notch {
         self.pills.dismiss(p.id);
         match p.kind {
             PillKind::Reminder => {
+                self.scene = Some(Scene::Tasks);
                 self.sync_pills();
                 self.dispatch(Event::Click);
-                self.dispatch(Event::SelectTab(Tab::Todo));
                 return;
             }
             PillKind::Update => {
@@ -1634,21 +1951,18 @@ impl Notch {
         });
         if !fired.is_empty() {
             crate::tasks::save();
-            let lang = crate::tasks::lang();
-            let now = self.now_ms();
             let s = crate::prefs::get();
             let title = crate::prefs::tr("Pengingat");
             for t in &fired {
                 log::line("tugas", &format!("pengingat #{} jatuh tempo", t.id));
-                let label = t.due.map(|d| nacre_core::todo::due_label_lang(d, crate::tasks::now(), lang)).unwrap_or_default();
-                if s.pill_reminders {
-                    self.pills.push(PillKind::Reminder, &format!("todo:{}", t.id), &t.text, &label, now, None);
+                let label = t.due.map(due_text).unwrap_or_default();
+                if s.pill_reminders && !self.off {
+                    self.remind(t.id, t.text.clone(), label);
                 }
                 if self.off || !self.shown || self.overlap.fullscreen || !s.pill_reminders {
                     crate::mainwin::balloon(title, &t.text);
                 }
             }
-            self.sync_pills();
         }
         match next {
             Some(m) => timer(self.hwnd, T_TODO, crate::tasks::ms_to_minute(m)),
@@ -1656,38 +1970,35 @@ impl Notch {
         }
     }
 
-    fn todo_rows() -> Vec<views::TodoRow> {
-        let lang = crate::tasks::lang();
+    fn todo_rows(board: &[&nacre_core::todo::Task]) -> Vec<views::TodoRow> {
         let now = crate::tasks::now();
-        let now_m = now.minutes();
-        crate::tasks::with(|l| {
-            l.ordered()
-                .into_iter()
-                .take(state::TODO_MAX_ROWS as usize)
-                .map(|t| views::TodoRow {
-                    id: t.id,
-                    text: t.text.clone(),
-                    done: t.done,
-                    due: t.due.map(|d| nacre_core::todo::due_label_lang(d, now, lang)).unwrap_or_default(),
-                    late: !t.done && t.due.is_some_and(|d| d <= now_m),
-                })
-                .collect()
-        })
+        board
+            .iter()
+            .take(scene::MAX_TASKS as usize)
+            .map(|t| views::TodoRow {
+                id: t.id,
+                text: t.text.clone(),
+                done: t.done,
+                due: t.due.map(due_text).unwrap_or_default(),
+                late: !t.done && t.due.is_some_and(|d| d <= now.minutes()),
+            })
+            .collect()
     }
 
     fn on_right_click(&mut self, x: f32, y: f32) {
-        if self.look.view == View::Compact(state::Activity::Pill) && !matches!(self.mode, Mode::Open(_)) {
+        if self.look.view == View::Compact(Activity::Pill) {
             if let Some(id) = self.pills.current(self.now_ms()).map(|p| p.id) {
                 self.pills.dismiss(id);
                 self.sync_pills();
             }
             return;
         }
-        if self.mode != Mode::Open(Tab::Shelf) {
-            return;
-        }
-        if let Some(Action::ShelfItem(i)) = self.regions.iter().find(|r| r.hit(x, y)).map(|r| r.action) {
-            self.shelf_menu(i, x, y);
+        match self.regions.iter().find(|r| r.hit(x, y)).map(|r| r.action) {
+            Some(Action::ShelfItem(i)) => self.shelf_menu(i, x, y),
+            Some(Action::FocusToggle | Action::Dial) => self.focus_menu(x, y),
+            Some(Action::TodoToggle(id)) => self.task_menu(id, x, y),
+            Some(Action::News(id)) => self.news_menu(id, x, y),
+            _ => {}
         }
     }
 
@@ -1708,6 +2019,7 @@ impl Notch {
             let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: self.hwnd, dwHoverTime: 0 };
             if unsafe { TrackMouseEvent(&mut t) }.is_ok() {
                 self.tracking = true;
+                self.sync_escape();
             }
         }
         kill(self.hwnd, T_LEAVE);
@@ -1716,26 +2028,46 @@ impl Notch {
             kill(self.hwnd, T_GRACE);
         }
         self.dispatch(Event::Enter);
-        if self.mode == Mode::Peek && crate::prefs::get().notch_hover_open {
-            if self.cursor_on_media_button() {
-                kill(self.hwnd, T_DWELL);
-            } else {
-                timer(self.hwnd, T_DWELL, crate::prefs::get().notch_reveal.visor_open_ms());
-            }
+        if self.alerts.open() && self.mode == Mode::Peek {
+            timer(self.hwnd, T_DWELL, CARD_DWELL_MS);
+        } else if self.mode == Mode::Peek && crate::prefs::get().notch_hover_open {
+            timer(self.hwnd, T_DWELL, crate::prefs::get().notch_reveal.visor_open_ms());
         }
     }
 
     fn on_hover(&mut self, x: f32, y: f32) {
-        let hit = self.regions.iter().find(|r| r.vis.is_some() && r.hit(x, y)).map(|r| r.action);
+        if self.grab.is_none() {
+            let room = self.win.0 as f32;
+            let moved = self.orbs.as_mut().is_some_and(|o| {
+                let s = o.at(x, y);
+                o.hover(&mut self.paint, s, room)
+            });
+            if moved {
+                self.set_region(self.body_area(), true);
+            }
+        }
+        self.mouse = (x >= 0.0).then_some((x, y));
+        let zone = self.canvas.as_mut().map_or(0, |v| v.show().zone(x, y));
+        if zone != self.zone && !matches!(self.grab, Some(Grab::Press(_))) {
+            self.zone = zone;
+            self.render();
+        }
+        if self.grab.is_some() {
+            return;
+        }
+        let hit = self.regions.iter().find(|r| r.hit(x, y)).filter(|r| r.vis.is_some() || r.fill.is_some()).map(|r| r.action);
         if hit == self.hover_act {
             return;
         }
         for (a, on) in [(self.hover_act, false), (hit, true)] {
             let Some(r) = a.and_then(|a| self.regions.iter().find(|r| r.action == a)) else { continue };
+            if let Some(v) = &r.fill {
+                let (from, to) = if on { (0.0, 1.0) } else { (1.0, 0.0) };
+                let _ = crate::motion::scalar(&self.paint.comp, v, "Opacity", from, to, HOVER_MS);
+            }
             let Some(v) = &r.vis else { continue };
             let to = if on { hover_scale(r.action) } else { 1.0 };
-            let Ok(comp) = v.Compositor() else { continue };
-            let _ = crate::motion::hover_pop(&comp, v, Vector3 { X: r.x + r.w / 2.0, Y: r.y + r.h / 2.0, Z: 0.0 }, to);
+            let _ = crate::motion::hover_pop(&self.paint.comp, v, Vector3 { X: r.x + r.w / 2.0, Y: r.y + r.h / 2.0, Z: 0.0 }, to);
         }
         self.hover_act = hit;
     }
@@ -1743,12 +2075,16 @@ impl Notch {
     fn on_leave(&mut self) {
         self.on_hover(-1.0, -1.0);
         self.tracking = false;
+        self.sync_escape();
         kill(self.hwnd, T_DWELL);
-        if self.seek_drag.is_some() || self.menu.as_ref().is_some_and(|m| m.is_open()) {
+        if self.grab.is_some() || self.menu.as_ref().is_some_and(|m| m.is_open()) {
             return;
         }
-        if matches!(self.mode, Mode::Open(_)) {
-            timer(self.hwnd, T_LEAVE, motion::LEAVE_GRACE_MS);
+        self.card_hover(false);
+        if self.mode == Mode::Open {
+            if !self.held {
+                timer(self.hwnd, T_LEAVE, motion::LEAVE_GRACE_MS);
+            }
         } else {
             self.dispatch(Event::Leave);
         }
@@ -1757,64 +2093,96 @@ impl Notch {
         self.update_visibility();
     }
 
-    fn on_media_button(&self, x: f32, y: f32) -> bool {
-        self.look.view == View::Compact(state::Activity::Player) && self.regions.iter().any(|r| r.hit(x, y) && matches!(r.action, Action::PlayPause | Action::Next | Action::Prev))
-    }
-
-    fn cursor_on_media_button(&self) -> bool {
-        let mut pt = windows::Win32::Foundation::POINT::default();
-        unsafe {
-            if GetCursorPos(&mut pt).is_err() {
-                return false;
-            }
-            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut pt);
-        }
-        self.on_media_button(pt.x as f32, pt.y as f32)
-    }
-
     fn on_click(&mut self, x: f32, y: f32) {
-        if self.look.view == View::Compact(state::Activity::Pill) && !matches!(self.mode, Mode::Open(_)) {
-            self.pill_click();
-            return;
-        }
-        if self.look.view == View::Compact(state::Activity::Meeting) && !matches!(self.mode, Mode::Open(_)) && self.regions.iter().any(|r| r.action == Action::MeetingJoin && r.hit(x, y)) {
-            if let Some(link) = self.meeting.as_ref().and_then(|(s, _)| s.link.clone()) {
-                nacre_platform::launch::open(&link);
-            }
-            return;
-        }
-        if !matches!(self.mode, Mode::Open(_)) && !self.on_media_button(x, y) {
+        if self.mode != Mode::Open {
             kill(self.hwnd, T_DWELL);
+            if let Some(s) = self.orbs.as_ref().and_then(|o| o.loose_at(x, y)) {
+                self.scene = Some(s);
+            } else if self.look.view == View::Compact(Activity::Pill) {
+                return self.pill_click();
+            } else if self.alerts.open() {
+                if let Some(a) = self.regions.iter().find(|r| r.hit(x, y)).map(|r| r.action) {
+                    return self.press(a, Some((x, y)));
+                }
+                return self.card_act(CardAct::Open);
+            }
             self.dispatch(Event::Click);
+            self.held = true;
+            self.watch_outside();
             return;
         }
-        let Some(a) = self.regions.iter().find(|r| r.hit(x, y)).map(|r| r.action) else { return };
+        self.held = true;
+        self.watch_outside();
+        if let Some(a) = self.regions.iter().find(|r| r.hit(x, y)).map(|r| r.action) {
+            self.press(a, Some((x, y)));
+        }
+    }
+
+    fn watch_outside(&self) {
+        if self.mode == Mode::Open {
+            unsafe {
+                GetAsyncKeyState(VK_LBUTTON.0 as i32);
+                GetAsyncKeyState(VK_RBUTTON.0 as i32);
+            }
+            timer(self.hwnd, T_OUTSIDE, OUTSIDE_MS);
+        }
+    }
+
+    fn check_outside(&mut self) {
+        if self.mode != Mode::Open {
+            return;
+        }
+        let pressed = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) != 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) != 0 };
+        let busy = self.grab.is_some() || self.rack.away || self.menu.as_ref().is_some_and(|m| m.is_open());
+        if pressed && !self.tracking && !busy {
+            self.held = false;
+            self.dispatch(Event::Leave);
+            return;
+        }
+        timer(self.hwnd, T_OUTSIDE, OUTSIDE_MS);
+    }
+
+    fn alerts_hush(&mut self) {
+        if self.alerts.open() {
+            self.close_card();
+        }
+    }
+
+    fn start_focus(&mut self, minutes: Option<i64>) {
+        self.session.stage = nacre_core::focus::Stage::Focus;
+        self.timer = Timer::new(minutes.map_or_else(|| self.stage_secs(), |m| m * 60));
+        self.timer.start(self.now_ms());
+        self.scene = Some(Scene::Focus);
+        self.sync_tick();
+        self.save_focus();
+        self.refresh();
+    }
+
+    fn join_meeting(&mut self) {
+        if let Some(link) = self.meeting.as_ref().and_then(|(s, _)| s.link.clone()) {
+            nacre_platform::launch::open(&link);
+        }
+    }
+
+    fn press(&mut self, a: Action, at: Option<(f32, f32)>) {
         let now = self.now_ms();
         match a {
-            Action::PlayPause => {
-                let _ = self.media.commands.send(Command::PlayPause);
+            Action::PlayPause | Action::Cover | Action::Next | Action::Prev => {
+                let _ = self.media.commands.send(match a {
+                    Action::Next => Command::Next,
+                    Action::Prev => Command::Prev,
+                    _ => Command::PlayPause,
+                });
             }
-            Action::Next => {
-                let _ = self.media.commands.send(Command::Next);
-            }
-            Action::Prev => {
-                let _ = self.media.commands.send(Command::Prev);
-            }
-            Action::Seek(..) | Action::Zone(_) => {}
-            Action::ShelfItem(i) => {
-                if let Some(it) = self.shelf.items().get(i) {
-                    nacre_platform::launch::open(&it.path);
+            Action::Seek(..) | Action::Zone(_) | Action::Dial => {}
+            Action::Field => {
+                self.take_keys();
+                if let Some((x, _)) = at {
+                    self.place_caret(x);
                 }
             }
-            Action::ShelfClear => {
-                self.shelf.clear();
-                self.shelf_icons.clear();
-                self.shelf_asked.clear();
-                self.refresh();
-            }
-            Action::Tab(t) => self.dispatch(Event::SelectTab(t)),
-            Action::Settings => crate::settings_win::open(&self.paint.comp),
-            Action::TimerToggle => {
+            Action::Verse => self.sing_from(at),
+            Action::FocusToggle => {
                 if self.timer.phase == Phase::Running {
                     self.timer.pause(now);
                 } else {
@@ -1824,93 +2192,84 @@ impl Notch {
                 self.save_focus();
                 self.refresh();
             }
-            Action::TimerReset => {
+            Action::FocusStop => {
                 self.session.stage = nacre_core::focus::Stage::Focus;
                 self.timer = Timer::new(self.stage_secs());
                 self.sync_tick();
                 self.save_focus();
                 self.refresh();
             }
-            Action::TimerPlus | Action::TimerMinus => {
-                let up = a == Action::TimerPlus;
-                let (cat, brk) = (self.session.cat, self.session.stage == nacre_core::focus::Stage::Break);
-                crate::prefs::update(|s| {
-                    if brk {
-                        s.break_mins[cat] = nacre_core::focus::step(s.break_mins[cat], up, true);
-                    } else {
-                        s.focus_mins[cat] = nacre_core::focus::step(s.focus_mins[cat], up, false);
-                    }
-                });
-                self.timer = Timer::new(self.stage_secs());
-                self.save_focus();
-                self.refresh();
-            }
-            Action::FocusCat(i) => {
-                if self.timer.phase != Phase::Running {
-                    self.session = nacre_core::focus::Session { cat: i as usize, ..nacre_core::focus::Session::default() };
-                    crate::prefs::update(|s| s.focus_cat = i);
-                    self.timer = Timer::new(self.stage_secs());
-                    self.save_focus();
-                    self.refresh();
-                }
-            }
-            Action::FocusSide => {
-                self.show_cal = !self.show_cal;
+            Action::ShelfItem(i) => self.tap_file(i),
+            Action::ShelfSend => self.turn_card(),
+            Action::ShelfConvert => self.start_quick(self.picked_path().into_iter().collect()),
+            Action::ShelfClear => {
+                self.shelf.clear();
+                self.shelf_icons.clear();
+                self.shelf_asked.clear();
                 self.refresh();
             }
             Action::QuickOp(i) => self.run_quick(i),
-            Action::QuickClose => {
-                self.quick = None;
-                self.refresh();
-            }
-            Action::QrClose => {
-                self.qr_card = None;
-                self.refresh();
-            }
-            Action::MeetingJoin => {
-                if let Some(link) = self.meeting.as_ref().and_then(|(s, _)| s.link.clone()) {
-                    nacre_platform::launch::open(&link);
+            Action::SheetClose => self.close_sheet(),
+            Action::MeetingJoin => self.join_meeting(),
+            Action::DownloadFile => {
+                let file = self.dl_done.as_ref().and_then(|d| nacre_platform::downloads::folder().map(|f| f.join(&d.name))).filter(|f| f.is_file());
+                match file {
+                    Some(f) => nacre_platform::launch::open(&f.to_string_lossy()),
+                    None => self.press(Action::DownloadOpen, None),
                 }
             }
-            Action::SendDone => self.stop_send(),
+            Action::DownloadOpen => {
+                if let Some(dir) = nacre_platform::downloads::folder() {
+                    nacre_platform::launch::open(&dir.to_string_lossy());
+                }
+            }
             Action::TodoToggle(id) => {
-                crate::tasks::with(|l| l.toggle(id));
-                self.pills.dismiss_key(&format!("todo:{id}"));
-                crate::tasks::changed();
-                self.sync_pills();
+                self.tick_task(id);
             }
-            Action::TodoClear => {
-                crate::tasks::with(|l| l.clear_done());
-                crate::tasks::changed();
+            Action::News(id) | Action::NewsOpen(id) => self.open_news(id),
+            Action::NewsReply(id) => self.reply_news(id),
+            Action::NewsCode(id) => self.copy_news(id),
+            Action::Card(act) => self.card_act(act),
+        }
+    }
+
+    fn on_wheel(&mut self, delta: i16, x: f32, y: f32) {
+        if self.look.view == View::Open(Scene::Shelf) {
+            self.held = true;
+            self.watch_outside();
+            self.spun += delta as i32;
+            let steps = self.spun / 120;
+            self.spun -= steps * 120;
+            if steps != 0 {
+                self.leaf_through(-steps as i64);
             }
-            Action::NextTab => {
-                if let Mode::Open(cur) = self.mode {
-                    let i = Tab::ALL.iter().position(|t| *t == cur).unwrap_or(0);
-                    if self.todo_edit.is_some() {
-                        self.suspend_edit();
-                    }
-                    self.dispatch(Event::SelectTab(Tab::ALL[(i + 1) % Tab::ALL.len()]));
-                }
-            }
-            Action::TodoAdd | Action::TodoField => {
-                if self.todo_edit.is_none() {
-                    self.begin_edit();
-                }
-            }
-            Action::CalDay(n) => {
-                self.cal_sel = (self.cal_sel + n).clamp(-3650, 3650);
-                self.render();
+            return;
+        }
+        let Some(v) = self.canvas.as_mut() else { return };
+        if v.show().wheel(&mut self.paint, x, y, delta as f32 / 120.0) {
+            self.held = true;
+            self.watch_outside();
+            timer(self.hwnd, T_PEEK, PEEK_MS);
+        } else if self.over_dial(x, y) {
+            self.held = true;
+            self.watch_outside();
+            self.spun += delta as i32;
+            let steps = self.spun / 120;
+            self.spun -= steps * 120;
+            if steps != 0 {
+                self.nudge(steps as i64);
             }
         }
     }
 
-    fn on_wheel(&mut self, delta: i16) {
-        if let Mode::Open(cur) = self.mode {
-            let i = Tab::ALL.iter().position(|t| *t == cur).unwrap_or(0) as i32;
-            let n = Tab::ALL.len() as i32;
-            let next = Tab::ALL[(i + if delta > 0 { -1 } else { 1 }).rem_euclid(n) as usize];
-            self.dispatch(Event::SelectTab(next));
-        }
+    fn sing_from(&mut self, at: Option<(f32, f32)>) {
+        let line = at.and_then(|(x, y)| self.canvas.as_mut().and_then(|v| v.show().pick(x, y)));
+        let Some(ms) = line.and_then(|i| self.lyr.as_ref().and_then(|l| l.lines.get(i))).map(|l| l.at_ms) else { return };
+        let _ = self.media.commands.send(Command::SeekMs(ms));
+        (self.pos_ms, self.pos_at) = (ms, Instant::now());
+        self.on_timer(T_PEEK);
+        self.render();
+        self.schedule_lyric();
     }
 
     fn sync_tick(&self) {
@@ -1944,18 +2303,13 @@ impl Notch {
         }
         self.quick = Some(QuickSess { paths, busy: None, status: String::new() });
         self.qr_card = None;
-        match self.mode {
-            Mode::Drop => {
-                self.dispatch(Event::Dropped);
-                self.dispatch(Event::SelectTab(Tab::Shelf));
-            }
-            Mode::Open(Tab::Shelf) => self.refresh(),
-            Mode::Open(_) => self.dispatch(Event::SelectTab(Tab::Shelf)),
-            _ => {
-                self.dispatch(Event::Click);
-                self.dispatch(Event::SelectTab(Tab::Shelf));
-            }
-        }
+        self.load_quick_icon();
+        self.open_sheet(Sheet::Convert);
+    }
+
+    fn load_quick_icon(&mut self) {
+        let Some(path) = self.quick.as_ref().and_then(|q| q.paths.first().cloned()) else { return };
+        self.ask_thumbs(vec![path]);
     }
 
     fn run_quick(&mut self, i: u8) {
@@ -1994,16 +2348,18 @@ impl Notch {
             q.busy = None;
             q.status = format!("{title} \u{00B7} {sub}");
         }
-        self.pills.push(PillKind::Info, "quick", &title, &sub, now, Some(6000));
-        self.sync_pills();
+        if self.quick.is_none() {
+            self.pills.push(PillKind::Info, "quick", &title, &sub, now, Some(6000));
+            self.sync_pills();
+        }
         self.refresh();
     }
 
     fn on_show_qr(&mut self) {
         let Some(text) = QR_TEXT.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
-        let px = (110.0 * self.dpi).floor();
+        let px = (sheets::CODE_INK * self.dpi).floor();
         let surf = nacre_core::qr::encode(&text).and_then(|m| {
-            let bmp = nacre_core::qr::render(&m, px as u32, 1);
+            let bmp = nacre_core::qr::render(&m, px as u32, 0);
             self.paint.gfx.surface_from_bgra(px as u32, px as u32, &bmp).ok()
         });
         if surf.is_none() {
@@ -2015,14 +2371,7 @@ impl Notch {
         let shown: String = text.chars().take(120).collect();
         self.qr_card = Some((shown, surf, px));
         self.quick = None;
-        match self.mode {
-            Mode::Open(Tab::Shelf) => self.refresh(),
-            Mode::Open(_) => self.dispatch(Event::SelectTab(Tab::Shelf)),
-            _ => {
-                self.dispatch(Event::Click);
-                self.dispatch(Event::SelectTab(Tab::Shelf));
-            }
-        }
+        self.open_sheet(Sheet::Code);
     }
 
     fn request_today(&mut self) {
@@ -2084,21 +2433,12 @@ impl Notch {
     }
 
     fn focus_view(&self) -> views::FocusView {
-        use nacre_core::island::calendar::add_days;
-        let today = Self::today_key();
-        let mut days = [today; 7];
-        for (i, d) in days.iter_mut().enumerate() {
-            let (y, m, dd) = add_days(today.0, today.1, today.2, i as i32 - 6);
-            *d = (y, m, dd);
-        }
         views::FocusView {
             cat: self.session.cat,
             names: Self::focus_names(),
             stage: self.session.stage,
             round: self.session.round,
-            today: nacre_core::focus::today(&self.focus_log, today),
-            week: nacre_core::focus::week(&self.focus_log, &days),
-            show_cal: self.show_cal,
+            today: nacre_core::focus::today(&self.focus_log, Self::today_key()),
         }
     }
 
@@ -2175,8 +2515,7 @@ impl Notch {
             Next::Ready(_) => self.timer = Timer::new(self.stage_secs()),
         }
         if p.pill_reminders {
-            self.pills.push(PillKind::Info, "focus", &title, &sub, now, Some(8000));
-            self.sync_pills();
+            self.focus_ended(title, sub);
         }
         self.save_focus();
     }
@@ -2195,7 +2534,7 @@ impl Notch {
     }
 
     fn pill_screen_rect(&self) -> (i32, i32, i32, i32) {
-        let base = state::size(state::look(Mode::Rest, None), self.dpi);
+        let base = state::size(state::look(Mode::Rest, &Stage::default()), self.dpi);
         let l = self.area.x + ((self.area.w as f32 - base.w) / 2.0) as i32;
         (l, self.area.y, l + base.w as i32, self.area.y + (base.h + 4.0 * self.dpi) as i32)
     }
@@ -2222,105 +2561,7 @@ impl Notch {
     }
 
     fn interacting(&self) -> bool {
-        self.tracking || matches!(self.mode, Mode::Open(_) | Mode::Drop) || self.grace || self.todo_edit.is_some()
-    }
-
-    fn begin_edit(&mut self) {
-        if self.mode != Mode::Open(Tab::Todo) {
-            if !matches!(self.mode, Mode::Open(_)) {
-                self.dispatch(Event::Click);
-            }
-            self.dispatch(Event::SelectTab(Tab::Todo));
-        }
-        kill(self.hwnd, T_LEAVE);
-        self.todo_edit = Some(std::mem::take(&mut self.todo_draft));
-        self.caret = true;
-        self.surrogate = None;
-        unsafe {
-            let fg = GetForegroundWindow();
-            self.edit_prev = if fg == self.hwnd { 0 } else { fg.0 as isize };
-            let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex & !(WS_EX_NOACTIVATE.0 as isize));
-            let _ = SetForegroundWindow(self.hwnd);
-            let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(self.hwnd));
-        }
-        timer(self.hwnd, T_CARET, 530);
-        self.update_visibility();
-        self.refresh();
-    }
-
-    fn suspend_edit(&mut self) {
-        if let Some(t) = self.todo_edit.as_ref() {
-            self.todo_draft = t.clone();
-        }
-        self.end_edit();
-    }
-
-    fn end_edit(&mut self) {
-        if self.todo_edit.take().is_none() {
-            return;
-        }
-        kill(self.hwnd, T_CARET);
-        unsafe {
-            let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE.0 as isize);
-            let prev = std::mem::take(&mut self.edit_prev);
-            if GetForegroundWindow() == self.hwnd && prev != 0 && IsWindow(Some(HWND(prev as *mut _))).as_bool() {
-                let _ = SetForegroundWindow(HWND(prev as *mut _));
-            }
-        }
-        if !self.tracking && matches!(self.mode, Mode::Open(_)) {
-            timer(self.hwnd, T_LEAVE, motion::LEAVE_GRACE_MS);
-        }
-        self.refresh();
-    }
-
-    fn on_char(&mut self, unit: u16) {
-        let Some(text) = self.todo_edit.as_mut() else { return };
-        match unit {
-            8 => {
-                text.pop();
-            }
-            13 => {
-                let t = std::mem::take(text);
-                if t.trim().is_empty() {
-                    self.end_edit();
-                    return;
-                }
-                if let Some(id) = crate::tasks::with(|l| l.add(&t, crate::tasks::now())) {
-                    log::line("tugas", &format!("tugas #{id} ditambahkan dari Visor"));
-                    crate::tasks::changed();
-                }
-            }
-            27 => {
-                self.end_edit();
-                return;
-            }
-            0xD800..=0xDBFF => {
-                self.surrogate = Some(unit);
-                return;
-            }
-            0xDC00..=0xDFFF => {
-                if let Some(hi) = self.surrogate.take() {
-                    if let Ok(s) = String::from_utf16(&[hi, unit]) {
-                        if text.chars().count() < 160 {
-                            text.push_str(&s);
-                        }
-                    }
-                }
-            }
-            u if u >= 32 => {
-                if let Some(ch) = char::from_u32(u as u32) {
-                    if text.chars().count() < 160 {
-                        text.push(ch);
-                    }
-                }
-            }
-            _ => return,
-        }
-        self.caret = true;
-        timer(self.hwnd, T_CARET, 530);
-        self.render();
+        self.tracking || matches!(self.mode, Mode::Open | Mode::Drop) || self.grace || self.typing.live
     }
 
     fn update_visibility(&mut self) {
@@ -2330,9 +2571,10 @@ impl Notch {
             edge_armed: self.edge_armed,
             starting: self.starting,
             fullscreen: self.overlap.fullscreen,
-            revealing: !self.overlap.fullscreen && self.pills.current(self.now_ms()).is_some(),
+            revealing: !self.overlap.fullscreen && (self.pills.current(self.now_ms()).is_some() || self.alerts.open()),
         };
         let hide = self.off || should_hide(self.vis, &inputs);
+        self.sync_reading();
         if let Some(s) = &self.strip {
             s.set_visible(!self.overlap.fullscreen && !self.off);
         }
@@ -2359,6 +2601,7 @@ impl Notch {
             self.body.stage_y(0.0, 0.8, 90);
             log::line("notch", "tampil");
         }
+        self.sync_escape();
     }
 
     fn publish_notch(&self) {
@@ -2402,6 +2645,9 @@ impl Notch {
         self.publish_notch();
         let _ = self.body.panel.set_params(body::glass_params(self.size.radius));
         self.body.paint_ears(self.tier);
+        if let Some(o) = self.orbs.as_mut() {
+            o.restyle(self.tier);
+        }
         if let Some(sh) = &self.shadow {
             sh.set_visible(self.shown && !self.off);
         }
@@ -2450,6 +2696,9 @@ impl Notch {
             self.tier = t;
             let _ = self.body.panel.set_tier(t);
             self.body.paint_ears(t);
+            if let Some(o) = self.orbs.as_mut() {
+                o.restyle(t);
+            }
         }
     }
 
@@ -2477,18 +2726,25 @@ impl Notch {
         let _ = self._surface.root.SetSize(Vector2 { X: win.0 as f32, Y: win.1 as f32 });
         self.body.resize(win);
         self.paint.reset(dpi);
+        if let Some(o) = self.orbs.as_mut() {
+            o.forget();
+        }
         if dpi_changed {
             self.body.remake_ears(&self.paint.gfx, dpi, self.tier);
             if let Some(sh) = self.shadow.as_mut() {
                 sh.pad = (SHADOW_PAD * dpi).round();
             }
+            self.shelf_icons.clear();
+            self.shelf_asked.clear();
+            self.shelf_worker = None;
+            self.drop_logos();
         }
+        self.paint_cover();
         self.place_shadow_window();
         self.place_strip();
         self.publish_notch();
         self.first = true;
-        let look = self.look;
-        self.transition(look);
+        self.refresh();
     }
 
     fn on_timer(&mut self, id: usize) {
@@ -2497,27 +2753,33 @@ impl Notch {
         }
         match id {
             T_DWELL => {
-                if self.tracking && !self.cursor_on_media_button() {
+                if self.tracking && self.alerts.open() {
+                    self.card_hover(true);
+                } else if self.tracking {
                     self.dispatch(Event::Dwell);
                 }
             }
-            T_CARET => {
-                if self.todo_edit.is_some() {
-                    self.caret = !self.caret;
-                    timer(self.hwnd, T_CARET, 530);
-                    if self.mode == Mode::Open(Tab::Todo) {
-                        self.render();
-                    }
+            T_CARET => self.blink(),
+            T_ALERT => self.card_due(),
+            T_OUTSIDE => self.check_outside(),
+            T_TICKED => self.drop_ticks(),
+            T_NOTE => self.forget_note(),
+            T_PEEK => {
+                if let Some(v) = self.canvas.as_mut() {
+                    v.show().settle(&mut self.paint);
                 }
             }
             T_LEAVE => {
-                if !self.tracking && !self.send_pinned() && self.todo_edit.is_none() {
+                if !self.tracking && !self.send_pinned() && !self.typing.live && !self.held {
                     self.dispatch(Event::Leave);
                 }
             }
             T_GHOST => {
                 if let Ok(k) = self.body.ghost.Children() {
                     let _ = k.RemoveAll();
+                }
+                if let Some(a) = &self.aura {
+                    a.park();
                 }
             }
             T_REGION => self.settle_region(),
@@ -2573,6 +2835,9 @@ impl Notch {
             T_TODO => self.schedule_tasks(),
             T_TESTSEND => {
                 kill(self.hwnd, T_TESTSEND);
+                if std::env::var_os("NACRE_TEST_NOTICES").is_some() {
+                    crate::notices::check();
+                }
                 if let Ok(p) = std::env::var("NACRE_TEST_SEND") {
                     self.start_send(p.split(';').map(|s| s.to_string()).collect());
                 }
@@ -2588,16 +2853,35 @@ impl Notch {
                     show_qr(&t);
                 }
                 if let Ok(t) = std::env::var("NACRE_TEST_OPEN") {
-                    let tab = match t.as_str() {
-                        "shelf" => Tab::Shelf,
-                        "timer" => Tab::Timer,
-                        "todo" => Tab::Todo,
-                        _ => Tab::Play,
+                    if t == "timer" {
+                        self.start_focus(None);
+                    }
+                    self.scene = match t.as_str() {
+                        "shelf" => Some(Scene::Shelf),
+                        "timer" | "focus" => Some(Scene::Focus),
+                        "todo" => Some(Scene::Tasks),
+                        "app" => Some(Scene::Messages),
+                        "download" => Some(Scene::Download),
+                        "meeting" => Some(Scene::Meeting),
+                        "play" => Some(Scene::Music),
+                        _ => None,
                     };
                     self.dispatch(Event::Click);
-                    self.dispatch(Event::SelectTab(tab));
+                    self.held = true;
+                }
+                if let Ok(kind) = std::env::var("NACRE_TEST_ALERT") {
+                    self.test_alert(&kind);
                 }
             }
+            T_STALL => {
+                kill(self.hwnd, T_STALL);
+                let now = self.now_ms();
+                if let Some(d) = &self.dl {
+                    self.dl_rate.follow(d, now);
+                    self.refresh();
+                }
+            }
+            T_DLDONE if self.look.view == View::Open(Scene::Download) => {}
             T_DLDONE => {
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd), T_DLDONE);
@@ -2606,7 +2890,7 @@ impl Notch {
                 self.refresh();
             }
             T_PROGRESS => {
-                if self.mode == Mode::Open(Tab::Play) {
+                if self.look.view == View::Open(Scene::Music) {
                     self.render();
                 }
             }
@@ -2619,9 +2903,9 @@ impl Notch {
                 self.update_meeting();
                 if sys::battery() != self.battery {
                     self.on_power();
-                } else if matches!(self.look.view, View::Rest | View::Compact(state::Activity::Glance | state::Activity::GlancePair)) {
+                } else if matches!(self.look.view, View::Rest | View::Compact(Activity::Glance | Activity::GlancePair)) {
                     self.refresh();
-                } else if matches!(self.look.view, View::Open(_)) && self.todo_edit.is_none() {
+                } else if matches!(self.look.view, View::Open(_)) {
                     self.render();
                 }
                 timer(self.hwnd, T_MINUTE, nacre_platform::time::ms_to_next_minute());
@@ -2669,6 +2953,10 @@ fn after_drop(paths: &[String], zone: usize) {
     }
 }
 
+fn due_text(due: i64) -> String {
+    nacre_core::todo::due_text(due, crate::tasks::now(), crate::tasks::lang(), crate::prefs::get().clock_24h)
+}
+
 fn xy(lp: LPARAM) -> (f32, f32) {
     let gap = f32::from_bits(ISLAND_GAP.load(std::sync::atomic::Ordering::Relaxed));
     ((lp.0 as i16) as f32, ((lp.0 >> 16) as i16) as f32 - gap)
@@ -2677,35 +2965,67 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => {
-            if with(hwnd, |d| d.todo_edit.is_some()).unwrap_or(false) {
-                LRESULT(MA_ACTIVATE as isize)
-            } else {
-                LRESULT(MA_NOACTIVATE as isize)
-            }
+            let live = with(hwnd, |d| d.typing.live).unwrap_or(false);
+            LRESULT(if live { MA_ACTIVATE } else { MA_NOACTIVATE } as isize)
         }
         WM_CHAR => {
             with(hwnd, |d| d.on_char(wp.0 as u16));
             LRESULT(0)
         }
-        WM_KEYDOWN if wp.0 as u16 == 0x1B => {
-            with(hwnd, |d| d.end_edit());
+        WM_KEYDOWN => {
+            with(hwnd, |d| d.on_key(wp.0 as u16));
             LRESULT(0)
         }
         WM_ACTIVATE => {
             if (wp.0 & 0xFFFF) == 0 {
-                with(hwnd, |d| {
-                    if d.todo_edit.is_some() {
-                        d.suspend_edit();
-                    }
-                });
+                with(hwnd, |d| d.drop_keys());
             }
             DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_TODO_EDIT => {
             with(hwnd, |d| {
-                if d.todo_edit.is_none() && !d.off {
-                    d.begin_edit();
+                if !d.off {
+                    d.take_keys();
                 }
+            });
+            LRESULT(0)
+        }
+        WM_CARRY => {
+            if let Some((path, ghost)) = with(hwnd, |d| d.take_parcel()).flatten() {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+                let all = [path];
+                let there = nacre_platform::filedrag::present(&all, CARRY_WAIT);
+                let went = there == Some(true) && nacre_platform::filedrag::carry(hwnd.0 as isize, &all, ghost);
+                let gone = there == Some(false) || went && nacre_platform::filedrag::present(&all, CARRY_WAIT) == Some(false);
+                with(hwnd, |d| d.carried(&all[0], gone, went));
+                post(hwnd.0 as isize, WM_LANDED);
+            }
+            LRESULT(0)
+        }
+        WM_LANDED => {
+            with(hwnd, |d| d.landed());
+            LRESULT(0)
+        }
+        WM_ESCAPE => {
+            with(hwnd, |d| d.on_escape());
+            LRESULT(0)
+        }
+        WM_ARROW => {
+            with(hwnd, |d| d.on_arrow(wp.0 as u16));
+            LRESULT(0)
+        }
+        WM_NOTICES => {
+            with(hwnd, |d| d.on_arrived());
+            LRESULT(0)
+        }
+        WM_LOGO => {
+            with(hwnd, |d| d.on_logos());
+            LRESULT(0)
+        }
+        WM_RULES => {
+            with(hwnd, |d| {
+                d.alerts.reload();
+                d.refresh();
             });
             LRESULT(0)
         }
@@ -2720,7 +3040,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_MOUSEMOVE => {
             let (x, y) = xy(lp);
             with(hwnd, |d| {
-                d.on_drag(x);
+                d.on_drag(x, y);
                 d.on_move();
                 d.on_hover(x, y);
             });
@@ -2783,7 +3103,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_TASKS => {
             with(hwnd, |d| {
                 d.schedule_tasks();
-                if d.mode == Mode::Open(Tab::Todo) {
+                if d.mode == Mode::Open {
                     d.refresh();
                 }
             });
@@ -2825,7 +3145,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 if let Some(mn) = &d.menu {
                     mn.hide();
                 }
-                if !d.tracking && matches!(d.mode, Mode::Open(_)) {
+                if !d.tracking && d.mode == Mode::Open && !d.held {
                     timer(hwnd, T_LEAVE, motion::LEAVE_GRACE_MS);
                 }
             });
@@ -2838,7 +3158,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_LBUTTONUP => {
             let (x, y) = xy(lp);
             let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
-            if with(hwnd, |d| d.on_up()).unwrap_or(false) {
+            if with(hwnd, |d| d.on_up(x, y)).unwrap_or(false) {
                 return LRESULT(0);
             }
             with(hwnd, |d| d.on_click(x, y));
@@ -2846,7 +3166,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_MOUSEWHEEL => {
             let delta = (wp.0 >> 16) as i16;
-            with(hwnd, |d| d.on_wheel(delta));
+            let (x, y) = xy(lp);
+            with(hwnd, |d| d.on_wheel(delta, x - d.win_x() as f32, y - d.area.y as f32));
             LRESULT(0)
         }
         STRIP_ENTER => {
@@ -2899,8 +3220,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_OPEN => {
             with(hwnd, |d| {
-                if !d.off && !matches!(d.mode, Mode::Open(_)) {
+                if !d.off && d.mode != Mode::Open {
                     d.dispatch(Event::Click);
+                    d.held = true;
+                    d.watch_outside();
                 }
             });
             LRESULT(0)
@@ -2929,7 +3252,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 }
 
 fn hover_scale(a: Action) -> f32 {
-    if matches!(a, Action::ShelfItem(_) | Action::TodoToggle(_)) {
+    if matches!(a, Action::ShelfItem(_) | Action::TodoToggle(_) | Action::News(_)) {
         crate::motion::HOVER_ROW
     } else {
         crate::motion::HOVER_BUTTON

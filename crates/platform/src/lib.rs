@@ -54,6 +54,7 @@ pub mod sound;
 pub mod startup;
 pub mod sys;
 pub mod text;
+mod varfont;
 pub mod time;
 pub mod vdesk;
 pub mod wallpaper;

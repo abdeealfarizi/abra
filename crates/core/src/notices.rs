@@ -205,6 +205,10 @@ pub fn banner_spot(at: (i32, i32, i32, i32), area: Area, bar: i32) -> Option<(i3
     (at.3 > 0 && (at.0, at.1) != to).then_some(to)
 }
 
+pub fn banner_away(at: (i32, i32, i32, i32), top: i32) -> Option<(i32, i32)> {
+    (at.1 + at.3 > top).then_some((at.0, top - at.3 - 100))
+}
+
 pub fn rests_like_banner(cloaked: bool, w: i32, h: i32) -> bool {
     cloaked && w >= 200 && h == 0
 }
@@ -396,5 +400,12 @@ mod tests {
         let list = [Kind::Calendar, Kind::WorldClock];
         assert_eq!(from_text(&to_text(&list)), list);
         assert_eq!(from_text("clock\nngawur\n\nmonth"), [Kind::Clock, Kind::Month]);
+    }
+
+    #[test]
+    fn a_hidden_banner_rests_above_every_monitor() {
+        assert_eq!(banner_away((1524, 880, 396, 152), -1080), Some((1524, -1332)));
+        assert_eq!(banner_away((1524, -1332, 396, 152), -1080), None);
+        assert_eq!(banner_away((1524, 880, 396, 0), 0), Some((1524, -100)));
     }
 }

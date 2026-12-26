@@ -2,7 +2,7 @@ use super::{circle, line, poly, ring, rrect, Sym, P};
 
 const W: f32 = 0.075;
 
-pub const ALL: [Sym; 24] = [
+pub const ALL: [Sym; 26] = [
     Sym::ChevronLeft,
     Sym::ListLines,
     Sym::ColumnsLine,
@@ -27,6 +27,8 @@ pub const ALL: [Sym; 24] = [
     Sym::QuarterTurn,
     Sym::Bell,
     Sym::Cross,
+    Sym::Camera,
+    Sym::Phone,
 ];
 
 fn stroke(d: f32) -> bool {
@@ -105,6 +107,8 @@ pub fn shape(sym: Sym, p: P) -> bool {
             dome || skirt || circle(p, (0.5, 0.10), 0.055) <= 0.0 || (circle(p, (0.5, 0.80), 0.12) <= 0.0 && p.1 > 0.81)
         }
         Sym::Cross => lines(p, 0.12, &[((0.14, 0.14), (0.86, 0.86)), ((0.86, 0.14), (0.14, 0.86))]),
+        Sym::Camera => rrect(p, (0.37, 0.5), (0.31, 0.25), 0.09) <= 0.0 || poly(p, &[(0.77, 0.50), (0.93, 0.36), (0.93, 0.64)]) - 0.045 <= 0.0,
+        Sym::Phone => stroke(rrect(p, (0.5, 0.5), (0.25, 0.42), 0.10)) || line(p, (0.43, 0.80), (0.57, 0.80), W) <= 0.0,
         Sym::Eject => poly(p, &[(0.5, 0.18), (0.86, 0.58), (0.14, 0.58)]) <= 0.04 || rrect(p, (0.5, 0.80), (0.40, 0.065), 0.04) <= 0.0,
         Sym::Cloud => stroke(cloud(p)),
         Sym::ClockLine => ring(p, (0.5, 0.5), 0.41, W) <= 0.0 || lines(p, W, &[((0.5, 0.25), (0.5, 0.52)), ((0.5, 0.52), (0.31, 0.52))]),

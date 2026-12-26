@@ -1,3 +1,5 @@
+use crate::wins::{banner, toast};
+use nacre_core::notch::alerts::Toast;
 use nacre_core::notices::{wording, Notice};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use windows::core::Result;
@@ -20,11 +22,15 @@ const FAKE: [(&str, &str, &[&str], i64); 7] = [
 pub struct Report {
     pub allowed: bool,
     pub list: Vec<Notice>,
+    pub toast: Option<Toast>,
 }
 
 enum Ask {
     Look,
     Drop(Vec<u32>),
+    Press(Notice),
+    Reply,
+    Shut,
 }
 
 pub struct Feed {
@@ -39,6 +45,18 @@ impl Feed {
 
     pub fn dismiss(&self, ids: Vec<u32>) {
         let _ = self.ask.send(Ask::Drop(ids));
+    }
+
+    pub fn press(&self, notice: Notice) {
+        let _ = self.ask.send(Ask::Press(notice));
+    }
+
+    pub fn reply(&self) {
+        let _ = self.ask.send(Ask::Reply);
+    }
+
+    pub fn shut(&self) {
+        let _ = self.ask.send(Ask::Shut);
     }
 }
 
@@ -80,7 +98,7 @@ fn look() -> Report {
     let ask = || -> Result<Report> {
         let listener = UserNotificationListener::Current()?;
         if !allowed(&listener) {
-            return Ok(Report { allowed: false, list: Vec::new() });
+            return Ok(Report { allowed: false, list: Vec::new(), toast: None });
         }
         let found = listener.GetNotificationsAsync(NotificationKinds::Toast)?.join()?;
         let all = found.Size()?;
@@ -88,11 +106,11 @@ fn look() -> Report {
         if list.len() != all as usize {
             crate::log::line("notifikasi", &format!("{} dari {all} terbaca", list.len()));
         }
-        Ok(Report { allowed: true, list })
+        Ok(Report { allowed: true, list, toast: None })
     };
     ask().unwrap_or_else(|e| {
         crate::log::line("notifikasi", &format!("tidak terbaca: {:#x}", e.code().0));
-        Report { allowed: false, list: Vec::new() }
+        Report { allowed: false, list: Vec::new(), toast: None }
     })
 }
 
@@ -105,19 +123,40 @@ pub fn feed(tell: impl Fn() + Send + 'static) -> Feed {
         }
         let mut fake = fakes();
         while let Ok(a) = asked.recv() {
-            if let Ask::Drop(ids) = &a {
+            match &a {
+                Ask::Press(n) => {
+                    if !toast::press(&n.title) {
+                        crate::launch::app(&n.source);
+                    }
+                }
+                Ask::Reply => {
+                    banner::give_back();
+                    toast::focus();
+                }
+                Ask::Shut => {
+                    toast::dismiss();
+                }
+                Ask::Look | Ask::Drop(_) => {}
+            }
+            let gone = match &a {
+                Ask::Drop(ids) => ids.clone(),
+                Ask::Press(n) => vec![n.id],
+                _ => Vec::new(),
+            };
+            if !gone.is_empty() {
                 match &mut fake {
-                    Some(list) => list.retain(|n| !ids.contains(&n.id)),
+                    Some(list) => list.retain(|n| !gone.contains(&n.id)),
                     None => {
                         if let Ok(listener) = UserNotificationListener::Current() {
-                            for id in ids {
+                            for id in &gone {
                                 let _ = listener.RemoveNotification(*id);
                             }
                         }
                     }
                 }
             }
-            let report = fake.clone().map_or_else(look, |list| Report { allowed: true, list });
+            let mut report = fake.clone().map_or_else(look, |list| Report { allowed: true, list, toast: None });
+            report.toast = toast::look();
             if tx.send(report).is_err() {
                 return;
             }

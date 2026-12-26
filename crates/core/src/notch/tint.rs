@@ -1,3 +1,5 @@
+use super::glow::{shades, Trio};
+
 const BUCKETS: usize = 12;
 
 fn hsv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
@@ -16,10 +18,10 @@ fn hsv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     (h, if max > 0.0 { d / max } else { 0.0 }, max)
 }
 
-pub fn from_art(bgra: &[u8], w: u32, h: u32) -> Option<[u8; 3]> {
+fn hues(bgra: &[u8], w: u32, h: u32) -> Vec<(f32, [u8; 3])> {
     let n = (w as usize) * (h as usize);
     if n == 0 || bgra.len() < n * 4 {
-        return None;
+        return Vec::new();
     }
     let step = ((n as f32 / 4096.0).sqrt().ceil() as usize).max(1);
     let mut weight = [0f32; BUCKETS];
@@ -45,37 +47,31 @@ pub fn from_art(bgra: &[u8], w: u32, h: u32) -> Option<[u8; 3]> {
             sum[k][2] += b * wgt;
         }
     }
-    let (k, best) = weight.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1))?;
-    if total == 0.0 || best / total < 0.04 {
-        return None;
+    let mut found: Vec<(f32, [u8; 3])> = weight
+        .iter()
+        .zip(sum)
+        .filter(|(w, _)| **w > 0.0 && **w / total >= 0.04)
+        .map(|(w, c)| {
+            let c = c.map(|v| v / w);
+            let f = 235.0 / c[0].max(c[1]).max(c[2]).max(1.0);
+            (*w, c.map(|v| (v * f).round().min(255.0) as u8))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    found
+}
+
+pub fn from_art(bgra: &[u8], w: u32, h: u32) -> Option<[u8; 3]> {
+    hues(bgra, w, h).first().map(|(_, c)| *c)
+}
+
+pub fn palette(bgra: &[u8], w: u32, h: u32) -> Option<Trio> {
+    let found = hues(bgra, w, h);
+    let mut out = shades(found.first()?.1);
+    for (slot, (_, c)) in out.iter_mut().zip(&found) {
+        *slot = *c;
     }
-    let c = [sum[k][0] / best, sum[k][1] / best, sum[k][2] / best];
-    let max = c[0].max(c[1]).max(c[2]).max(1.0);
-    let f = 235.0 / max;
-    Some([(c[0] * f).round().min(255.0) as u8, (c[1] * f).round().min(255.0) as u8, (c[2] * f).round().min(255.0) as u8])
-}
-
-fn rgb_from_hsv(h: f32, s: f32, v: f32) -> [u8; 3] {
-    let c = v * s;
-    let hp = h.rem_euclid(360.0) / 60.0;
-    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
-    let (r, g, b) = match hp as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = v - c;
-    [((r + m) * 255.0).round() as u8, ((g + m) * 255.0).round() as u8, ((b + m) * 255.0).round() as u8]
-}
-
-pub fn aurora(base: [u8; 3]) -> [[u8; 3]; 3] {
-    let (h, s, v) = hsv(base[0] as f32 / 255.0, base[1] as f32 / 255.0, base[2] as f32 / 255.0);
-    let s = s.max(0.55);
-    let v = v.max(0.75);
-    [rgb_from_hsv(h, s, v), rgb_from_hsv(h + 28.0, (s * 0.9).max(0.5), v), rgb_from_hsv(h - 32.0, s, (v * 0.92).max(0.7))]
+    Some(out)
 }
 
 #[cfg(test)]
@@ -119,14 +115,13 @@ mod tests {
     }
 
     #[test]
-    fn aurora_palette_stays_near_the_album_colour() {
-        let p = aurora([200, 40, 40]);
-        assert_eq!(p[0], [200, 40, 40]);
-        assert_ne!(p[1], p[0]);
-        assert_ne!(p[2], p[0]);
-        let dull = aurora([60, 60, 70]);
-        assert!(dull.iter().all(|c| c.iter().copied().max().unwrap() >= 178));
-        assert_eq!(rgb_from_hsv(120.0, 1.0, 1.0), [0, 255, 0]);
-        assert_eq!(rgb_from_hsv(-120.0, 1.0, 1.0), [0, 0, 255]);
+    fn a_cover_gives_three_colours() {
+        let stripes = |a: [u8; 3], b: [u8; 3], c: [u8; 3]| img(30, 30, move |x, _| if x < 10 { a } else if x < 20 { b } else { c });
+        let three = palette(&stripes([200, 40, 40], [40, 60, 210], [40, 190, 70]), 30, 30).unwrap();
+        assert!(three[0] != three[1] && three[1] != three[2] && three[0] != three[2]);
+        let red = stripes([200, 40, 40], [200, 40, 40], [200, 40, 40]);
+        assert_eq!(palette(&red, 30, 30).unwrap(), crate::notch::glow::shades(from_art(&red, 30, 30).unwrap()));
+        assert_eq!(palette(&stripes([90, 90, 90], [20, 20, 20], [240, 240, 240]), 30, 30), None);
+        assert_eq!(palette(&[], 0, 0), None);
     }
 }

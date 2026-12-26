@@ -24,6 +24,14 @@ fn diverted(file: &str, params: &str) -> bool {
     f.is_some_and(|f| f(file, params))
 }
 
+fn held(what: &str) -> bool {
+    let hold = std::env::var_os("NACRE_NO_LAUNCH").is_some();
+    if hold {
+        crate::log::line("launch", &format!("ditahan: {what}"));
+    }
+    hold
+}
+
 fn off_thread(job: impl FnOnce() + Send + 'static) {
     let spawned = std::thread::Builder::new().name("abra-launch".into()).spawn(move || {
         use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
@@ -41,13 +49,16 @@ fn off_thread(job: impl FnOnce() + Send + 'static) {
 pub fn open(path: &str) {
     let path = path.split('?').next().unwrap_or(path).to_string();
     off_thread(move || unsafe {
-        if !diverted(&path, "") {
+        if !held(&path) && !diverted(&path, "") {
             ShellExecuteW(None, w!("open"), &HSTRING::from(path.as_str()), None, None, SW_SHOWNORMAL);
         }
     });
 }
 
 pub fn app(id: &str) {
+    if held(id) {
+        return;
+    }
     let path = format!("shell:AppsFolder\\{id}");
     off_thread(move || unsafe {
         let name = HSTRING::from(path.as_str());
@@ -58,6 +69,9 @@ pub fn app(id: &str) {
 }
 
 pub fn explorer(folder: &str) {
+    if held(folder) {
+        return;
+    }
     let folder = format!("\"{folder}\"");
     off_thread(move || unsafe {
         ShellExecuteW(None, w!("open"), w!("explorer.exe"), &HSTRING::from(folder.as_str()), None, SW_SHOWNORMAL);
@@ -115,6 +129,9 @@ pub fn edit_picture(path: &str) {
 }
 
 pub fn eject(drive: &str) {
+    if held(drive) {
+        return;
+    }
     let drive = drive.to_string();
     off_thread(move || {
         std::thread::sleep(LET_GO);
@@ -125,6 +142,9 @@ pub fn eject(drive: &str) {
 }
 
 fn shell_verb(path: &str, verb: windows::core::PCWSTR, wait: bool) -> bool {
+    if held(path) {
+        return true;
+    }
     use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
     let file = HSTRING::from(path);
     let mut info = SHELLEXECUTEINFOW {
@@ -139,6 +159,9 @@ fn shell_verb(path: &str, verb: windows::core::PCWSTR, wait: bool) -> bool {
 }
 
 pub fn run_visible(file: &str, params: &str) -> bool {
+    if held(file) {
+        return false;
+    }
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -148,6 +171,9 @@ pub fn run_visible(file: &str, params: &str) -> bool {
 }
 
 pub fn show(file: &str, params: &str) {
+    if held(file) {
+        return;
+    }
     let file = system_tool(file);
     let params = params.to_string();
     off_thread(move || unsafe {
@@ -162,6 +188,9 @@ pub fn show(file: &str, params: &str) {
 }
 
 pub fn run(file: &str, params: &str) {
+    if held(file) {
+        return;
+    }
     let file = system_tool(file);
     let params = params.to_string();
     off_thread(move || unsafe {
