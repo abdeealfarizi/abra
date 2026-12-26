@@ -6,6 +6,7 @@ use crate::prefs::tr;
 use nacre_core::island::timer::Phase;
 use nacre_core::notch::scene::{self, Idle, Rect, Scene, LOOSE, ORB};
 use nacre_core::notch::state::motion as pace;
+use nacre_core::notch::trail::Trail;
 use nacre_core::quick::When;
 use nacre_core::symbols::Sym;
 use nacre_ui::glass::{GlassPanel, Tier};
@@ -42,6 +43,7 @@ struct Ball {
     face: ContainerVisual,
     key: String,
     rect: Rect,
+    trail: Trail,
     lit: bool,
     shown: bool,
     leaving: bool,
@@ -88,7 +90,7 @@ impl Ball {
         skin.set_rect(0.0, 0.0, r.2, r.3)?;
         let face = comp.CreateContainerVisual()?;
         holder.Children()?.InsertAtTop(&face)?;
-        let mut b = Ball { holder, skin, face, key: String::new(), rect: r, lit, shown: false, leaving: false };
+        let mut b = Ball { holder, skin, face, key: String::new(), rect: r, trail: Trail::default(), lit, shown: false, leaving: false };
         b.dress(tier);
         b.settle(r);
         Ok(b)
@@ -108,6 +110,7 @@ impl Ball {
 
     fn settle(&mut self, r: Rect) {
         self.rect = r;
+        self.trail.rest(r);
         motion::stop(&self.holder, "Offset.X");
         motion::stop(&self.holder, "Offset.Y");
         let _ = self.holder.SetOffset(at(r.0, r.1));
@@ -129,6 +132,7 @@ impl Ball {
             return self.settle(r);
         }
         self.rect = r;
+        self.trail.step(r);
         let (ratio, period) = (pace::SWAP_RATIO, pace::SWAP_PERIOD_MS);
         if let Ok(o) = self.holder.cast() {
             super::spring(comp, &o, "Offset.X", r.0, ratio, period);
@@ -274,18 +278,24 @@ impl Orbs {
         self.balls.iter().filter(|(_, b)| b.shown).map(|(s, b)| (*s, b.rect)).collect()
     }
 
-    pub fn areas(&self, dpi: f32, leaving: bool) -> Vec<Area> {
+    pub fn areas(&self, dpi: f32, moving: bool) -> Vec<Area> {
         let pad = REACH * dpi;
-        let wide = |r: Rect, round: f32| Area { rect: (r.0 - pad, r.1 - pad, r.2 + 2.0 * pad, r.3 + 2.0 * pad), round };
+        let wide = |r: Rect, (px, py): (f32, f32), round: f32| Area { rect: (r.0 - px, r.1 - py, r.2 + 2.0 * px, r.3 + 2.0 * py), round };
+        let ball = |b: &Ball| {
+            let grown = |side: f32| pad + side * (HOVER - 1.0) / 2.0;
+            let by = (grown(b.rect.2), grown(b.rect.3));
+            wide(b.trail.swept().filter(|_| moving).unwrap_or(b.rect), by, b.rect.3 + 2.0 * by.1)
+        };
         let every = self.balls.iter().chain(self.loose.iter().flatten());
-        let mut out: Vec<Area> = every.filter(|(_, b)| b.shown || (leaving && b.leaving)).map(|(_, b)| wide(b.rect, b.rect.3 + 2.0 * pad)).collect();
-        out.extend(self.tip_at.map(|r| wide(r, 0.0)));
+        let mut out: Vec<Area> = every.filter(|(_, b)| b.shown || (moving && b.leaving)).map(|(_, b)| ball(b)).collect();
+        out.extend(self.tip_at.map(|r| wide(r, (pad, pad), 0.0)));
         out
     }
 
     pub fn settled(&mut self) {
         for (_, b) in self.balls.iter_mut().chain(self.loose.iter_mut().flatten()) {
             b.leaving = false;
+            b.trail.rest(b.rect);
         }
     }
 

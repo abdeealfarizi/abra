@@ -11,6 +11,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::{Interface, HSTRING};
 use windows_numerics::{Vector2, Vector3};
 
+type Key = (i32, i32, i32, bool);
+
 const ORB_LOOK: (f32, f32, f32) = (22.0, 8.0, 0.3);
 
 pub struct Shadow {
@@ -20,8 +22,8 @@ pub struct Shadow {
     stage: ContainerVisual,
     sprite: SpriteVisual,
     orbs: Vec<SpriteVisual>,
-    brushes: HashMap<(i32, i32, i32), (CompositionBrush, f32, f32)>,
-    key: (i32, i32, i32),
+    brushes: HashMap<Key, (CompositionBrush, f32, f32)>,
+    key: Key,
     pub pad: f32,
     pub island: f32,
 }
@@ -55,7 +57,7 @@ impl Shadow {
             let sprite = comp.CreateSpriteVisual()?;
             sprite.SetOpacity(0.0)?;
             stage.Children()?.InsertAtTop(&sprite)?;
-            Ok(Shadow { hwnd, comp: comp.clone(), _surface: surface, stage, sprite, orbs: Vec::new(), brushes: HashMap::new(), key: (0, 0, 0), pad, island: 0.0 })
+            Ok(Shadow { hwnd, comp: comp.clone(), _surface: surface, stage, sprite, orbs: Vec::new(), brushes: HashMap::new(), key: (0, 0, 0, false), pad, island: 0.0 })
         }
     }
 
@@ -72,12 +74,12 @@ impl Shadow {
         }
     }
 
-    fn brush(&mut self, gfx: &Gfx, radius: f32, blur: f32, dy: f32) -> Option<(CompositionBrush, f32, f32)> {
-        let key = (radius.round() as i32, blur.round() as i32, dy.round() as i32);
+    fn brush(&mut self, gfx: &Gfx, radius: f32, blur: f32, dy: f32, filled: bool) -> Option<(CompositionBrush, f32, f32)> {
+        let key = (radius.round() as i32, blur.round() as i32, dy.round() as i32, filled);
         if let Some(b) = self.brushes.get(&key) {
             return Some(b.clone());
         }
-        let s = shade::rounded(radius, blur, dy);
+        let s = if filled { shade::filled(radius, blur, dy) } else { shade::rounded(radius, blur, dy) };
         let make = || -> windows_core::Result<CompositionBrush> {
             let surf = gfx.surface_from_bgra(s.w, s.h, &s.bgra)?;
             let src = self.comp.CreateSurfaceBrushWithSurface(&surf)?;
@@ -98,8 +100,9 @@ impl Shadow {
 
     pub fn follow(&mut self, gfx: &Gfx, body: (f32, f32, f32, f32), radius: f32, look: (f32, f32, f32), spring_params: Option<(f32, u32)>) {
         let (blur, dy, opacity) = look;
-        let Some((brush, m, dy)) = self.brush(gfx, radius, blur, dy) else { return };
-        let key = (radius.round() as i32, blur.round() as i32, dy.round() as i32);
+        let filled = super::body::is_black();
+        let Some((brush, m, dy)) = self.brush(gfx, radius, blur, dy, filled) else { return };
+        let key = (radius.round() as i32, blur.round() as i32, dy.round() as i32, filled);
         if key != self.key {
             let _ = self.sprite.SetBrush(&brush);
             self.key = key;
@@ -131,7 +134,7 @@ impl Shadow {
             return;
         }
         let round = rects.first().map_or(1.0, |r| r.3 / 2.0);
-        let Some((brush, m, dy)) = self.brush(gfx, round, ORB_LOOK.0 * dpi, ORB_LOOK.1 * dpi) else { return };
+        let Some((brush, m, dy)) = self.brush(gfx, round, ORB_LOOK.0 * dpi, ORB_LOOK.1 * dpi, false) else { return };
         while self.orbs.len() > rects.len() {
             if let Some(s) = self.orbs.pop() {
                 let _ = self.stage.Children().and_then(|k| k.Remove(&s));

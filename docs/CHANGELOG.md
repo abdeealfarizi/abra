@@ -1,5 +1,10 @@
 # ABRA version history
 
+## 1.0.1
+
+- **Smoother Visor**: its shape, light and shadow now move together when it opens, closes or switches between music,
+  focus, tasks and your shelf. In 1.0.0 the corners and round buttons could look cut off for a moment.
+
 ## 1.0.0
 
 The first full release. Everything built since 0.6.2 is in here.

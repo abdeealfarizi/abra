@@ -20,12 +20,12 @@ Download from the **[Releases](https://github.com/abdeealfarizi/abra/releases)**
 
 | File | Best for |
 |---|---|
-| `ABRA-Setup-1.0.0.exe` | Most people. Per‑user install, **no administrator rights**, optional Start menu shortcut and “launch at sign‑in”, clean uninstall from *Windows Settings → Apps*. |
-| `ABRA-1.0.0-win-x64.zip` | Portable. Extract anywhere and keep `abra.exe`, `abra-guard.exe` and the `fonts` folder **together**. |
+| `ABRA-Setup-1.0.1.exe` | Most people. Per‑user install, **no administrator rights**, optional Start menu shortcut and “launch at sign‑in”, clean uninstall from *Windows Settings → Apps*. |
+| `ABRA-1.0.1-win-x64.zip` | Portable. Extract anywhere and keep `abra.exe`, `abra-guard.exe` and the `fonts` folder **together**. |
 
 ### Installer
 
-1. Run `ABRA-Setup-1.0.0.exe`.
+1. Run `ABRA-Setup-1.0.1.exe`.
 2. Windows SmartScreen may warn about an unsigned app: choose **More info → Run anyway** (only for files from this repository).
 3. Pick the options you want (Start menu shortcut, launch at sign‑in) and finish. ABRA starts.
 
@@ -38,7 +38,7 @@ Alt+Tab, moving other apps’ windows, and starting at sign‑in. There is no te
 To make sure your copy is the real one:
 
 1. Download only from the **[Releases](https://github.com/abdeealfarizi/abra/releases)** page of this repository.
-2. In PowerShell run `Get-FileHash .\ABRA-Setup-1.0.0.exe -Algorithm SHA256` and compare the result with the
+2. In PowerShell run `Get-FileHash .\ABRA-Setup-1.0.1.exe -Algorithm SHA256` and compare the result with the
    **sha256** shown next to the file on the Releases page. They must match exactly.
 3. If you prefer, build ABRA yourself from source (see below).
 
@@ -61,7 +61,7 @@ Defender no longer treats as suspicious.
 
 ### Updating from an older version
 
-Install 1.0.0 over the old version. Your settings, pinned apps and Quick Panel layout are kept. From 0.5.0 on, ABRA
+Install 1.0.1 over the old version. Your settings, pinned apps and Quick Panel layout are kept. From 0.5.0 on, ABRA
 offers new versions itself.
 
 ### Quit and uninstall
@@ -307,11 +307,11 @@ You get `abra.exe` and `abra-guard.exe` in `target\release\`.
 cargo test --workspace
 
 winget install JRSoftware.InnoSetup                            # once
-powershell -File installer\build-installer.ps1 -Version 1.0.0
+powershell -File installer\build-installer.ps1 -Version 1.0.1
 ```
 
 The release script rebuilds ABRA with local paths stripped, **refuses to continue** if a binary still contains your user
-name or a local path, and writes `dist\ABRA-Setup-1.0.0.exe` and `dist\ABRA-1.0.0-win-x64.zip`.
+name or a local path, and writes `dist\ABRA-Setup-1.0.1.exe` and `dist\ABRA-1.0.1-win-x64.zip`.
 
 ### 4. Safe experiments
 

@@ -18,5 +18,6 @@ pub mod shelf;
 pub mod soften;
 pub mod state;
 pub mod tint;
+pub mod trail;
 pub mod typeset;
 pub mod verse;

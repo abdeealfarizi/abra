@@ -210,8 +210,7 @@ impl Body {
                 spring(&self.comp, &o, "CornerRadius.Y", radius, ratio, period);
             }
         }
-        let _ = self.sheen.SetOffset(Vector3 { X: x0, Y: -over, Z: 0.0 });
-        let _ = self.sheen.SetSize(Vector2 { X: w, Y: h + over });
+        super::fit(&self.comp, &self.sheen, (x0, -over, w, h + over), springy);
     }
 
     pub fn stage_y(&self, y: f32, ratio: f32, period: u32) {

@@ -5,6 +5,7 @@ use nacre_core::notch::glow::{self, Trio};
 use nacre_ui::gfx::Gfx;
 use windows::UI::Color;
 use windows::UI::Composition::{CompositionColorBrush, CompositionColorGradientStop, CompositionStretch, Compositor, ContainerVisual, SpriteVisual};
+use windows_core::Interface;
 use windows_numerics::{Vector2, Vector3};
 
 const DISC_PX: u32 = 256;
@@ -13,6 +14,7 @@ const TINT_MS: u32 = 400;
 const APPEAR_MS: u32 = 600;
 const LEAVE_MS: u32 = 140;
 const FOLLOW_MS: u32 = 500;
+const SPARE: f32 = 24.0;
 const GLASS_LIGHT: f32 = 0.75;
 const DRIFT: [((f32, f32), f32, u32); 3] = [((130.0, -60.0), 1.15, 17_000), ((-150.0, -40.0), 1.2, 21_000), ((70.0, -90.0), 0.9, 25_000)];
 
@@ -87,7 +89,7 @@ impl Aura {
         Ok(Aura { comp: comp.clone(), holder, lights, veil, fade, edge, now: None })
     }
 
-    pub fn show(&mut self, tint: Trio, room: Room, dpi: f32) {
+    pub fn show(&mut self, tint: Trio, room: Room, dpi: f32, springy: Option<(f32, u32)>) {
         if !crate::prefs::get().notch_glow {
             return self.rest();
         }
@@ -95,10 +97,10 @@ impl Aura {
             return;
         }
         let was = self.now.replace((tint, room));
-        let _ = self.arrange(tint, room, was, dpi);
+        let _ = self.arrange(tint, room, was, dpi, springy);
     }
 
-    fn arrange(&self, tint: Trio, room: Room, was: Option<(Trio, Room)>, dpi: f32) -> windows_core::Result<()> {
+    fn arrange(&self, tint: Trio, room: Room, was: Option<(Trio, Room)>, dpi: f32, springy: Option<(f32, u32)>) -> windows_core::Result<()> {
         let still = crate::prefs::get().reduce_motion;
         let flat = Room { x: 0.0, w: room.w / dpi, h: room.h / dpi, wide: room.wide };
         let side = if room.wide { 380.0 } else { 300.0 } * SPREAD * dpi;
@@ -123,12 +125,21 @@ impl Aura {
                 motion::sway(&self.comp, &l.disc, "Scale", Vector3 { X: grow, Y: grow, Z: 1.0 }, one, ms)?;
             }
         }
-        for s in [&self.veil, &self.fade] {
-            s.SetOffset(Vector3 { X: room.x, Y: 0.0, Z: 0.0 })?;
-            s.SetSize(Vector2 { X: room.w, Y: room.h })?;
+        let (spare, glide) = (SPARE * dpi, springy.filter(|_| was.is_some()));
+        let (x, w) = (room.x - spare, room.w + 2.0 * spare);
+        if was.map(|(_, r)| r) != Some(room) {
+            super::fit(&self.comp, &self.veil, (x, 0.0, w, room.h + spare), glide);
+            super::fit(&self.comp, &self.fade, (x, 0.0, w, room.h), glide);
+            let edge = if room.wide { 0.46 } else { 0.8 };
+            match glide {
+                Some((ratio, period)) => super::spring(&self.comp, &self.edge.cast()?, "Offset", edge, ratio, period),
+                None => {
+                    motion::stop(&self.edge, "Offset");
+                    self.edge.SetOffset(edge)?;
+                }
+            }
         }
         self.veil.SetOpacity(if room.wide { 0.36 } else { 0.34 })?;
-        self.edge.SetOffset(if room.wide { 0.46 } else { 0.8 })?;
         let black = body::is_black();
         self.fade.SetOpacity(if black { 1.0 } else { 0.0 })?;
         if was.is_none() {

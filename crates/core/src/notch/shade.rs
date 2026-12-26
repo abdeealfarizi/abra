@@ -14,6 +14,14 @@ fn sdf(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> f32 {
 }
 
 pub fn rounded(radius: f32, blur: f32, dy: f32) -> Shade {
+    paint(radius, blur, dy, true)
+}
+
+pub fn filled(radius: f32, blur: f32, dy: f32) -> Shade {
+    paint(radius, blur, dy, false)
+}
+
+fn paint(radius: f32, blur: f32, dy: f32, hollow: bool) -> Shade {
     let r = radius.max(1.0).ceil();
     let m = blur.max(1.0).ceil();
     let dy = dy.max(0.0).round();
@@ -25,7 +33,7 @@ pub fn rounded(radius: f32, blur: f32, dy: f32) -> Shade {
         for x in 0..w {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let body = sdf(px, py, bx0, by0, bx1, by1, r);
-            let outside = (body + 3.5).clamp(0.0, 1.0);
+            let outside = if hollow { (body + 3.5).clamp(0.0, 1.0) } else { 1.0 };
             if outside <= 0.0 {
                 continue;
             }
@@ -59,6 +67,19 @@ mod tests {
         assert_eq!(alpha(&s, cx, s.h - 1), 0);
         assert_eq!(alpha(&s, 0, s.h / 2), 0);
         assert!(s.bgra.chunks_exact(4).all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0));
+    }
+
+    #[test]
+    fn filled_has_no_hole_but_the_same_outer_edge() {
+        let (open, full) = (rounded(15.0, 14.0, 3.0), filled(15.0, 14.0, 3.0));
+        assert_eq!((full.w, full.h, full.insets, full.margin, full.dy), (open.w, open.h, open.insets, open.margin, open.dy));
+        assert!(alpha(&full, full.w / 2, full.w / 2) > 200);
+        let corner = (full.margin + 9, full.w - full.margin - 9);
+        assert_eq!(alpha(&open, corner.0, corner.1), 0);
+        assert!(alpha(&full, corner.0, corner.1) > 150);
+        let below = full.w - full.margin + 1;
+        assert!((below..full.h).all(|y| alpha(&full, full.w / 2, y) == alpha(&open, open.w / 2, y)));
+        assert_eq!(alpha(&full, 0, full.h / 2), 0);
     }
 
     #[test]

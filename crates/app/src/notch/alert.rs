@@ -276,7 +276,7 @@ impl Notch {
             }
         }
         self.refresh();
-        self.light_up();
+        self.light_up(None);
     }
 
     fn show_news(&mut self, notice: Notice, show: Show, toast: Toast) {
@@ -461,7 +461,7 @@ impl Notch {
             self.alerts.logos.insert(source, surface);
         }
         self.render();
-        self.light_up();
+        self.light_up(None);
     }
 
     pub(super) fn drop_logos(&mut self) {
@@ -518,7 +518,7 @@ impl Notch {
     fn after_toss(&mut self) {
         UNREAD.store(!self.alerts.groups().is_empty(), Ordering::Relaxed);
         self.refresh();
-        self.light_up();
+        self.light_up(None);
     }
 
     pub(super) fn test_alert(&mut self, kind: &str) {

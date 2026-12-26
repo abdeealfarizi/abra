@@ -32,6 +32,7 @@ use nacre_core::notch::pills::{Kind as PillKind, Queue as Pills};
 use crate::prefs::tr;
 use nacre_core::notch::scene::{self, Idle, Scene};
 use nacre_core::notch::state::{self, motion, Activity, Event, Live, Look, Mode, OpenOn, Sheet, Size, Stage, View};
+use nacre_core::notch::trail::Trail;
 use nacre_core::visibility::policy::{should_hide, Inputs, Mode as Vis};
 use nacre_platform::loopback::{self, Loopback};
 use nacre_platform::media::{self, ArtUpdate, Command, Media};
@@ -157,6 +158,17 @@ pub(crate) fn spring(comp: &Compositor, obj: &CompositionObject, prop: &str, v: 
         obj.StartAnimation(&HSTRING::from(prop), &a)
     };
     let _ = go();
+}
+
+pub(crate) fn fit(comp: &Compositor, v: &windows::UI::Composition::SpriteVisual, (x, y, w, h): scene::Rect, springy: Option<(f32, u32)>) {
+    let Ok(o) = v.cast::<CompositionObject>() else { return };
+    let all = [("Offset.X", x), ("Offset.Y", y), ("Size.X", w), ("Size.Y", h)];
+    if let Some((ratio, period)) = springy {
+        return all.into_iter().for_each(|(prop, to)| spring(comp, &o, prop, to, ratio, period));
+    }
+    all.into_iter().for_each(|(prop, _)| crate::motion::stop(&o, prop));
+    let _ = v.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 });
+    let _ = v.SetSize(Vector2 { X: w, Y: h });
 }
 
 fn ts(ms: u32) -> windows::Foundation::TimeSpan {
@@ -335,6 +347,7 @@ pub struct Notch {
     tracking: bool,
     hover_act: Option<Action>,
     regions: Vec<Region>,
+    trail: Trail,
 
     timer: Timer,
     session: nacre_core::focus::Session,
@@ -489,6 +502,7 @@ impl Notch {
                 tracking: false,
                 hover_act: None,
                 regions: Vec::new(),
+                trail: Trail::default(),
                 timer: Timer::new(25 * 60),
                 session: nacre_core::focus::Session::default(),
                 quick: None,
@@ -1089,10 +1103,10 @@ impl Notch {
         if let (Some((big, from)), Some((v, to))) = (shrinking, &self.live_vis.cover) {
             self.land(&big, from, v, *to);
         }
+        self.keep_region();
     }
 
     fn apply_size(&mut self, springy: Option<(f32, u32)>) {
-        let (px0, pw, ph) = (self.x0(), self.size.w, self.size.h);
         let mut z = state::size(self.look, self.dpi);
         z.radius *= crate::prefs::round(crate::prefs::Role::Notch);
         z.w = z.w.min(self.win.0 as f32 - 16.0 * self.dpi).round();
@@ -1114,15 +1128,12 @@ impl Notch {
         if let Some(sh) = self.shadow.as_mut() {
             sh.follow(&self.paint.gfx, (x0, -over, z.w, z.h + over), z.radius, (blur * self.dpi, dy * self.dpi, op), springy);
         }
-        self.light_up();
+        self.light_up(springy);
         self.place_orbs(springy.is_some());
-        let e = self.body.ear;
-        let (l, r) = (px0.min(x0) - e, (px0 + pw).max(x0 + z.w) + e);
-        self.set_region((l.max(0.0), 0.0, r.min(self.win.0 as f32), gap + ph.max(z.h)), true);
-        timer(self.hwnd, T_REGION, 700);
+        self.set_region(true);
     }
 
-    fn light_up(&mut self) {
+    fn light_up(&mut self, springy: Option<(f32, u32)>) {
         let room = Room { x: self.x0(), w: self.size.w, h: self.size.h, wide: self.look.view == View::Open(Scene::Music) };
         let tint = match self.look.view {
             View::Open(Scene::Music) => Some(self.glow.unwrap_or(glow::of(Scene::Music))),
@@ -1133,7 +1144,7 @@ impl Notch {
         };
         if let Some(a) = self.aura.as_mut() {
             match tint {
-                Some(t) => a.show(t, room, self.dpi),
+                Some(t) => a.show(t, room, self.dpi, springy),
                 None => a.rest(),
             }
         }
@@ -1159,19 +1170,18 @@ impl Notch {
             if let Some(sh) = self.shadow.as_mut() {
                 sh.orbs(&self.paint.gfx, &rects, self.dpi, springy.then_some((motion::SWAP_RATIO, motion::SWAP_PERIOD_MS)));
             }
-            self.set_region(self.body_area(), true);
+            self.set_region(true);
             self.keep_region();
         }
     }
 
-    fn body_area(&self) -> (f32, f32, f32, f32) {
-        let (x0, e) = (self.x0(), self.body.ear);
-        ((x0 - e).max(0.0), 0.0, (x0 + self.size.w + e).min(self.win.0 as f32), island_gap(self.dpi) + self.size.h)
-    }
-
-    fn set_region(&self, r: (f32, f32, f32, f32), leaving: bool) {
+    fn set_region(&mut self, moving: bool) {
         let gap = island_gap(self.dpi);
-        let areas = self.orbs.as_ref().map(|o| o.areas(self.dpi, leaving)).unwrap_or_default();
+        let e = self.body.ear;
+        let body = (self.x0() - e, 0.0, self.size.w + 2.0 * e, gap + self.size.h);
+        let (x, y, w, h) = if moving { self.trail.step(body) } else { self.trail.rest(body) };
+        let r = (x.max(0.0), y.max(0.0), (x + w).min(self.win.0 as f32), y + h);
+        let areas = self.orbs.as_ref().map(|o| o.areas(self.dpi, moving)).unwrap_or_default();
         unsafe {
             let rgn = CreateRectRgn(r.0 as i32, r.1 as i32, r.2.ceil() as i32, r.3.ceil() as i32);
             for a in areas {
@@ -1189,7 +1199,7 @@ impl Notch {
         if let Some(o) = self.orbs.as_mut() {
             o.settled();
         }
-        self.set_region(self.body_area(), false);
+        self.set_region(false);
     }
 
     fn render(&mut self) {
@@ -2043,7 +2053,7 @@ impl Notch {
                 o.hover(&mut self.paint, s, room)
             });
             if moved {
-                self.set_region(self.body_area(), true);
+                self.set_region(true);
             }
         }
         self.mouse = (x >= 0.0).then_some((x, y));
