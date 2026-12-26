@@ -9,6 +9,11 @@
 </p>
 
 <p align="center">
+  <a href="https://github-release-stats.ghostbyte.dev/abdeealfarizi/abra"><img alt="Total downloads" src="https://img.shields.io/github/downloads/abdeealfarizi/abra/total?label=downloads&color=brightgreen"></a>
+  <a href="https://saweria.co/kreativadev"><img alt="Buy me a coffee" src="https://img.shields.io/badge/Buy%20me%20a%20coffee-Saweria-faae2b?logo=buymeacoffee&logoColor=black"></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/abdeealfarizi/abra/releases/latest"><b>Download</b></a>
   &nbsp;·&nbsp;
   <a href="https://abdeealfarizi.github.io/abra-site/">Website</a>
